@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Briefcase, Plus } from 'lucide-react';
 import type { EmploymentType, Job, JobStatus, Priority } from '@/types';
 import { EMPLOYMENT_TYPES, JOB_STATUS } from '@/types';

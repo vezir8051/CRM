@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import {
   ArrowLeft, CalendarCheck, CalendarClock, Copy, Eye, FileText, Handshake, Mail, MapPin, Pencil, Phone, Plus, Printer, Sparkles, Trash2, User,
 } from 'lucide-react';

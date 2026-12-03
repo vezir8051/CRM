@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { ArrowLeft, Ban, CircleCheck, Mail, Printer, Receipt, RotateCcw } from 'lucide-react';
 import { buildQrBill, formatIban } from '@/domain/qrbill';
 import { isInvoiceOverdue } from '@/domain/billing';

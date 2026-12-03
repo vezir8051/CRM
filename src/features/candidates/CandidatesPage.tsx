@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Download, Filter, Plus, Sparkles, Users, X } from 'lucide-react';
 import type { Candidate, CandidateFilter, CandidateStatus, EmploymentType, Permit } from '@/types';
 import { CANDIDATE_STATUS, EMPLOYMENT_TYPES, PERMITS } from '@/types';

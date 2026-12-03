@@ -1,4 +1,5 @@
-import { useLocation, useNavigate } from 'react-router-dom';
+import type { ReactElement } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { Briefcase, Building2, CalendarCheck, CalendarClock, Menu, Monitor, Moon, Plus, Search, Sparkles, Sun, UserPlus, Globe } from 'lucide-react';
 import { useUi, type Theme } from '@/store/ui';
 import { Button, DropdownMenu, IconButton, Kbd } from '@/components/ui';
@@ -6,7 +7,7 @@ import { AiStatusPill } from '@/components/shared/AiStatus';
 import { titleForPath } from './nav';
 
 const THEME_NEXT: Record<Theme, Theme> = { light: 'dark', dark: 'system', system: 'light' };
-const THEME_ICON: Record<Theme, JSX.Element> = { light: <Sun size={17} />, dark: <Moon size={17} />, system: <Monitor size={17} /> };
+const THEME_ICON: Record<Theme, ReactElement> = { light: <Sun size={17} />, dark: <Moon size={17} />, system: <Monitor size={17} /> };
 const THEME_LABEL: Record<Theme, string> = { light: 'Hell', dark: 'Dunkel', system: 'System' };
 
 export function Topbar() {

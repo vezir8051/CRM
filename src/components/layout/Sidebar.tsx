@@ -1,4 +1,4 @@
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router';
 import { LogOut } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { ROLE_LABELS } from '@/domain/constants';

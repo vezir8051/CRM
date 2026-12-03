@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { AlarmClock, CircleCheck, Download, FilePlus2, Receipt, Wallet } from 'lucide-react';
 import type { Invoice, InvoiceStatus } from '@/types';
 import { INVOICE_STATUS } from '@/types';

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, ClipboardCheck, FileClock, RotateCcw, Send, WandSparkles } from 'lucide-react';
 import type { Assignment, Timesheet } from '@/types';
 import { timesheetHours } from '@/domain/billing';

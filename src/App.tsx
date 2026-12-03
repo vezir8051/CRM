@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Route, Routes } from 'react-router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ConfirmHost, Toaster } from '@/components/layout/Overlays';
 import { EmptyState, ButtonLink } from '@/components/ui';
@@ -37,7 +37,7 @@ function NotFound() {
 
 export default function App() {
   return (
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<AppLayout />}>

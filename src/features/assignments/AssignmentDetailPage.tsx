@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Building2, CalendarCheck, CalendarClock, CalendarPlus, ChevronDown, Clock, Coins, FileSignature, Pencil, Play, Plus, Printer, Square, Trash2, TrendingUp } from 'lucide-react';
 import { assignmentEconomics, timesheetHours } from '@/domain/billing';
 import { calcMargin, marginTone } from '@/domain/tarif';

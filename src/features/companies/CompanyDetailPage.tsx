@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Briefcase, Building2, CalendarCheck, CalendarClock, Globe, Handshake, Mail, MapPin, Pencil, Phone, Plus, Receipt, Trash2, UserRound, Wallet } from 'lucide-react';
 import type { Contact } from '@/types';
 import { ACTIVE_PHASES } from '@/types';

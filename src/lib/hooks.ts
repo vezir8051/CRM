@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 
 /**
  * Führt eine Aktion aus, wenn ein URL-Parameter gesetzt ist (z.B. ?neu=1),

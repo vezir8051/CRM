@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom';
+import type { ReactElement } from 'react';
+import { Link } from 'react-router';
 import { Briefcase, Building2, CalendarClock, User } from 'lucide-react';
 import type { EntityRef } from '@/types';
 import { fullName } from '@/domain/format';
@@ -7,7 +8,7 @@ import { useLookups } from '@/store/selectors';
 const ROUTES = { candidate: '/kandidaten', company: '/unternehmen', job: '/vakanzen', assignment: '/einsaetze' } as const;
 
 /** Bezeichnung + Route eines Bezugs */
-export function useEntityInfo(ref: EntityRef | null | undefined): { label: string; to: string; icon: JSX.Element } | null {
+export function useEntityInfo(ref: EntityRef | null | undefined): { label: string; to: string; icon: ReactElement } | null {
   const l = useLookups();
   if (!ref) return null;
   const to = `${ROUTES[ref.typ]}/${ref.id}`;

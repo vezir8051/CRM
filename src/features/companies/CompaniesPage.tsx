@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Building2, Download, Globe, Plus } from 'lucide-react';
 import type { Company, CompanyDraft, CompanyStatus, ExtractionResult } from '@/types';
 import { COMPANY_STATUS } from '@/types';

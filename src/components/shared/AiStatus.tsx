@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Sparkles } from 'lucide-react';
 import { useAiAvailability } from '@/lib/ai';
 import { cn } from '@/lib/cn';

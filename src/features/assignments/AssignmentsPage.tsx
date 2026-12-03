@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { CalendarClock, Clock, Coins, Plus, TrendingUp, UserCheck } from 'lucide-react';
 import type { Assignment, AssignmentStatus } from '@/types';
 import { ASSIGNMENT_STATUS } from '@/types';

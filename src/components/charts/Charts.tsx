@@ -4,7 +4,7 @@
    mit 4px abgerundetem Ende, Werte direkt beschriftet,
    jedes Element mit <title>-Tooltip.
    ============================================================ */
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { cn } from '@/lib/cn';
 
 const BRAND = '#2563eb';

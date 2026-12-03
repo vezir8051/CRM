@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ArrowRight, Briefcase, CalendarCheck, CalendarClock, Clock, FileClock, Handshake, Lightbulb, Receipt, TriangleAlert, UserRound, Users, Wallet } from 'lucide-react';
 import type { Insight } from '@/domain/insights';
 import { computeInsights } from '@/domain/insights';

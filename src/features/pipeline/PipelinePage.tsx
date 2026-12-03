@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ArrowRight, Ellipsis, Handshake, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Phase, Placement } from '@/types';
 import { ACTIVE_PHASES, PHASES } from '@/types';

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { Calendar, SquareCheck, Clock, Mail, Pencil, Phone, RotateCcw, StickyNote, Trash2, Check, Sparkles, CalendarCheck } from 'lucide-react';
 import type { Activity, ActivityType, EntityRef } from '@/types';
 import { fmtDateTime, fmtRelative, isOverdue } from '@/domain/format';
@@ -10,7 +10,7 @@ import { Badge, EmptyState, IconButton, StatusBadge } from '@/components/ui';
 import { EntityLink } from './EntityLink';
 import { ActivityDialog } from './ActivityDialog';
 
-const ICON: Record<ActivityType, JSX.Element> = {
+const ICON: Record<ActivityType, ReactElement> = {
   Anruf: <Phone size={15} />,
   'E-Mail': <Mail size={15} />,
   Termin: <Calendar size={15} />,

@@ -1,5 +1,5 @@
 import { Suspense, useEffect } from 'react';
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router';
 import { useCurrentUser } from '@/store/session';
 import { Spinner } from '@/components/ui';
 import { Sidebar } from './Sidebar';

@@ -5,9 +5,9 @@
    - «Intelligente Suche»: natürlichsprachige Anfrage → Kandidatenfilter
      (KI, sonst lokale Auswertung)
    ============================================================ */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { ArrowRight, Briefcase, Building2, CalendarClock, Search, Sparkles, User, UserPlus, Globe } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { fullName, normalize } from '@/domain/format';
@@ -23,7 +23,7 @@ interface Entry {
   group: string;
   label: string;
   sub?: string;
-  icon: JSX.Element;
+  icon: ReactElement;
   run: () => void | Promise<void>;
 }
 

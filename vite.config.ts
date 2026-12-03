@@ -53,7 +53,7 @@ function vercelApiDev(): Plugin {
 export default defineConfig({
   plugins: [react(), vercelApiDev()],
   resolve: {
-    alias: { '@': path.resolve(__dirname, 'src') },
+    alias: { '@': path.resolve(import.meta.dirname, 'src') },
   },
   build: {
     chunkSizeWarningLimit: 900,

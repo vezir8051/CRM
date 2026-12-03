@@ -58,22 +58,28 @@ const str = (v: unknown, max = MAX_TEXT_CHARS) => (typeof v === 'string' ? v.sli
 /* ---------- Strukturierter Aufruf mit Modell-Fallback ---------- */
 interface StructuredCall {
   system: string;
-  content: Anthropic.ContentBlockParam[];
+  content: Anthropic.Beta.BetaContentBlockParam[];
   schema: Json;
   maxTokens: number;
 }
 
+/** Modelle mit serverseitigem Fallback bei Sicherheits-Ablehnungen (Haiku und ältere Modelle: nein) */
+const REFUSAL_FALLBACK_MODELS = /^claude-(opus-5-5|sonnet-5-5|fable-5-[12])$/;
+
 async function structured<T>(client: Anthropic, model: string, call: StructuredCall): Promise<T> {
   const run = (m: string) =>
-    client.messages.create({
+    client.beta.messages.create({
       model: m,
       max_tokens: call.maxTokens,
       system: call.system,
       messages: [{ role: 'user', content: call.content }],
-      output_config: { format: { type: 'json_schema', schema: call.schema } },
+      // Extraktion braucht keine tiefe Überlegung; explizit, weil die Standardwerte je Modell abweichen
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: call.schema } },
+      // Lehnt das Modell ab, beantwortet ein passendes anderes Modell die Anfrage im selben Aufruf
+      ...(REFUSAL_FALLBACK_MODELS.test(m) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
     });
 
-  let msg: Anthropic.Message;
+  let msg: Anthropic.Beta.BetaMessage;
   try {
     msg = await run(model);
   } catch (err) {
@@ -84,7 +90,7 @@ async function structured<T>(client: Anthropic, model: string, call: StructuredC
 
   if (msg.stop_reason === 'refusal') throw new HttpError(422, 'Die KI hat die Anfrage abgelehnt. Bitte Inhalt prüfen.');
   if (msg.stop_reason === 'max_tokens') throw new HttpError(502, 'Die KI-Antwort war zu lang und wurde abgeschnitten.');
-  const text = msg.content.find((b): b is Anthropic.TextBlock => b.type === 'text')?.text;
+  const text = msg.content.find((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')?.text;
   if (!text) throw new HttpError(502, 'Leere Antwort der KI.');
   try {
     return JSON.parse(text) as T;
@@ -121,7 +127,7 @@ const CV_FIELDS = [
 async function taskCv(client: Anthropic, model: string, body: Json) {
   const input = (body.input ?? {}) as Json;
   const today = str(body.today, 10);
-  const content: Anthropic.ContentBlockParam[] = [];
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
   if (input.kind === 'pdf') {
     content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: str(input.base64, MAX_BODY_BYTES) } });
   } else if (input.kind === 'image') {

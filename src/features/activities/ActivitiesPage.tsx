@@ -53,7 +53,8 @@ export default function ActivitiesPage() {
   const me = useCurrentUser();
   const [view, setView] = useState<View>('offen');
   const [typ, setTyp] = useState<ActivityType | ''>('');
-  const [userId, setUserId] = useState<string>(me?.id ?? '');
+  // Eigene Aktivitäten vorauswählen – hat die Person keine offenen, alle zeigen
+  const [userId, setUserId] = useState<string>(() => (me && activities.some((a) => !a.erledigt && a.userId === me.id) ? me.id : ''));
   const [q, setQ] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const today = todayISO();

@@ -7,11 +7,15 @@
    Meta-Angaben und LinkedIn-Link aus.
 
    Sicherheit: nur http(s) auf Port 80/443, DNS-Auflösung wird gegen
-   private/interne Adressbereiche geprüft (auch nach Weiterleitungen),
+   private/interne Adressbereiche geprüft (auch nach Weiterleitungen und
+   beim Verbindungsaufbau selbst, gegen DNS-Rebinding),
    Zeit- und Grössenlimits.
    ============================================================ */
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { lookup as lookupCb, type LookupAddress } from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP, type LookupFunction } from 'node:net';
 
 const MAX_BYTES = 1_500_000;
 const TIMEOUT_MS = 8_000;
@@ -50,6 +54,54 @@ async function assertPublicUrl(u: URL): Promise<void> {
   if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error('Diese Adresse ist nicht erlaubt.');
 }
 
+/**
+ * DNS-Auflösung beim Verbindungsaufbau: dieselbe Adresse wird geprüft und verwendet.
+ * Verhindert DNS-Rebinding (erst öffentliche IP bei der Prüfung, dann interne beim Abruf).
+ */
+const safeLookup: LookupFunction = (hostname, options, callback) => {
+  lookupCb(hostname, { ...options, all: true }, (err, addrs: LookupAddress[]) => {
+    if (err) return callback(err, '', 0);
+    if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) {
+      return callback(Object.assign(new Error('Diese Adresse ist nicht erlaubt.'), { code: 'EBLOCKED' }), '', 0);
+    }
+    if (options.all) return (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, addrs);
+    callback(null, addrs[0]!.address, addrs[0]!.family);
+  });
+};
+
+interface RawResponse {
+  status: number;
+  location: string;
+  contentType: string;
+  body: http.IncomingMessage;
+}
+
+function request(url: URL, signal: AbortSignal): Promise<RawResponse> {
+  const lib = url.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = lib.get(
+      url,
+      {
+        lookup: safeLookup,
+        signal,
+        headers: {
+          'user-agent': 'Mozilla/5.0 (compatible; PersoCRM-Import/2.0)',
+          accept: 'text/html,application/xhtml+xml',
+          'accept-language': 'de-CH,de;q=0.9,fr;q=0.6,en;q=0.5',
+        },
+      },
+      (res) =>
+        resolve({
+          status: res.statusCode ?? 0,
+          location: String(res.headers.location ?? ''),
+          contentType: String(res.headers['content-type'] ?? ''),
+          body: res,
+        }),
+    );
+    req.on('error', reject);
+  });
+}
+
 /* ---------- Abruf mit geprüften Weiterleitungen ---------- */
 async function fetchHtml(start: URL): Promise<{ url: URL; html: string } | null> {
   let url = start;
@@ -58,47 +110,31 @@ async function fetchHtml(start: URL): Promise<{ url: URL; html: string } | null>
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(url, {
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'user-agent': 'Mozilla/5.0 (compatible; PersoCRM-Import/2.0)',
-          accept: 'text/html,application/xhtml+xml',
-          'accept-language': 'de-CH,de;q=0.9,fr;q=0.6,en;q=0.5',
-        },
-      });
+      const res = await request(url, controller.signal);
       if (res.status >= 300 && res.status < 400) {
-        const loc = res.headers.get('location');
-        if (!loc) return null;
-        url = new URL(loc, url);
+        res.body.resume();
+        if (!res.location) return null;
+        url = new URL(res.location, url);
         continue;
       }
-      if (!res.ok || !res.body) return null;
-      const type = res.headers.get('content-type') ?? '';
-      if (!/html|xml|text\/plain/i.test(type)) return null;
+      if (res.status < 200 || res.status >= 300 || !/html|xml|text\/plain/i.test(res.contentType)) {
+        res.body.resume();
+        return null;
+      }
 
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
+      const chunks: Buffer[] = [];
       let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        chunks.push(value);
+      for await (const chunk of res.body) {
+        const buf = chunk as Buffer;
+        chunks.push(buf);
+        size += buf.length;
         if (size > MAX_BYTES) {
           controller.abort();
           break;
         }
       }
-      const bytes = new Uint8Array(size > MAX_BYTES ? MAX_BYTES : size);
-      let offset = 0;
-      for (const c of chunks) {
-        const part = c.subarray(0, Math.min(c.length, bytes.length - offset));
-        bytes.set(part, offset);
-        offset += part.length;
-        if (offset >= bytes.length) break;
-      }
-      return { url, html: decode(bytes, type) };
+      const bytes = new Uint8Array(Buffer.concat(chunks).subarray(0, MAX_BYTES));
+      return { url, html: decode(bytes, res.contentType) };
     } catch (e) {
       if ((e as Error).message?.includes('nicht erlaubt')) throw e;
       return null;

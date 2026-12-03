@@ -149,9 +149,10 @@ export default function JobDetailPage() {
       )}
 
       {tab === 'pipeline' && <PipelineTab job={job} placements={own} onPropose={() => setProposeOpen(true)} />}
-      {tab === 'matching' && <MatchingTab job={job} />}
+      {tab === 'matching' && <MatchingTab key={job.id} job={job} />}
       {tab === 'inserat' && (
         <InseratTab
+          key={job.id}
           job={job}
           onSave={(inserat) => {
             updateJob(job.id, { inserat });

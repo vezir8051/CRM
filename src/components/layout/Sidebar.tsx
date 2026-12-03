@@ -25,7 +25,7 @@ export function Sidebar() {
         )}
       >
         <div className="flex items-center gap-2.5 border-b border-white/5 px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 text-[17px] font-bold text-white shadow-[0_2px_8px_rgba(37,99,235,.5)]">P</div>
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-linear-to-br from-blue-500 to-blue-700 text-[17px] font-bold text-white shadow-[0_2px_8px_rgba(37,99,235,.5)]">P</div>
           <div className="leading-tight">
             <div className="text-[15.5px] font-bold text-white">PersoCRM</div>
             <div className="text-[10.5px] font-medium uppercase tracking-wider">Vermittlung & Verleih</div>

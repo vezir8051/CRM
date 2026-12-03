@@ -15,7 +15,7 @@ export function SearchInput({ value, onChange, placeholder = 'Suchen…', classN
         className="input-base pl-8 pr-8 [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (
-        <button type="button" onClick={() => onChange('')} className="absolute right-2 rounded p-0.5 text-subtle hover:text-fg" aria-label="Suche leeren">
+        <button type="button" onClick={() => onChange('')} className="absolute right-2 rounded-sm p-0.5 text-subtle hover:text-fg" aria-label="Suche leeren">
           <X size={14} />
         </button>
       )}
@@ -24,7 +24,7 @@ export function SearchInput({ value, onChange, placeholder = 'Suchen…', classN
 }
 
 export function Kbd({ children }: { children: string }) {
-  return <kbd className="rounded border border-line bg-surface-2 px-1.5 py-0.5 font-sans text-[10.5px] font-semibold text-muted">{children}</kbd>;
+  return <kbd className="rounded-sm border border-line bg-surface-2 px-1.5 py-0.5 font-sans text-[10.5px] font-semibold text-muted">{children}</kbd>;
 }
 
 /** Werkzeugleiste über Listen */

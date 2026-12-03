@@ -20,7 +20,7 @@ export function AuditList({ entity, entityId, extraIds = [] }: { entity: AuditEn
     <ol className="relative ml-2 space-y-3 border-l border-line pl-5">
       {entries.map((e) => (
         <li key={e.id} className="relative">
-          <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-brand" />
+          <span className="absolute left-[-25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-brand" />
           <div className="text-[13px] font-medium">{e.text}</div>
           <div className="text-[11.5px] text-subtle">
             {fmtDateTime(e.ts)} · {l.user.get(e.userId)?.name ?? 'System'}

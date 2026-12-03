@@ -64,7 +64,7 @@ export function StatsCard({ title, value, icon: Icon, gradient = 'blue', change,
   const body = (
     <>
       {/* dezenter Farbschein für die Glas-Optik */}
-      <div aria-hidden className={cn('pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-gradient-to-br opacity-[0.14] blur-2xl dark:opacity-25', g.glow)} />
+      <div aria-hidden className={cn('pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-linear-to-br opacity-[0.14] blur-2xl dark:opacity-25', g.glow)} />
       <div className="relative flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-[12.5px] font-medium text-muted">{title}</p>
@@ -75,7 +75,7 @@ export function StatsCard({ title, value, icon: Icon, gradient = 'blue', change,
             hint && <p className="mt-1 truncate text-[12px] text-subtle">{hint}</p>
           )}
         </div>
-        <div className={cn('hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-lg sm:flex', g.tile)}>
+        <div className={cn('hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-linear-to-br text-white shadow-lg sm:flex', g.tile)}>
           <Icon size={21} aria-hidden />
         </div>
       </div>
@@ -89,7 +89,7 @@ export function StatsCard({ title, value, icon: Icon, gradient = 'blue', change,
       className="glass-card h-full transition-shadow hover:shadow-md"
     >
       {to ? (
-        <Link to={to} className="relative block h-full rounded-2xl p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 sm:p-5">
+        <Link to={to} className="relative block h-full rounded-2xl p-4 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand/40 sm:p-5">
           {body}
         </Link>
       ) : (

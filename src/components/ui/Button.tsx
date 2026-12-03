@@ -7,10 +7,10 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'soft
 export type ButtonSize = 'sm' | 'md';
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-brand text-brand-fg shadow-sm hover:bg-brand-hover',
+  primary: 'bg-brand text-brand-fg shadow-xs hover:bg-brand-hover',
   secondary: 'bg-surface text-fg border border-line shadow-card hover:bg-surface-2',
   ghost: 'text-muted hover:bg-surface-2 hover:text-fg',
-  danger: 'bg-red-600 text-white shadow-sm hover:bg-red-700',
+  danger: 'bg-red-600 text-white shadow-xs hover:bg-red-700',
   soft: 'bg-brand-soft text-brand hover:bg-brand/15',
 };
 
@@ -20,7 +20,7 @@ const SIZES: Record<ButtonSize, string> = {
 };
 
 const base =
-  'inline-flex items-center justify-center font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-55';
+  'inline-flex items-center justify-center font-semibold whitespace-nowrap transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-55';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -68,7 +68,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       title={label}
       aria-label={label}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-md text-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-40',
+        'inline-flex shrink-0 items-center justify-center rounded-md text-muted transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-40',
         size === 'sm' ? 'h-7 w-7' : 'h-8 w-8',
         tone === 'danger' ? 'hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50' : 'hover:bg-surface-2 hover:text-fg',
         className,

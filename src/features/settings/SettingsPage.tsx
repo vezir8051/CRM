@@ -313,7 +313,7 @@ function AiTab() {
         <CardHeader title="Datenschutz" />
         <CardBody className="space-y-3 text-[13px] text-muted">
           <p>Ohne KI arbeitet PersoCRM vollständig lokal mit eingebauter Erkennung. Mit KI werden nur die Inhalte der jeweiligen Aktion (z.B. ein Lebenslauf) an Anthropic übermittelt.</p>
-          <p>Für den Betrieb im Team empfiehlt sich der Server-Schlüssel als Umgebungsvariable <code className="rounded bg-surface-2 px-1">ANTHROPIC_API_KEY</code> auf Vercel, optional geschützt mit <code className="rounded bg-surface-2 px-1">APP_ACCESS_TOKEN</code>.</p>
+          <p>Für den Betrieb im Team empfiehlt sich der Server-Schlüssel als Umgebungsvariable <code className="rounded-sm bg-surface-2 px-1">ANTHROPIC_API_KEY</code> auf Vercel, optional geschützt mit <code className="rounded-sm bg-surface-2 px-1">APP_ACCESS_TOKEN</code>.</p>
           <p>Kandidatinnen und Kandidaten sind über die Bearbeitung ihrer Daten zu informieren (revDSG).</p>
         </CardBody>
       </Card>

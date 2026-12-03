@@ -187,10 +187,10 @@ export default function PipelinePage() {
                         />
                       </div>
                       <div className="mt-2 flex items-center gap-2 text-[11.5px]">
-                        <span className={cn('rounded px-1.5 py-0.5 font-semibold', stale ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300' : 'bg-surface-2 text-muted')}>
+                        <span className={cn('rounded-sm px-1.5 py-0.5 font-semibold', stale ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300' : 'bg-surface-2 text-muted')}>
                           {tage === 0 ? 'heute' : `${tage} T.`} in Phase
                         </span>
-                        {job?.art === 'Temporär' && <span className="rounded bg-cyan-50 px-1.5 py-0.5 font-semibold text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300">Temporär</span>}
+                        {job?.art === 'Temporär' && <span className="rounded-sm bg-cyan-50 px-1.5 py-0.5 font-semibold text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300">Temporär</span>}
                         {p.honorar ? <span className="ml-auto font-semibold text-muted">{fmtCHF(p.honorar)}</span> : null}
                       </div>
                     </article>

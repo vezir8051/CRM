@@ -54,7 +54,7 @@ export function InfoList({ items, className }: { items: [ReactNode, ReactNode][]
       {items.map(([k, v], i) => (
         <div key={i} className="contents">
           <dt className="text-muted">{k}</dt>
-          <dd className="min-w-0 break-words font-medium">{v === null || v === undefined || v === '' ? <span className="text-subtle">–</span> : v}</dd>
+          <dd className="min-w-0 wrap-break-word font-medium">{v === null || v === undefined || v === '' ? <span className="text-subtle">–</span> : v}</dd>
         </div>
       ))}
     </dl>

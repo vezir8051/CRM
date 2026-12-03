@@ -19,7 +19,7 @@ export function Topbar() {
   const setSidebarOpen = useUi((s) => s.setSidebarOpen);
 
   return (
-    <header className="no-print sticky top-0 z-20 flex h-[60px] items-center gap-3 border-b border-line bg-surface/90 px-4 backdrop-blur md:px-6">
+    <header className="no-print sticky top-0 z-20 flex h-[60px] items-center gap-3 border-b border-line bg-surface/90 px-4 backdrop-blur-sm md:px-6">
       <IconButton label="Menü" className="lg:hidden" onClick={() => setSidebarOpen(true)}>
         <Menu size={20} />
       </IconButton>

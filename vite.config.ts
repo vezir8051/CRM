@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import type { Plugin, ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -51,7 +52,7 @@ function vercelApiDev(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), vercelApiDev()],
+  plugins: [react(), tailwindcss(), vercelApiDev()],
   resolve: {
     alias: { '@': path.resolve(import.meta.dirname, 'src') },
   },

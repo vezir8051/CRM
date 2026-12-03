@@ -48,7 +48,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
   return createPortal(
     <div
       data-modal-overlay
-      className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-slate-950/50 p-4 pt-[6vh] animate-fade-in"
+      className="fixed inset-0 z-100 flex items-start justify-center overflow-y-auto bg-slate-950/50 p-4 pt-[6vh] animate-fade-in"
       onMouseDown={(e) => {
         if (!persistent && e.target === e.currentTarget) onClose();
       }}
@@ -58,7 +58,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        className={cn('flex max-h-[88vh] w-full flex-col rounded-2xl border border-line bg-surface shadow-pop outline-none animate-slide-up', SIZES[size])}
+        className={cn('flex max-h-[88vh] w-full flex-col rounded-2xl border border-line bg-surface shadow-pop outline-hidden animate-slide-up', SIZES[size])}
       >
         <div data-modal-chrome className="flex items-start gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0">

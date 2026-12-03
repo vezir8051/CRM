@@ -44,7 +44,7 @@ export function ActivityRow({ a, showBezug = false, compact = false }: { a: Acti
       <ActivityIcon typ={a.typ} />
       <div className="min-w-0 flex-1">
         <div className={cn('text-[13.5px] font-semibold', a.erledigt && 'text-subtle line-through')}>{a.betreff}</div>
-        {!compact && a.beschreibung && <div className="mt-0.5 break-words text-[12.5px] text-muted">{a.beschreibung}</div>}
+        {!compact && a.beschreibung && <div className="mt-0.5 wrap-break-word text-[12.5px] text-muted">{a.beschreibung}</div>}
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-subtle">
           {!compact && <StatusBadge value={a.typ} />}
           {a.auto && (

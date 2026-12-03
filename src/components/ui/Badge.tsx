@@ -58,7 +58,7 @@ export function Tag({ children, active, onRemove, className }: { children: React
     >
       {children}
       {onRemove && (
-        <button type="button" onClick={onRemove} className="-mr-0.5 rounded px-0.5 text-subtle hover:text-red-600" aria-label="Entfernen">
+        <button type="button" onClick={onRemove} className="-mr-0.5 rounded-sm px-0.5 text-subtle hover:text-red-600" aria-label="Entfernen">
           ×
         </button>
       )}

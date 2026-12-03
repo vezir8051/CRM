@@ -25,7 +25,7 @@ export function FileDropzone({ accept, file, onFile, title = 'Datei hierhin zieh
         if (f) onFile(f);
       }}
       className={cn(
-        'cursor-pointer rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+        'cursor-pointer rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand/40',
         over ? 'border-brand bg-brand-soft' : 'border-line hover:border-brand hover:bg-brand-soft/50',
       )}
     >

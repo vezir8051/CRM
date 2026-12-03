@@ -109,7 +109,7 @@ export function DonutChart({ data, centerLabel, size = 170 }: { data: DonutDatum
       <ul className="min-w-[140px] space-y-1.5 text-[13px]">
         {data.map((d) => (
           <li key={d.label} className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: d.color }} />
+            <span className="h-2.5 w-2.5 shrink-0 rounded-xs" style={{ background: d.color }} />
             <span className="text-muted">{d.label}</span>
             <span className="ml-auto pl-3 font-semibold tabular-nums">{d.value}</span>
           </li>

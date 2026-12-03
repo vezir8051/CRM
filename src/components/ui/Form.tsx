@@ -75,7 +75,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
     <select
       ref={ref}
       className={cn(
-        'input-base appearance-none bg-[length:14px] bg-[right_10px_center] bg-no-repeat pr-8',
+        'input-base appearance-none bg-size-[14px] bg-position-[right_10px_center] bg-no-repeat pr-8',
         "bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")]",
         className,
       )}
@@ -93,7 +93,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 export function Checkbox({ label, checked, onChange, className, disabled }: { label: ReactNode; checked: boolean; onChange: (v: boolean) => void; className?: string; disabled?: boolean }) {
   return (
     <label className={cn('inline-flex cursor-pointer select-none items-center gap-2 text-sm text-fg', disabled && 'cursor-not-allowed opacity-60', className)}>
-      <input type="checkbox" className="h-4 w-4 rounded border-line accent-[rgb(var(--brand))]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" className="h-4 w-4 rounded-sm border-line accent-[rgb(var(--brand))]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
   );
@@ -150,7 +150,7 @@ export function TagInput({ value, onChange, placeholder, suggestions = [] }: { v
         </Tag>
       ))}
       <input
-        className="min-w-[120px] flex-1 bg-transparent text-sm outline-none placeholder:text-subtle"
+        className="min-w-[120px] flex-1 bg-transparent text-sm outline-hidden placeholder:text-subtle"
         value={draft}
         list={listId}
         placeholder={value.length ? '' : placeholder}

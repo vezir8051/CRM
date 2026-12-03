@@ -139,7 +139,7 @@ export function CommandPalette() {
 
   let lastGroup = '';
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-start justify-center bg-slate-950/50 p-4 pt-[12vh] animate-fade-in" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="fixed inset-0 z-110 flex items-start justify-center bg-slate-950/50 p-4 pt-[12vh] animate-fade-in" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface shadow-pop animate-slide-up">
         <div className="flex items-center gap-3 border-b border-line px-4">
           {busy ? <Spinner size={16} className="text-brand" /> : <Search size={17} className="text-subtle" />}
@@ -148,7 +148,7 @@ export function CommandPalette() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Suchen, springen oder fragen…"
-            className="h-12 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle"
+            className="h-12 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-subtle"
             onKeyDown={(e) => {
               if (e.key === 'Escape') close();
               else if (e.key === 'ArrowDown') {

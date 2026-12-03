@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.13"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -31,11 +31,16 @@
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.87.0",
     "mammoth": "^1.13.0",
-    "pdfjs-dist": "^4.4.168",
+    "pdfjs-dist": "^6.5.438",
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^7.18.7",
     "zustand": "^5.1.0"
+  },
+  "overrides": {
+    "standardwebhooks": {
+      "@stablelib/ed25519": "^2.1.1"
+    }
   }
 }

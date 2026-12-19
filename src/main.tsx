@@ -5,9 +5,11 @@ import App from './App';
 import { STORAGE_KEY, useData } from '@/store/data';
 import { applyTheme, useUi } from '@/store/ui';
 import { migrateFromV1, V1_STORAGE_KEY } from '@/data/migrate';
+import { installErrorCapture } from '@/lib/debug';
 
 /** Einmalige Übernahme der v1-Daten, falls noch kein v2-Bestand existiert */
 async function bootstrap() {
+  installErrorCapture();
   try {
     const v1 = localStorage.getItem(V1_STORAGE_KEY);
     // Nur migrieren, wenn noch nie ein v2-Bestand gespeichert wurde

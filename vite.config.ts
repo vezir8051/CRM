@@ -3,6 +3,7 @@ import type { Plugin, ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 /**
@@ -51,8 +52,27 @@ function vercelApiDev(): Plugin {
   };
 }
 
+/** Commit für das Debug-Menü: auf Vercel aus der Umgebung, lokal aus git */
+function gitCommit(): string {
+  if (process.env.VERCEL_GIT_COMMIT_SHA) return process.env.VERCEL_GIT_COMMIT_SHA;
+  try {
+    return execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), vercelApiDev()],
+  define: {
+    __BUILD__: JSON.stringify({
+      version: process.env.npm_package_version ?? '',
+      commit: gitCommit().slice(0, 7),
+      branch: process.env.VERCEL_GIT_COMMIT_REF ?? '',
+      time: new Date().toISOString(),
+      env: process.env.VERCEL_ENV ?? 'lokal',
+    }),
+  },
   resolve: {
     alias: { '@': path.resolve(import.meta.dirname, 'src') },
   },

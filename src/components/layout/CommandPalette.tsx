@@ -8,11 +8,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
-import { ArrowRight, Briefcase, Building2, CalendarClock, Search, Sparkles, User, UserPlus, Globe } from 'lucide-react';
+import { ArrowRight, Briefcase, Bug, Building2, CalendarClock, Search, Sparkles, User, UserPlus, Globe } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { fullName, normalize } from '@/domain/format';
 import { candidateMatchesText, filterToParams, vocabularyFrom } from '@/domain/search';
 import { smartSearch } from '@/lib/ai';
+import { useDebug } from '@/lib/debug';
 import { useData } from '@/store/data';
 import { toast, useUi } from '@/store/ui';
 import { Kbd, Spinner } from '@/components/ui';
@@ -121,6 +122,7 @@ export function CommandPalette() {
       { id: 'a-kand', group: 'Aktionen', label: 'Neuer Kandidat', icon: <UserPlus size={16} />, run: () => go('/kandidaten?neu=1') },
       { id: 'a-vak', group: 'Aktionen', label: 'Neue Vakanz', icon: <Briefcase size={16} />, run: () => go('/vakanzen?neu=1') },
       { id: 'a-einsatz', group: 'Aktionen', label: 'Neuer Einsatz', icon: <CalendarClock size={16} />, run: () => go('/einsaetze?neu=1') },
+      { id: 'a-debug', group: 'Aktionen', label: 'Debug-Menü öffnen', sub: 'Ctrl + Alt + D', icon: <Bug size={16} />, run: () => { close(); useDebug.getState().setOpen(true); } },
     ];
     const nav: Entry[] = ALL_NAV_ITEMS.map((i) => ({ id: `n${i.to}`, group: 'Navigation', label: i.label, icon: <i.icon size={16} />, run: () => go(i.to) }));
     const match = (e: Entry) => !n || normalize(e.label).includes(n);

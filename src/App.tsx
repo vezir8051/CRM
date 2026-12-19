@@ -2,6 +2,7 @@ import { lazy } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ConfirmHost, Toaster } from '@/components/layout/Overlays';
+import { DebugPanel } from '@/components/layout/DebugPanel';
 import { EmptyState, ButtonLink } from '@/components/ui';
 import LoginPage from '@/features/auth/LoginPage';
 import { SearchX } from 'lucide-react';
@@ -62,6 +63,7 @@ export default function App() {
       </Routes>
       <Toaster />
       <ConfirmHost />
+      <DebugPanel />
       <Link to="/" className="hidden" aria-hidden />
     </BrowserRouter>
   );

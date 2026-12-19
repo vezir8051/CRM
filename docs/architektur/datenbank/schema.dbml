@@ -1,0 +1,1947 @@
+// ============================================================
+// Datenbankmodell – Schweizer Recruiting- und Temporärsoftware
+// Entwurf 0.1, 19.12.2026 (Phase 0, nicht freigegeben)
+//
+// Konventionen (gelten für alle Tabellen, werden nicht wiederholt):
+// - id: uuid (UUIDv7, in der Anwendung erzeugt), Primärschlüssel
+// - Mandantentabellen haben tenant_id uuid NOT NULL und UNIQUE (tenant_id, id).
+//   Fremdschlüssel innerhalb eines Mandanten sind zusammengesetzt:
+//   (tenant_id, x_id) REFERENCES x (tenant_id, id). Unten vereinfacht als ref: > x.id.
+// - Standardspalten [std]: created_at timestamptz, created_by uuid, updated_at timestamptz,
+//   updated_by uuid, version integer (optimistisches Sperren)
+// - Geld numeric(14,2), Sätze numeric(9,6), Stunden numeric(7,2)
+// - Gültigkeit: valid_during daterange (inklusive Start, exklusive Ende),
+//   Überlappungsverbot per EXCLUDE USING gist, wo vermerkt [no-overlap]
+// - *_enc: auf Feldebene verschlüsselt (Envelope-Verschlüsselung, Schlüssel je Mandant)
+// - *_hash: Blind Index (HMAC) für Suche/Eindeutigkeit verschlüsselter Felder
+// - tenant_id null = Plattform-Datensatz (global, für Mandanten nur lesbar)
+// ============================================================
+
+// ---------------- Plattform (global) ----------------
+TableGroup plattform {
+  tenants
+  plans
+  plan_prices
+  plan_features
+  subscriptions
+  tenant_feature_overrides
+  usage_records
+  platform_users
+  support_access_grants
+  subprocessors
+}
+
+Table tenants {
+  id uuid [pk]
+  slug text [unique, not null]
+  name text [not null]
+  legal_name text
+  uid_number text            // UID CHE-xxx.xxx.xxx
+  status text [not null]     // trial | active | suspended | cancelled | deleted
+  data_region text [not null, default: 'CH']
+  default_locale text [not null, default: 'de-CH']
+  created_at timestamptz
+  activated_at timestamptz
+  cancelled_at timestamptz
+  deletion_due_at date       // nach Kündigung + vereinbarter Exportfrist
+}
+
+Table plans {
+  id uuid [pk]
+  code text [unique, not null]
+  name text [not null]
+  billing_model text [not null] // seat | active_worker | flat (Entscheid E-5)
+  active boolean [not null]
+}
+
+Table plan_prices {
+  id uuid [pk]
+  plan_id uuid [ref: > plans.id]
+  valid_during daterange [not null] // [no-overlap je plan_id, unit]
+  unit text [not null]
+  unit_price numeric(12,2) [not null]
+  currency char(3) [not null, default: 'CHF']
+}
+
+Table plan_features {
+  plan_id uuid [ref: > plans.id]
+  feature_key text [not null]   // recruiting | staffing | payroll | billing | portals | ai | integrations
+  limit_value integer
+  indexes { (plan_id, feature_key) [pk] }
+}
+
+Table subscriptions {
+  id uuid [pk]
+  tenant_id uuid [ref: > tenants.id, not null]
+  plan_id uuid [ref: > plans.id, not null]
+  status text [not null]        // trialing | active | past_due | cancelled
+  current_period daterange [not null]
+  seats integer
+  external_ref text
+  started_at timestamptz
+  cancelled_at timestamptz
+}
+
+Table tenant_feature_overrides {
+  tenant_id uuid [ref: > tenants.id]
+  feature_key text
+  enabled boolean [not null]
+  limit_value integer
+  valid_until date
+  reason text
+  indexes { (tenant_id, feature_key) [pk] }
+}
+
+Table usage_records {
+  id uuid [pk]
+  tenant_id uuid [ref: > tenants.id, not null]
+  metric text [not null]        // active_users | active_workers | ai_requests | storage_bytes
+  period date [not null]        // Monatserster
+  quantity numeric(14,2) [not null]
+  recorded_at timestamptz
+  indexes { (tenant_id, metric, period) [unique] }
+}
+
+Table platform_users {
+  id uuid [pk]
+  user_id uuid [ref: > users.id, unique, not null]
+  role text [not null]          // platform_admin | support | rule_maintainer | rule_reviewer
+  active boolean [not null]
+}
+
+Table support_access_grants {
+  id uuid [pk]
+  tenant_id uuid [ref: > tenants.id, not null]
+  platform_user_id uuid [ref: > platform_users.id, not null]
+  granted_by_user_id uuid [ref: > users.id, not null] // Mandanten-Admin
+  reason text [not null]
+  scope text [not null]         // read | read_write
+  starts_at timestamptz [not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+}
+
+Table subprocessors {
+  id uuid [pk]
+  name text [not null]
+  service text [not null]       // Hosting, E-Mail, KI, Signatur ...
+  location text [not null]      // Land/Region der Verarbeitung
+  safeguard text                // Angemessenheit / Garantien nach DSG Art. 16
+  dpa_document_ref text
+  valid_during daterange [not null]
+}
+
+// ---------------- Identität und Zugriff ----------------
+TableGroup zugriff {
+  users
+  tenant_memberships
+  permissions
+  roles
+  role_permissions
+  membership_roles
+  user_sessions
+  api_clients
+}
+
+Table users {
+  id uuid [pk]
+  idp_subject text [unique, not null] // OIDC sub
+  email citext [unique, not null]
+  display_name text [not null]
+  locale text
+  status text [not null]        // active | disabled
+  last_login_at timestamptz
+  created_at timestamptz
+}
+
+Table tenant_memberships {
+  id uuid [pk]
+  tenant_id uuid [ref: > tenants.id, not null]
+  user_id uuid [ref: > users.id, not null]
+  kind text [not null]          // staff | portal_employee | portal_customer
+  status text [not null]        // invited | active | suspended | left
+  employee_id uuid [ref: > employees.id]  // nur portal_employee
+  contact_id uuid [ref: > contacts.id]    // nur portal_customer
+  default_branch_id uuid [ref: > branches.id]
+  invited_at timestamptz
+  joined_at timestamptz
+  indexes { (tenant_id, user_id) [unique] }
+}
+
+Table permissions {
+  code text [pk]                // z. B. candidate.read, payroll.approve
+  module text [not null]
+  description text [not null]
+  sensitive boolean [not null]  // Zugriff wird protokolliert
+}
+
+Table roles {
+  id uuid [pk]
+  tenant_id uuid [ref: > tenants.id]  // null = Systemvorlage
+  key text [not null]
+  name text [not null]
+  description text
+  is_system boolean [not null]
+  indexes { (tenant_id, key) [unique] }
+}
+
+Table role_permissions {
+  role_id uuid [ref: > roles.id]
+  permission_code text [ref: > permissions.code]
+  indexes { (role_id, permission_code) [pk] }
+}
+
+Table membership_roles {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  membership_id uuid [ref: > tenant_memberships.id, not null]
+  role_id uuid [ref: > roles.id, not null]
+  branch_id uuid [ref: > branches.id] // null = ganze Firma
+  created_at timestamptz
+  created_by uuid
+  indexes { (membership_id, role_id, branch_id) [unique] }
+}
+
+Table user_sessions {
+  id uuid [pk]
+  user_id uuid [ref: > users.id, not null]
+  tenant_id uuid [ref: > tenants.id]  // aktiver Mandant
+  created_at timestamptz [not null]
+  last_seen_at timestamptz [not null]
+  expires_at timestamptz [not null]
+  ip_hash bytea
+  user_agent text
+  revoked_at timestamptz
+}
+
+Table api_clients {
+  id uuid [pk]
+  tenant_id uuid [ref: > tenants.id, not null]
+  name text [not null]
+  key_hash bytea [not null]
+  scopes text[] [not null]
+  created_by uuid
+  last_used_at timestamptz
+  revoked_at timestamptz
+}
+
+// ---------------- Firma und Stammdaten ----------------
+TableGroup firma {
+  tenant_profiles
+  branches
+  avg_permits
+  tenant_settings
+  number_sequences
+  catalog_values
+  skills
+}
+
+Table tenant_profiles {
+  tenant_id uuid [pk, ref: - tenants.id]
+  street text
+  postal_code text
+  city text
+  canton char(2)
+  phone text
+  email text
+  website text
+  vat_number text               // MWST-Nr.
+  invoice_iban text
+  ahv_office_name text          // Ausgleichskasse
+  ahv_member_number text        // Abrechnungsnummer
+  logo_document_id uuid [ref: > documents.id]
+  // [std]
+}
+
+Table branches {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  name text [not null]
+  street text
+  postal_code text
+  city text
+  canton char(2) [not null]
+  is_head_office boolean [not null]
+  active boolean [not null]
+  // [std]
+}
+
+Table avg_permits {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  branch_id uuid [ref: > branches.id] // null = Hauptsitz
+  kind text [not null]          // placement | staffing | staffing_abroad (AVG Art. 12)
+  authority_name text [not null]
+  authority_address text [not null]   // Pflichtangabe Verleihvertrag (AVG Art. 22 Abs. 1 lit. a)
+  permit_number text
+  valid_during daterange [not null]
+  deposit_note text             // Kaution (Rechtlich prüfen R-4)
+  document_id uuid [ref: > documents.id]
+  // [std]
+}
+
+Table tenant_settings {
+  tenant_id uuid
+  key text
+  value jsonb [not null]
+  updated_at timestamptz
+  updated_by uuid
+  indexes { (tenant_id, key) [pk] }
+}
+
+Table number_sequences {
+  tenant_id uuid
+  key text                      // candidate | employee | customer | job | assignment | contract | invoice | payroll_run
+  prefix text
+  next_value bigint [not null]
+  padding smallint [not null]
+  indexes { (tenant_id, key) [pk] }
+}
+
+Table catalog_values {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform-Vorgabe
+  catalog text [not null]       // candidate_source | document_category | rejection_reason | industry ...
+  code text [not null]
+  label jsonb [not null]        // {"de": "...", "fr": "..."}
+  sort smallint
+  active boolean [not null]
+  indexes { (tenant_id, catalog, code) [unique] }
+}
+
+Table skills {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  name text [not null]
+  synonyms text[]
+  category text
+  indexes { (tenant_id, name) [unique] }
+}
+
+// ---------------- Personen und Kandidaten ----------------
+TableGroup kandidaten {
+  persons
+  person_addresses
+  person_work_permits
+  person_languages
+  candidates
+  candidate_skills
+  candidate_experiences
+  candidate_educations
+  candidate_cv_extractions
+  match_suggestions
+}
+
+Table persons {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  salutation text
+  first_name text [not null]
+  last_name text [not null]
+  birth_date date               // erhöhter Schutzbedarf
+  nationality char(2)
+  email citext
+  phone text
+  mobile text
+  preferred_language text
+  anonymized_at timestamptz     // nach Löschlauf: Namen ersetzt, Bezüge bleiben
+  // [std]
+  indexes {
+    (tenant_id, last_name, first_name)
+    (tenant_id, email)
+  }
+  // Volltext/Trigramm über Name, E-Mail (generierte Spalte search_text)
+}
+
+Table person_addresses {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  person_id uuid [ref: > persons.id, not null]
+  kind text [not null]          // home | postal
+  street text
+  house_number text
+  postal_code text
+  city text
+  canton char(2)                // Wohnkanton: relevant für Quellensteuer
+  country char(2) [not null]
+  valid_during daterange [not null] // [no-overlap je person_id, kind]
+  // [std]
+}
+
+Table person_work_permits {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  person_id uuid [ref: > persons.id, not null]
+  permit_type text [not null]   // Katalog: Schweizer/in, C, B, L, G, ... (Fachlich prüfen F-1)
+  valid_from date
+  valid_to date
+  document_id uuid [ref: > documents.id]
+  verified_by uuid
+  verified_at timestamptz
+  // [std]
+  indexes { (tenant_id, valid_to) }
+}
+
+Table person_languages {
+  tenant_id uuid [not null]
+  person_id uuid [ref: > persons.id]
+  language text
+  level text                    // Muttersprache, C2 ... A1
+  indexes { (person_id, language) [pk] }
+}
+
+Table candidates {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  number text [not null]
+  person_id uuid [ref: - persons.id, not null]
+  status text [not null]        // new | in_review | active | placed | inactive
+  source_code text              // catalog candidate_source
+  owner_user_id uuid [ref: > users.id]
+  branch_id uuid [ref: > branches.id]
+  profession text
+  education_summary text
+  experience_years smallint
+  available_from date
+  workload_min smallint         // Prozent
+  workload_max smallint
+  employment_types text[]       // temporary | permanent | temp_to_perm
+  desired_salary_annual numeric(14,2)
+  desired_hourly_wage numeric(9,2)
+  mobility_radius_km smallint
+  short_profile text            // Kurzprofil (anonymisiert, editierbar)
+  last_activity_at timestamptz  // Auslöser für Löschfrist
+  retention_until date          // berechnet aus Löschkonzept und Zustimmungen
+  // [std]
+  indexes {
+    (tenant_id, number) [unique]
+    (tenant_id, person_id) [unique]
+    (tenant_id, status)
+    (tenant_id, available_from)
+    (tenant_id, retention_until)
+  }
+}
+
+Table candidate_skills {
+  tenant_id uuid [not null]
+  candidate_id uuid [ref: > candidates.id]
+  skill_id uuid [ref: > skills.id]
+  level smallint                // 1–5
+  years smallint
+  indexes {
+    (candidate_id, skill_id) [pk]
+    (tenant_id, skill_id)
+  }
+}
+
+Table candidate_experiences {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  candidate_id uuid [ref: > candidates.id, not null]
+  employer_name text
+  role_title text
+  from_date date
+  to_date date
+  description text
+}
+
+Table candidate_educations {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  candidate_id uuid [ref: > candidates.id, not null]
+  institution text
+  qualification text            // z. B. EFZ, EBA, BSc
+  completed_on date
+}
+
+Table candidate_cv_extractions {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  candidate_id uuid [ref: > candidates.id]
+  document_id uuid [ref: > documents.id, not null]
+  method text [not null]        // ai | heuristic
+  provider_model text
+  extracted jsonb [not null]    // Vorschlag; wird erst nach Bestätigung übernommen
+  missing_fields text[]
+  uncertain_fields text[]
+  status text [not null]        // pending | reviewed | discarded
+  reviewed_by uuid
+  reviewed_at timestamptz
+  created_at timestamptz
+}
+
+Table match_suggestions {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  job_id uuid [ref: > jobs.id, not null]
+  candidate_id uuid [ref: > candidates.id, not null]
+  score smallint [not null]
+  reasons jsonb [not null]
+  method text [not null]        // rules | ai
+  created_at timestamptz
+  dismissed_at timestamptz
+  dismissed_by uuid
+  indexes { (tenant_id, job_id, score) }
+}
+
+// ---------------- Kunden ----------------
+TableGroup kunden {
+  customers
+  customer_sites
+  site_gav_subordinations
+  contacts
+  customer_rate_agreements
+}
+
+Table customers {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  number text [not null]
+  name text [not null]
+  uid_number text
+  noga_code text                // Branche
+  status text [not null]        // prospect | active | inactive | blocked
+  owner_user_id uuid [ref: > users.id]
+  branch_id uuid [ref: > branches.id]
+  payment_terms_days smallint [not null]
+  credit_limit numeric(14,2)
+  invoice_email citext
+  invoice_language text
+  notes text
+  // [std]
+  indexes {
+    (tenant_id, number) [unique]
+    (tenant_id, name)
+    (tenant_id, status)
+  }
+}
+
+Table customer_sites {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  customer_id uuid [ref: > customers.id, not null]
+  name text [not null]          // Einsatzbetrieb / Standort
+  street text
+  postal_code text
+  city text
+  canton char(2) [not null]     // Arbeitskanton
+  country char(2) [not null]
+  noga_code text
+  is_billing_address boolean [not null]
+  active boolean [not null]
+  // [std]
+}
+
+Table site_gav_subordinations {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  site_id uuid [ref: > customer_sites.id, not null]
+  gav_id uuid [ref: > gavs.id, not null]
+  activity_note text            // falls ein Betrieb mehreren GAV untersteht
+  valid_during daterange [not null]
+  basis text [not null]         // Begründung der Unterstellung
+  source_document_id uuid [ref: > documents.id]
+  status text [not null]        // suggested | confirmed | rejected
+  checked_by uuid
+  checked_at timestamptz
+  // [std]
+}
+
+Table contacts {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  customer_id uuid [ref: > customers.id, not null]
+  salutation text
+  first_name text
+  last_name text [not null]
+  function_title text
+  email citext
+  phone text
+  mobile text
+  is_timesheet_approver boolean [not null]
+  is_invoice_recipient boolean [not null]
+  active boolean [not null]
+  // [std]
+  indexes { (tenant_id, customer_id) }
+}
+
+Table customer_rate_agreements {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  customer_id uuid [ref: > customers.id, not null]
+  kind text [not null]          // markup_factor | job_rate | placement_fee_percent | placement_fee_flat
+  valid_during daterange [not null]
+  parameters jsonb [not null]
+  document_id uuid [ref: > documents.id]
+  note text
+  // [std]
+}
+
+// ---------------- Stellen und Vermittlung ----------------
+TableGroup vermittlung {
+  jobs
+  job_skills
+  applications
+  application_events
+  profile_shares
+  placements
+}
+
+Table jobs {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  number text [not null]
+  customer_id uuid [ref: > customers.id, not null]
+  site_id uuid [ref: > customer_sites.id]
+  contact_id uuid [ref: > contacts.id]
+  owner_user_id uuid [ref: > users.id]
+  branch_id uuid [ref: > branches.id]
+  title text [not null]
+  employment_type text [not null] // temporary | permanent | temp_to_perm
+  workload_min smallint
+  workload_max smallint
+  start_date date
+  end_date date
+  positions smallint [not null]
+  description text
+  requirements text
+  salary_min numeric(14,2)
+  salary_max numeric(14,2)
+  hourly_wage_min numeric(9,2)
+  billing_rate numeric(9,2)
+  gav_hint_id uuid [ref: > gavs.id]
+  status text [not null]        // open | in_progress | filled | on_hold | cancelled
+  priority text [not null]
+  job_reporting_check jsonb     // Stellenmeldepflicht: geprüft, Ergebnis, Datum (R-5)
+  // [std]
+  indexes {
+    (tenant_id, number) [unique]
+    (tenant_id, status)
+    (tenant_id, customer_id)
+  }
+}
+
+Table job_skills {
+  tenant_id uuid [not null]
+  job_id uuid [ref: > jobs.id]
+  skill_id uuid [ref: > skills.id]
+  required boolean [not null]
+  level smallint
+  indexes { (job_id, skill_id) [pk] }
+}
+
+Table applications {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  candidate_id uuid [ref: > candidates.id, not null]
+  job_id uuid [ref: > jobs.id, not null]
+  stage text [not null]         // proposed | sent_to_customer | interview | offer | placed | rejected | withdrawn
+  stage_changed_at timestamptz [not null]
+  owner_user_id uuid
+  rejection_reason_code text
+  // [std]
+  indexes {
+    (tenant_id, job_id, stage)
+    (tenant_id, candidate_id)
+    // UNIQUE (tenant_id, candidate_id, job_id) WHERE stage NOT IN ('rejected','withdrawn')
+  }
+}
+
+Table application_events {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  application_id uuid [ref: > applications.id, not null]
+  from_stage text
+  to_stage text [not null]
+  occurred_at timestamptz [not null]
+  user_id uuid
+  note text
+}
+
+Table profile_shares {
+  // Weitergabeprotokoll: welches Profil ging wann an wen, auf welcher Grundlage (AVV Art. 19/47)
+  id uuid [pk]
+  tenant_id uuid [not null]
+  candidate_id uuid [ref: > candidates.id, not null]
+  application_id uuid [ref: > applications.id]
+  customer_id uuid [ref: > customers.id, not null]
+  contact_id uuid [ref: > contacts.id]
+  content_type text [not null]  // anonymous_profile | full_profile | cv | documents
+  legal_basis text [not null]   // pre_contract (AVV 19 Abs. 2 lit. b) | consent
+  consent_id uuid [ref: > consents.id]
+  document_id uuid [ref: > documents.id]
+  channel text [not null]       // email | portal | other
+  shared_at timestamptz [not null]
+  shared_by uuid [not null]
+  indexes { (tenant_id, candidate_id, shared_at) }
+}
+
+Table placements {
+  // Erfolgreiche Festanstellung (Feststellenvermittlung)
+  id uuid [pk]
+  tenant_id uuid [not null]
+  application_id uuid [ref: - applications.id, not null]
+  candidate_id uuid [ref: > candidates.id, not null]
+  job_id uuid [ref: > jobs.id, not null]
+  customer_id uuid [ref: > customers.id, not null]
+  start_date date [not null]
+  annual_salary numeric(14,2)
+  fee_type text [not null]      // percent | flat
+  fee_amount numeric(14,2) [not null]
+  guarantee_until date
+  status text [not null]        // agreed | started | guarantee_case | invoiced | cancelled
+  // [std]
+}
+
+// ---------------- Mitarbeitende ----------------
+TableGroup mitarbeitende {
+  employees
+  employments
+  employee_payroll_profiles
+  employee_bank_accounts
+  employee_children
+  employee_insurance_assignments
+  absences
+  wage_garnishments
+  advances
+}
+
+Table employees {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  person_id uuid [ref: > persons.id, not null]
+  personnel_number text [not null]
+  status text [not null]        // onboarding | active | inactive | left
+  ahv_number_enc bytea          // AHV-Nummer, verschlüsselt
+  ahv_number_hash bytea         // Blind Index für Dublettenprüfung
+  first_entry_date date
+  // [std]
+  indexes {
+    (tenant_id, personnel_number) [unique]
+    (tenant_id, person_id) [unique]
+    (tenant_id, ahv_number_hash) [unique]
+  }
+}
+
+Table employments {
+  // Anstellungsverhältnis (Rahmenarbeitsvertrag), kann mehrere Einsätze umfassen
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  framework_contract_id uuid [ref: > contracts.id]
+  valid_during daterange [not null] // [no-overlap je employee_id]
+  exit_reason_code text
+  termination_notice_date date
+  // [std]
+}
+
+Table employee_payroll_profiles {
+  // Lohnrelevante Angaben mit Gültigkeit; die Engine liest die am Stichtag gültige Fassung
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  valid_during daterange [not null] // [no-overlap je employee_id]
+  residence_canton char(2)
+  residence_country char(2) [not null]
+  is_cross_border_commuter boolean [not null]
+  withholding_tax_subject boolean [not null]
+  withholding_tax_canton char(2)
+  withholding_tax_tariff_code text // aus offiziellem Tarif (keine eigene Herleitung)
+  children_count smallint
+  church_tax_enc bytea          // besonders schützenswert (Bezug zur Religion), nur für QST nötig
+  payment_method text [not null] // bank | other
+  bank_account_id uuid [ref: > employee_bank_accounts.id]
+  // [std]
+}
+
+Table employee_bank_accounts {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  iban_enc bytea [not null]
+  iban_last4 text [not null]
+  account_holder text [not null]
+  valid_during daterange [not null]
+  verified_at timestamptz
+  // [std]
+}
+
+Table employee_children {
+  // Nur für Familienzulagen und Quellensteuer; Datensparsamkeit
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  first_name text
+  birth_date date [not null]
+  allowance_type text           // child | education (Fachlich prüfen F-2)
+  valid_during daterange [not null]
+  document_id uuid [ref: > documents.id]
+  // [std]
+}
+
+Table employee_insurance_assignments {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  insurance_contract_id uuid [ref: > insurance_contracts.id, not null]
+  category_code text            // Risikoklasse / Plan / Personenkategorie gemäss Vertrag
+  valid_during daterange [not null] // [no-overlap je employee_id, Vertragsart]
+  reason text
+  // [std]
+}
+
+Table absences {
+  // Keine Diagnosen: nur Art, Zeitraum, Nachweis vorhanden
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  assignment_id uuid [ref: > assignments.id]
+  type text [not null]          // illness | accident_work | accident_nonwork | vacation | military | maternity | paternity | other_paid | other_unpaid
+  period daterange [not null]
+  hours numeric(7,2)
+  certificate_document_id uuid [ref: > documents.id]
+  insurer_case_ref text
+  note text                     // Hinweis im Formular: keine Gesundheitsangaben
+  // [std]
+}
+
+Table wage_garnishments {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  office_name text [not null]   // Betreibungsamt
+  reference text [not null]
+  valid_during daterange [not null]
+  protected_amount numeric(14,2) [not null] // Existenzminimum gemäss Verfügung, nicht berechnet
+  priority smallint [not null]
+  document_id uuid [ref: > documents.id, not null]
+  status text [not null]
+  // [std]
+}
+
+Table advances {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  amount numeric(14,2) [not null]
+  paid_at date [not null]
+  recovery_plan jsonb           // Verrechnung mit künftigen Löhnen (Rechtlich prüfen R-3)
+  status text [not null]
+  // [std]
+}
+
+// ---------------- Dokumente und Verträge ----------------
+TableGroup dokumente_vertraege {
+  documents
+  document_links
+  document_templates
+  contracts
+  signature_requests
+}
+
+Table documents {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  storage_key text [unique, not null] // {tenant_id}/{yyyy}/{uuid}
+  filename text [not null]
+  mime_type text [not null]
+  size_bytes bigint [not null]
+  sha256 bytea [not null]
+  category_code text [not null]
+  sensitivity text [not null]   // normal | elevated | special
+  scan_status text [not null]   // pending | clean | infected | failed
+  version_group_id uuid [not null]
+  version_no smallint [not null]
+  uploaded_by uuid
+  uploaded_at timestamptz [not null]
+  retention_until date
+  legal_hold boolean [not null]
+  purged_at timestamptz         // Datei gelöscht, Metadaten als Nachweis
+  indexes { (tenant_id, retention_until) }
+}
+
+Table document_links {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  document_id uuid [ref: > documents.id, not null]
+  entity_type text [not null]   // candidate | employee | customer | assignment | contract | expense_claim ...
+  entity_id uuid [not null]
+  role text [not null]          // cv | certificate | permit | contract | receipt | timesheet_scan ...
+  indexes {
+    (tenant_id, entity_type, entity_id)
+    (document_id, entity_type, entity_id, role) [unique]
+  }
+}
+
+Table document_templates {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform-Vorlage
+  kind text [not null]          // framework_contract | assignment_contract | hire_contract | jobseeker_mandate | customer_mandate | payslip | invoice | letter
+  language text [not null]
+  version_no integer [not null]
+  status text [not null]        // draft | active | retired
+  valid_during daterange [not null]
+  body text [not null]          // HTML-Vorlage mit Platzhaltern
+  required_fields text[] [not null] // Pflichtangaben (z. B. AVG Art. 19 Abs. 2, Art. 22 Abs. 1)
+  legal_review_note text
+  approved_by uuid
+  approved_at timestamptz
+  // [std]
+}
+
+Table contracts {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  kind text [not null]          // framework_employment | assignment_employment | hire | jobseeker_mandate | customer_mandate | addendum
+  number text [not null]
+  employee_id uuid [ref: > employees.id]
+  candidate_id uuid [ref: > candidates.id]
+  customer_id uuid [ref: > customers.id]
+  assignment_id uuid [ref: > assignments.id]
+  template_id uuid [ref: > document_templates.id, not null]
+  avg_permit_id uuid [ref: > avg_permits.id] // gültige Bewilligung zum Vertragszeitpunkt
+  data_snapshot jsonb [not null] // eingesetzte Werte, unveränderlich nach Versand
+  status text [not null]        // draft | ready | sent | signed | void | superseded
+  signature_level text          // handwritten | qes | simple (Schriftform: OR Art. 14 Abs. 2bis)
+  signed_at timestamptz
+  document_id uuid [ref: > documents.id]
+  signed_document_id uuid [ref: > documents.id]
+  supersedes_contract_id uuid [ref: > contracts.id]
+  valid_during daterange
+  // [std]
+  indexes {
+    (tenant_id, number) [unique]
+    (tenant_id, assignment_id)
+    (tenant_id, employee_id)
+  }
+}
+
+Table signature_requests {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  contract_id uuid [ref: > contracts.id, not null]
+  provider text [not null]
+  provider_ref text
+  signature_level text [not null]
+  status text [not null]        // created | sent | partially_signed | completed | declined | expired
+  signers jsonb [not null]
+  created_at timestamptz
+  completed_at timestamptz
+}
+
+// ---------------- Einsätze ----------------
+TableGroup einsaetze {
+  assignments
+  assignment_terms
+  assignment_extensions
+  planned_shifts
+}
+
+Table assignments {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  number text [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  employment_id uuid [ref: > employments.id, not null]
+  customer_id uuid [ref: > customers.id, not null]
+  site_id uuid [ref: > customer_sites.id, not null]
+  job_id uuid [ref: > jobs.id]
+  application_id uuid [ref: > applications.id]
+  branch_id uuid [ref: > branches.id]
+  owner_user_id uuid
+  function_title text [not null]
+  start_date date [not null]
+  planned_end_date date         // null = unbefristet
+  actual_end_date date
+  status text [not null]        // planned | active | ended | cancelled
+  weekly_hours_target numeric(5,2)
+  working_time_note text
+  end_reason_code text
+  // [std]
+  indexes {
+    (tenant_id, number) [unique]
+    (tenant_id, employee_id, start_date)
+    (tenant_id, customer_id, status)
+    (tenant_id, planned_end_date)
+  }
+}
+
+Table assignment_terms {
+  // Konditionen mit Gültigkeit: Lohnänderung = neue Zeile, nie Überschreiben
+  id uuid [pk]
+  tenant_id uuid [not null]
+  assignment_id uuid [ref: > assignments.id, not null]
+  valid_during daterange [not null] // [no-overlap je assignment_id]
+  hourly_wage numeric(9,2)      // Grundlohn
+  monthly_wage numeric(14,2)    // alternativ
+  gav_version_id uuid [ref: > gav_versions.id]
+  gav_category_id uuid [ref: > gav_categories.id]
+  gav_basis_id uuid [ref: > site_gav_subordinations.id]
+  gav_check_status text [not null] // unchecked | ok | below_minimum | warning
+  billing_rate numeric(9,2)     // Verrechnungssatz an Kunde
+  surcharge_rules jsonb         // Verweis auf GAV-Regel oder Einzelvereinbarung (höchstens günstiger)
+  expense_rules jsonb
+  vacation_comp_mode text       // paid_with_wage | accrued (gemäss Regelwerk)
+  holiday_comp_mode text
+  thirteenth_mode text
+  status text [not null]        // draft | confirmed
+  confirmed_by uuid
+  confirmed_at timestamptz
+  // [std]
+}
+
+Table assignment_extensions {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  assignment_id uuid [ref: > assignments.id, not null]
+  old_end_date date
+  new_end_date date [not null]
+  contract_id uuid [ref: > contracts.id] // Nachtrag
+  requested_by uuid
+  confirmed_at timestamptz
+}
+
+Table planned_shifts {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  assignment_id uuid [ref: > assignments.id, not null]
+  shift_date date [not null]
+  start_time time
+  end_time time
+  note text
+  indexes { (tenant_id, shift_date) }
+}
+
+// ---------------- Zeiterfassung und Spesen ----------------
+TableGroup zeit_spesen {
+  timesheets
+  time_entries
+  timesheet_approvals
+  expense_types
+  expense_claims
+}
+
+Table timesheets {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  assignment_id uuid [ref: > assignments.id, not null]
+  employee_id uuid [ref: > employees.id, not null]
+  period daterange [not null]   // Woche oder Monat
+  status text [not null]        // draft | submitted | customer_approved | approved | rejected
+  submitted_at timestamptz
+  submitted_by uuid
+  customer_approved_at timestamptz
+  customer_contact_id uuid [ref: > contacts.id]
+  approved_at timestamptz
+  approved_by uuid
+  approval_method text          // portal | link | paper_upload | internal
+  approval_document_id uuid [ref: > documents.id]
+  payroll_status text [not null] // open | in_run | paid
+  billing_status text [not null] // open | billed
+  total_hours numeric(7,2)
+  // [std]
+  indexes {
+    (tenant_id, assignment_id, period) [unique]
+    (tenant_id, status)
+  }
+}
+
+Table time_entries {
+  // Nach Freigabe unveränderlich (Trigger); Korrektur = neue Zeile mit corrects_entry_id
+  id uuid [pk]
+  tenant_id uuid [not null]
+  timesheet_id uuid [ref: > timesheets.id, not null]
+  work_date date [not null]
+  start_time time
+  end_time time
+  break_minutes smallint
+  hours numeric(7,2) [not null]
+  category text [not null]      // regular | overtime | excess_overtime | night | sunday | holiday | standby | travel
+  source text [not null]        // employee_portal | office | customer | import
+  comment text
+  corrects_entry_id uuid [ref: > time_entries.id]
+  created_at timestamptz
+  created_by uuid
+  indexes { (tenant_id, timesheet_id, work_date) }
+}
+
+Table timesheet_approvals {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  timesheet_id uuid [ref: > timesheets.id, not null]
+  step text [not null]          // customer | internal
+  decision text [not null]      // approved | rejected
+  decided_at timestamptz [not null]
+  decided_by_user_id uuid
+  decided_by_contact_id uuid [ref: > contacts.id]
+  comment text
+  evidence jsonb                // Link-ID, Zeitpunkt, technische Merkmale (gehasht)
+}
+
+Table expense_types {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  code text [not null]
+  name text [not null]
+  rule_key text [not null]      // Verweis auf Regelwerk (Behandlung AHV/Steuer/Lohnausweis)
+  billable_default boolean [not null]
+  requires_receipt boolean [not null]
+  active boolean [not null]
+  indexes { (tenant_id, code) [unique] }
+}
+
+Table expense_claims {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  assignment_id uuid [ref: > assignments.id]
+  timesheet_id uuid [ref: > timesheets.id]
+  expense_date date [not null]
+  expense_type_id uuid [ref: > expense_types.id, not null]
+  quantity numeric(9,2)         // km, Nächte, Mahlzeiten
+  unit_amount numeric(9,2)
+  amount numeric(14,2) [not null]
+  currency char(3) [not null]
+  receipt_document_id uuid [ref: > documents.id]
+  description text
+  status text [not null]        // submitted | approved | rejected | paid
+  approved_by uuid
+  approved_at timestamptz
+  billable boolean [not null]
+  payroll_status text [not null]
+  billing_status text [not null]
+  // [std]
+}
+
+// ---------------- Regelwerk ----------------
+TableGroup regelwerk {
+  rule_sources
+  rule_sets
+  rule_set_versions
+  rule_version_sources
+  rule_parameters
+  rule_tables
+  rule_table_rows
+  withholding_tax_tariffs
+  public_holidays
+  gavs
+  gav_versions
+  gav_categories
+  gav_scope_hints
+  insurers
+  insurance_contracts
+}
+
+Table rule_sources {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform
+  kind text [not null]          // law | ordinance | official_directive | gav_text | ave_decision | insurance_contract | pension_plan | tax_tariff_file | internal
+  title text [not null]
+  issuer text
+  reference text                // SR-Nr., BBl, Policen-Nr.
+  url text
+  document_id uuid [ref: > documents.id]
+  publication_date date
+  retrieved_at timestamptz [not null]
+  note text
+}
+
+Table rule_sets {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform-Regelwerk
+  domain text [not null]        // ahv_iv_eo | alv | uvg | ktg | bvg | fak | qst | gav | vacation | holidays | vat | rounding | expenses | payroll_general
+  key text [not null]
+  name text [not null]
+  owner text [not null]         // platform | tenant
+  description text
+  indexes { (tenant_id, domain, key) [unique] }
+}
+
+Table rule_set_versions {
+  id uuid [pk]
+  tenant_id uuid                // denormalisiert für RLS
+  rule_set_id uuid [ref: > rule_sets.id, not null]
+  version_no integer [not null]
+  valid_during daterange [not null] // [no-overlap je rule_set_id WHERE status = 'approved']
+  status text [not null]        // draft | in_review | approved | superseded | withdrawn
+  supersedes_version_id uuid [ref: > rule_set_versions.id]
+  correction_reason text
+  checksum bytea                // Prüfsumme über Parameter und Tabellen
+  created_by uuid
+  reviewed_by uuid              // muss sich von created_by unterscheiden
+  reviewed_at timestamptz
+  approved_by uuid
+  approved_at timestamptz
+  review_note text
+  indexes { (rule_set_id, version_no) [unique] }
+}
+
+Table rule_version_sources {
+  version_id uuid [ref: > rule_set_versions.id]
+  source_id uuid [ref: > rule_sources.id]
+  locator text                  // Artikel, Ziffer, Seite
+  indexes { (version_id, source_id, locator) [pk] }
+}
+
+Table rule_parameters {
+  id uuid [pk]
+  version_id uuid [ref: > rule_set_versions.id, not null]
+  key text [not null]           // z. B. rate_employee, annual_ceiling (keine Werte im Code)
+  value_type text [not null]    // decimal | percent | amount | integer | boolean | date | text | json
+  value jsonb [not null]
+  unit text
+  note text
+  indexes { (version_id, key) [unique] }
+}
+
+Table rule_tables {
+  id uuid [pk]
+  version_id uuid [ref: > rule_set_versions.id, not null]
+  key text [not null]           // z. B. age_credit_rates, minimum_wages, vacation_rates
+  dimensions text[] [not null]  // z. B. {age_from, age_to}, {category, region, experience}
+  value_columns text[] [not null]
+  note text
+  indexes { (version_id, key) [unique] }
+}
+
+Table rule_table_rows {
+  id uuid [pk]
+  table_id uuid [ref: > rule_tables.id, not null]
+  row_no integer [not null]
+  dims jsonb [not null]
+  vals jsonb [not null]
+  // GIN-Index auf dims
+}
+
+Table withholding_tax_tariffs {
+  // Import aus offiziellen Tarifdateien; global
+  id uuid [pk]
+  source_id uuid [ref: > rule_sources.id, not null]
+  import_batch_id uuid [ref: > import_batches.id, not null]
+  canton char(2) [not null]
+  valid_during daterange [not null]
+  tariff_code text [not null]
+  children smallint
+  church_tax boolean
+  income_from numeric(14,2) [not null]
+  income_to numeric(14,2)
+  rate_percent numeric(9,6)
+  amount numeric(14,2)
+  indexes { (canton, tariff_code, valid_during, income_from) }
+}
+
+Table public_holidays {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform; Mandant kann ergänzen
+  canton char(2) [not null]
+  municipality text
+  holiday_date date [not null]
+  name text [not null]
+  kind text [not null]          // legal | customary
+  source_id uuid [ref: > rule_sources.id]
+  indexes { (canton, holiday_date) }
+}
+
+Table gavs {
+  id uuid [pk]
+  key text [unique, not null]
+  name text [not null]
+  kind text [not null]          // staffing | branch
+  geographic_scope text         // national | Liste der Kantone
+  parity_body text
+  url text
+  active boolean [not null]
+}
+
+Table gav_versions {
+  id uuid [pk]
+  gav_id uuid [ref: > gavs.id, not null]
+  valid_during daterange [not null]
+  ave_valid_during daterange    // Zeitraum der Allgemeinverbindlicherklärung
+  rule_set_version_id uuid [ref: > rule_set_versions.id, not null] // Werte: Mindestlöhne, Zuschläge, Ferien, 13., Beiträge, Spesen
+  source_id uuid [ref: > rule_sources.id, not null]
+  status text [not null]        // draft | in_review | approved | superseded
+  indexes { (gav_id, valid_during) }
+}
+
+Table gav_categories {
+  id uuid [pk]
+  gav_version_id uuid [ref: > gav_versions.id, not null]
+  code text [not null]
+  name text [not null]
+  description text
+  sort smallint
+  indexes { (gav_version_id, code) [unique] }
+}
+
+Table gav_scope_hints {
+  // Nur Vorschläge für die Unterstellung, nie automatische Zuordnung
+  id uuid [pk]
+  gav_id uuid [ref: > gavs.id, not null]
+  noga_code text
+  keyword text
+  note text
+}
+
+Table insurers {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform-Katalog
+  name text [not null]
+  kind text [not null]          // uvg | ktg | pension_fund | ahv_office | fak_office
+  external_number text
+  address text
+}
+
+Table insurance_contracts {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  insurer_id uuid [ref: > insurers.id, not null]
+  kind text [not null]          // uvg | uvg_supplement | ktg | bvg | ahv_affiliation | fak_affiliation
+  policy_number text
+  valid_during daterange [not null]
+  rule_set_id uuid [ref: > rule_sets.id, not null] // Sätze und Planwerte des Vertrags (Mandanten-Regelwerk)
+  document_id uuid [ref: > documents.id]
+  note text
+  // [std]
+}
+
+// ---------------- Lohn ----------------
+TableGroup lohn {
+  wage_types
+  payroll_periods
+  payroll_runs
+  payroll_inputs
+  payslips
+  payslip_lines
+  calculation_issues
+  employee_balances
+  payment_batches
+  payment_batch_items
+  annual_statements
+  social_insurance_declarations
+  accounting_exports
+}
+
+Table wage_types {
+  id uuid [pk]
+  tenant_id uuid [not null]     // aus Plattform-Vorlage kopiert, anpassbar
+  code text [not null]
+  name text [not null]
+  kind text [not null]          // earning | allowance | expense | deduction | employer_contribution | information
+  rule_key text [not null]      // Beitragspflichten/Behandlung kommen aus dem Regelwerk je Stichtag
+  accounting_account text
+  display_order smallint
+  active boolean [not null]
+  indexes { (tenant_id, code) [unique] }
+}
+
+Table payroll_periods {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  year smallint [not null]
+  month smallint [not null]
+  status text [not null]        // open | processing | review | approved | closed
+  payment_date date
+  closed_at timestamptz
+  closed_by uuid
+  indexes { (tenant_id, year, month) [unique] }
+}
+
+Table payroll_runs {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  period_id uuid [ref: > payroll_periods.id, not null]
+  kind text [not null]          // regular | correction | off_cycle | final_settlement
+  status text [not null]        // created | calculating | calculated | in_review | approved | cancelled
+  engine_version text [not null]
+  rule_snapshot_hash bytea      // Prüfsumme aller verwendeten Regelversionen
+  started_by uuid
+  started_at timestamptz
+  calculated_at timestamptz
+  reviewed_by uuid              // Vier Augen: reviewed_by <> approved_by
+  approved_by uuid
+  approved_at timestamptz
+  cancelled_reason text
+}
+
+Table payroll_inputs {
+  // Manuelle Eingaben je Periode (Prämien, Korrekturen, Vorschussrückzahlung)
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  period_id uuid [ref: > payroll_periods.id, not null]
+  wage_type_id uuid [ref: > wage_types.id, not null]
+  assignment_id uuid [ref: > assignments.id]
+  quantity numeric(12,4)
+  rate numeric(12,6)
+  amount numeric(14,2)
+  note text [not null]
+  status text [not null]        // draft | approved
+  entered_by uuid
+  approved_by uuid
+}
+
+Table payslips {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  run_id uuid [ref: > payroll_runs.id, not null]
+  employee_id uuid [ref: > employees.id, not null]
+  status text [not null]        // calculated | blocked | checked | approved | paid | void
+  gross_amount numeric(14,2)
+  total_deductions numeric(14,2)
+  net_amount numeric(14,2)
+  payout_amount numeric(14,2)
+  employer_cost numeric(14,2)
+  corrects_payslip_id uuid [ref: > payslips.id]
+  document_id uuid [ref: > documents.id]
+  published_to_portal_at timestamptz
+  indexes {
+    (tenant_id, run_id, employee_id) [unique]
+    (tenant_id, employee_id)
+  }
+}
+
+Table payslip_lines {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  payslip_id uuid [ref: > payslips.id, not null]
+  line_no smallint [not null]
+  wage_type_id uuid [ref: > wage_types.id, not null]
+  assignment_id uuid [ref: > assignments.id]
+  quantity numeric(12,4)
+  rate numeric(12,6)
+  base_amount numeric(14,2)
+  amount numeric(14,2) [not null]   // Arbeitnehmerseite (+ Bezug / − Abzug)
+  employer_amount numeric(14,2)     // Arbeitgeberanteil
+  source_refs jsonb             // Zeiteinträge, Spesen, Eingaben
+  rule_set_version_id uuid [ref: > rule_set_versions.id]
+  parameters_used jsonb         // eingesetzte Werte zur Reproduktion
+  explanation text              // lesbare Herleitung
+  indexes { (payslip_id, line_no) [unique] }
+}
+
+Table calculation_issues {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  run_id uuid [ref: > payroll_runs.id, not null]
+  employee_id uuid [ref: > employees.id]
+  payslip_id uuid [ref: > payslips.id]
+  severity text [not null]      // blocker | warning | info
+  code text [not null]          // z. B. RULE_MISSING, BELOW_GAV_MINIMUM, QST_TARIFF_MISSING
+  message text [not null]
+  details jsonb
+  acknowledged_by uuid
+  acknowledged_at timestamptz
+  acknowledgement_comment text  // Pflicht bei Warnungen
+}
+
+Table employee_balances {
+  // Guthaben, falls Ferien/Feiertage/13. angespart statt laufend ausbezahlt
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  kind text [not null]          // vacation_comp | holiday_comp | thirteenth | overtime_hours
+  period_id uuid [ref: > payroll_periods.id, not null]
+  delta numeric(14,2) [not null]
+  balance numeric(14,2) [not null]
+  payslip_line_id uuid [ref: > payslip_lines.id]
+}
+
+Table payment_batches {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  run_id uuid [ref: > payroll_runs.id]
+  format text [not null]        // ISO 20022 pain.001 (Schweizer Implementierungsrichtlinien)
+  status text [not null]        // created | approved | exported | confirmed
+  total_amount numeric(14,2) [not null]
+  item_count integer [not null]
+  document_id uuid [ref: > documents.id]
+  created_by uuid
+  approved_by uuid
+}
+
+Table payment_batch_items {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  batch_id uuid [ref: > payment_batches.id, not null]
+  payslip_id uuid [ref: > payslips.id]
+  amount numeric(14,2) [not null]
+  iban_last4 text [not null]
+  status text [not null]
+}
+
+Table annual_statements {
+  // Lohnausweis-Daten je Jahr
+  id uuid [pk]
+  tenant_id uuid [not null]
+  employee_id uuid [ref: > employees.id, not null]
+  year smallint [not null]
+  data jsonb [not null]
+  status text [not null]
+  document_id uuid [ref: > documents.id]
+  generated_at timestamptz
+  indexes { (tenant_id, employee_id, year) [unique] }
+}
+
+Table social_insurance_declarations {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  kind text [not null]          // ahv | uvg | ktg | bvg | fak | qst
+  period text [not null]        // Jahr, Monat oder Quartal
+  canton char(2)                // bei Quellensteuer
+  data jsonb [not null]
+  status text [not null]        // draft | final | submitted
+  document_id uuid [ref: > documents.id]
+  channel text                  // manual | elm (später)
+  submitted_at timestamptz
+}
+
+Table accounting_exports {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  kind text [not null]          // payroll | invoices | payments
+  period text [not null]
+  format text [not null]
+  document_id uuid [ref: > documents.id, not null]
+  created_by uuid
+  created_at timestamptz
+}
+
+// ---------------- Fakturierung ----------------
+TableGroup fakturierung {
+  billing_items
+  invoices
+  invoice_lines
+  payments_received
+  bank_imports
+  dunning_notices
+}
+
+Table billing_items {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  customer_id uuid [ref: > customers.id, not null]
+  assignment_id uuid [ref: > assignments.id]
+  source_type text [not null]   // time_entry | expense_claim | placement | manual
+  source_id uuid
+  item_kind text [not null]     // hours | surcharge | expense | fee | other
+  description text [not null]
+  quantity numeric(12,4) [not null]
+  unit text [not null]
+  unit_price numeric(12,4) [not null]
+  amount numeric(14,2) [not null]
+  vat_code text [not null]
+  service_period daterange
+  status text [not null]        // open | invoiced | written_off
+  invoice_line_id uuid [ref: > invoice_lines.id]
+  indexes {
+    (tenant_id, customer_id, status)
+    // UNIQUE (tenant_id, source_type, source_id, item_kind) – verhindert Doppelverrechnung
+  }
+}
+
+Table invoices {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  number text [not null]
+  kind text [not null]          // invoice | credit_note
+  customer_id uuid [ref: > customers.id, not null]
+  contact_id uuid [ref: > contacts.id]
+  address_snapshot jsonb [not null]
+  invoice_date date [not null]
+  due_date date [not null]
+  service_period daterange
+  currency char(3) [not null]
+  net_amount numeric(14,2) [not null]
+  vat_amount numeric(14,2) [not null]
+  rounding_amount numeric(14,2) [not null]
+  total_amount numeric(14,2) [not null]
+  status text [not null]        // draft | approved | sent | partially_paid | paid | cancelled
+  qr_reference text
+  document_id uuid [ref: > documents.id]
+  credit_for_invoice_id uuid [ref: > invoices.id]
+  approved_by uuid
+  approved_at timestamptz
+  sent_at timestamptz
+  cancelled_by uuid
+  cancel_reason text
+  // [std]
+  indexes {
+    (tenant_id, number) [unique]
+    (tenant_id, customer_id, invoice_date)
+    (tenant_id, status, due_date)
+  }
+}
+
+Table invoice_lines {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  invoice_id uuid [ref: > invoices.id, not null]
+  line_no smallint [not null]
+  description text [not null]
+  quantity numeric(12,4) [not null]
+  unit text [not null]
+  unit_price numeric(12,4) [not null]
+  amount numeric(14,2) [not null]
+  vat_rate numeric(5,2) [not null]
+  vat_rule_version_id uuid [ref: > rule_set_versions.id, not null]
+  indexes { (invoice_id, line_no) [unique] }
+}
+
+Table payments_received {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  invoice_id uuid [ref: > invoices.id]
+  amount numeric(14,2) [not null]
+  value_date date [not null]
+  source text [not null]        // camt054 | camt053 | manual
+  bank_reference text
+  qr_reference text
+  bank_import_id uuid [ref: > bank_imports.id]
+  matched_by uuid
+  matched_at timestamptz
+}
+
+Table bank_imports {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  format text [not null]
+  document_id uuid [ref: > documents.id, not null]
+  imported_by uuid
+  imported_at timestamptz
+  item_count integer
+  matched_count integer
+}
+
+Table dunning_notices {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  invoice_id uuid [ref: > invoices.id, not null]
+  level smallint [not null]
+  issued_at date [not null]
+  fee numeric(14,2)
+  document_id uuid [ref: > documents.id]
+  status text [not null]
+}
+
+// ---------------- Kommunikation und Aufgaben ----------------
+TableGroup kommunikation {
+  tasks
+  notes
+  activities
+  message_threads
+  messages
+  message_links
+  message_templates
+  notifications
+  notification_preferences
+  automation_rules
+}
+
+Table tasks {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  title text [not null]
+  description text
+  due_at timestamptz
+  status text [not null]        // open | done | cancelled
+  priority text [not null]
+  assignee_user_id uuid [ref: > users.id]
+  entity_type text
+  entity_id uuid
+  source text [not null]        // manual | automation | system
+  automation_rule_id uuid [ref: > automation_rules.id]
+  completed_at timestamptz
+  completed_by uuid
+  // [std]
+  indexes {
+    (tenant_id, assignee_user_id, status, due_at)
+    (tenant_id, entity_type, entity_id)
+  }
+}
+
+Table notes {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  entity_type text [not null]
+  entity_id uuid [not null]
+  body text [not null]
+  visibility text [not null]    // team | private
+  // [std]
+  indexes { (tenant_id, entity_type, entity_id) }
+}
+
+Table activities {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  kind text [not null]          // call | email | meeting | message | system
+  occurred_at timestamptz [not null]
+  user_id uuid
+  entity_type text [not null]
+  entity_id uuid [not null]
+  subject text
+  summary text
+  message_id uuid [ref: > messages.id]
+  indexes { (tenant_id, entity_type, entity_id, occurred_at) }
+}
+
+Table message_threads {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  channel text [not null]
+  subject text
+  last_message_at timestamptz
+}
+
+Table messages {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  thread_id uuid [ref: > message_threads.id]
+  channel text [not null]       // email | whatsapp | sms | portal
+  direction text [not null]     // inbound | outbound
+  from_address text
+  to_addresses jsonb
+  subject text
+  body text
+  provider_message_id text
+  status text [not null]        // queued | sent | delivered | failed | received
+  sent_at timestamptz
+  created_by uuid
+}
+
+Table message_links {
+  message_id uuid [ref: > messages.id]
+  tenant_id uuid [not null]
+  entity_type text
+  entity_id uuid
+  indexes { (message_id, entity_type, entity_id) [pk] }
+}
+
+Table message_templates {
+  id uuid [pk]
+  tenant_id uuid
+  channel text [not null]
+  key text [not null]
+  language text [not null]
+  subject text
+  body text [not null]
+  version_no integer [not null]
+  status text [not null]
+}
+
+Table notifications {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  user_id uuid [ref: > users.id, not null]
+  kind text [not null]
+  payload jsonb [not null]      // ohne sensible Inhalte, nur Verweise
+  created_at timestamptz [not null]
+  read_at timestamptz
+  indexes { (user_id, read_at) }
+}
+
+Table notification_preferences {
+  tenant_id uuid
+  user_id uuid [ref: > users.id]
+  kind text
+  channel text                  // in_app | email | push
+  enabled boolean [not null]
+  indexes { (tenant_id, user_id, kind, channel) [pk] }
+}
+
+Table automation_rules {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  trigger text [not null]       // assignment_ending | permit_expiring | timesheet_missing | invoice_overdue | dsr_due ...
+  offset_days smallint
+  action text [not null]        // task | notification | email_template
+  params jsonb
+  active boolean [not null]
+  // [std]
+}
+
+// ---------------- Datenschutz ----------------
+TableGroup datenschutz {
+  consents
+  data_subject_requests
+  retention_policies
+  legal_holds
+  deletion_runs
+  processing_activities
+  ai_processing_log
+}
+
+Table consents {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  person_id uuid [ref: > persons.id, not null]
+  purpose text [not null]       // share_with_third_party | retain_after_placement | share_abroad | references | ai_processing
+  scope_note text
+  granted_at timestamptz [not null]
+  method text [not null]        // signed_document | portal | email
+  evidence_document_id uuid [ref: > documents.id]
+  valid_until date
+  withdrawn_at timestamptz
+  withdrawn_via text
+  recorded_by uuid
+  indexes { (tenant_id, person_id, purpose) }
+}
+
+Table data_subject_requests {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  person_id uuid [ref: > persons.id]
+  requester_name text [not null]
+  requester_contact text [not null]
+  kind text [not null]          // access | rectification | erasure | portability | objection
+  received_at timestamptz [not null]
+  due_at timestamptz [not null] // in der Regel 30 Tage (DSG Art. 25)
+  status text [not null]        // received | identity_check | in_progress | completed | rejected
+  handled_by uuid
+  result_document_id uuid [ref: > documents.id]
+  completed_at timestamptz
+  note text
+}
+
+Table retention_policies {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform-Vorschlag, Mandant bestätigt
+  data_category text [not null] // candidate_profile | candidate_documents | employee_master | payroll | timesheets | contracts | invoices | messages | audit | cv_extraction
+  trigger text [not null]       // last_activity | placement_end | employment_end | fiscal_year_end | validity_end
+  duration_months integer [not null]
+  action text [not null]        // delete | anonymize | review
+  legal_basis text [not null]
+  source_id uuid [ref: > rule_sources.id]
+  active boolean [not null]
+  // [std]
+}
+
+Table legal_holds {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  entity_type text [not null]
+  entity_id uuid [not null]
+  reason text [not null]
+  set_by uuid [not null]
+  set_at timestamptz [not null]
+  released_at timestamptz
+}
+
+Table deletion_runs {
+  // Protokoll ohne Personendaten
+  id uuid [pk]
+  tenant_id uuid [not null]
+  policy_id uuid [ref: > retention_policies.id]
+  started_at timestamptz [not null]
+  finished_at timestamptz
+  counts jsonb                  // Anzahl gelöschter/anonymisierter Datensätze je Tabelle
+  status text [not null]
+  error text
+}
+
+Table processing_activities {
+  // Verzeichnis der Bearbeitungstätigkeiten (DSG Art. 12)
+  id uuid [pk]
+  tenant_id uuid [not null]
+  name text [not null]
+  purpose text [not null]
+  data_categories text[] [not null]
+  data_subjects text[] [not null]
+  recipients text[]
+  foreign_transfer jsonb        // Staat und Garantien
+  retention text
+  security_measures text
+  // [std]
+}
+
+Table ai_processing_log {
+  // Ohne Inhalte: wer, wann, welcher Zweck, welche Datenkategorien
+  id uuid [pk]
+  tenant_id uuid [not null]
+  occurred_at timestamptz [not null]
+  user_id uuid
+  task text [not null]          // cv_extraction | matching_explanation | text_generation | search
+  provider text [not null]
+  model text [not null]
+  data_categories text[] [not null]
+  anonymized boolean [not null]
+  input_tokens integer
+  output_tokens integer
+  entity_type text
+  entity_id uuid
+  outcome text [not null]       // ok | refused | error
+}
+
+// ---------------- Audit, Ereignisse, Integrationen ----------------
+TableGroup technik {
+  audit_events
+  outbox_events
+  integration_connections
+  webhook_endpoints
+  import_batches
+}
+
+Table audit_events {
+  // Nur anfügen (keine UPDATE/DELETE-Rechte), monatlich partitioniert
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform-Aktion
+  occurred_at timestamptz [not null]
+  actor_type text [not null]    // user | portal_user | system | platform_support
+  actor_user_id uuid
+  support_grant_id uuid [ref: > support_access_grants.id]
+  action text [not null]        // create | update | delete | view_sensitive | export | approve | login | permission_change ...
+  entity_type text [not null]
+  entity_id uuid
+  changes jsonb                 // Feld-Diff, sensible Werte maskiert
+  request_id text
+  ip_hash bytea
+  indexes {
+    (tenant_id, entity_type, entity_id, occurred_at)
+    (tenant_id, actor_user_id, occurred_at)
+  }
+}
+
+Table outbox_events {
+  id uuid [pk]
+  tenant_id uuid
+  type text [not null]
+  payload jsonb [not null]      // nur IDs, keine Personendaten
+  occurred_at timestamptz [not null]
+  processed_at timestamptz
+  attempts smallint [not null]
+  last_error text
+  indexes { (processed_at, occurred_at) }
+}
+
+Table integration_connections {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  provider text [not null]      // microsoft365 | google | whatsapp | signature | bank | accounting
+  status text [not null]
+  config jsonb
+  secret_ref text [not null]    // Verweis auf verschlüsselt gespeicherten Token, nie im Klartext
+  scopes text[]
+  connected_by uuid
+  connected_at timestamptz
+}
+
+Table webhook_endpoints {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  url text [not null]
+  events text[] [not null]
+  secret_hash bytea [not null]
+  active boolean [not null]
+}
+
+Table import_batches {
+  id uuid [pk]
+  tenant_id uuid                // null = Plattform-Import (z. B. Quellensteuertarife)
+  kind text [not null]          // qst_tariffs | holidays | candidates_csv | customers_csv
+  source_id uuid [ref: > rule_sources.id]
+  document_id uuid [ref: > documents.id]
+  status text [not null]
+  stats jsonb
+  started_by uuid
+  started_at timestamptz
+}

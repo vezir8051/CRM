@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download, MailPlus, Sparkles } from 'lucide-react';
+import { Download, ExternalLink, MailPlus, Sparkles } from 'lucide-react';
 import type { Candidate, DocumentRef } from '@/types';
 import { emailTemplate } from '@/domain/templates';
 import { fullName } from '@/domain/format';
@@ -7,6 +7,7 @@ import { generateText } from '@/lib/ai';
 import { buildEml, type EmlAttachment } from '@/lib/eml';
 import { formatBytes } from '@/lib/files';
 import { downloadBlob, getFile } from '@/lib/filestore';
+import { createOutlookDraft, outlookToken } from '@/lib/outlook';
 import { buildKurzprofilPdf, kurzprofilFileName } from '@/lib/kurzprofil-pdf';
 import { useData } from '@/store/data';
 import { useCurrentUser } from '@/store/session';
@@ -40,6 +41,7 @@ export function ProposalMailDialog({ open, onClose, candidate: c, jobId: initial
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [draftLink, setDraftLink] = useState<{ url: string; account: string } | null>(null);
 
   const job = jobs.find((j) => j.id === jobId);
   const company = companies.find((f) => f.id === job?.companyId);
@@ -56,6 +58,7 @@ export function ProposalMailDialog({ open, onClose, candidate: c, jobId: initial
     setMitProfil(true);
     setDocIds(c.dokumente.filter((d) => d.datei && STANDARD_ANHANG.includes(d.typ)).map((d) => d.id));
     setConsent(false);
+    setDraftLink(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialJobId, c.id]);
 
@@ -113,11 +116,11 @@ export function ProposalMailDialog({ open, onClose, candidate: c, jobId: initial
     return out;
   };
 
-  const log = () =>
+  const log = (weg = 'Entwurf') =>
     addActivity({
       typ: 'E-Mail',
       betreff: `Vorschlag per E-Mail: ${betreff}`,
-      beschreibung: `Entwurf erstellt für ${to}${company ? ` (${company.name})` : ''}. Anhänge: ${anhangNamen.join(', ') || 'keine'}. Einverständnis zur Weitergabe bestätigt.`,
+      beschreibung: `${weg} erstellt für ${to}${company ? ` (${company.name})` : ''}. Anhänge: ${anhangNamen.join(', ') || 'keine'}. Einverständnis zur Weitergabe bestätigt.`,
       faelligAm: '', erledigt: true, bezug: { typ: 'candidate', id: c.id }, userId: user?.id ?? '', auto: false,
     });
 
@@ -141,6 +144,23 @@ export function ProposalMailDialog({ open, onClose, candidate: c, jobId: initial
     }
   };
 
+  const outlook = settings.outlook ?? null;
+  const toOutlook = async () => {
+    if (!outlook) return;
+    setBusy(true);
+    try {
+      // Zuerst anmelden: das Anmeldefenster muss direkt auf den Klick folgen
+      const { token, account } = await outlookToken(outlook);
+      const draft = await createOutlookDraft({ to, subject: betreff, text, attachments: await collect() }, token);
+      log(`Outlook-Entwurf (${account})`);
+      setDraftLink({ url: draft.webLink, account });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message.slice(0, 220) : 'Outlook-Entwurf konnte nicht erstellt werden');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const bereit = consent && !!jobId && /^\S+@\S+\.\S+$/.test(to.trim()) && !!betreff.trim() && !!text.trim();
 
   return (
@@ -150,17 +170,36 @@ export function ProposalMailDialog({ open, onClose, candidate: c, jobId: initial
       size="lg"
       title="Per E-Mail vorschlagen"
       subtitle={`${anonym ? c.nr : fullName(c)} · ${c.beruf}`}
-      footer={
+      footer={draftLink ? undefined : (
         <>
           <Button icon={<Download size={15} />} disabled={!bereit || anhangNamen.length === 0} loading={busy} onClick={() => run('dateien')}>
             Nur Anhänge
           </Button>
-          <Button variant="primary" icon={<MailPlus size={15} />} disabled={!bereit} loading={busy} onClick={() => run('eml')}>
-            E-Mail-Entwurf öffnen
+          <Button variant={outlook ? 'secondary' : 'primary'} icon={<MailPlus size={15} />} disabled={!bereit} loading={busy} onClick={() => run('eml')}>
+            {outlook ? 'Als Datei (.eml)' : 'E-Mail-Entwurf öffnen'}
           </Button>
+          {outlook && (
+            <Button variant="primary" icon={<MailPlus size={15} />} disabled={!bereit} loading={busy} onClick={toOutlook}>
+              Entwurf in Outlook
+            </Button>
+          )}
         </>
-      }
+      )}
     >
+      {draftLink ? (
+        <div className="space-y-4 py-2">
+          <Callout tone="success">
+            Der Entwurf liegt im Outlook-Postfach von <strong>{draftLink.account}</strong> im Ordner «Entwürfe». Es wurde nichts gesendet.
+          </Callout>
+          <p className="text-sm">Bitte in Outlook Empfänger, Text und Anhänge prüfen und dort senden.</p>
+          <div className="flex flex-wrap gap-2">
+            <a href={draftLink.url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3.5 text-sm font-semibold text-brand-fg hover:bg-brand-hover">
+              <ExternalLink size={15} /> Entwurf in Outlook öffnen
+            </a>
+            <Button onClick={onClose}>Schliessen</Button>
+          </div>
+        </div>
+      ) : (
       <div className="space-y-4">
         <Field label="Vakanz" required>
           <Select value={jobId} onChange={(e) => setJobId(e.target.value)}>
@@ -234,9 +273,10 @@ export function ProposalMailDialog({ open, onClose, candidate: c, jobId: initial
               </span>
             }
           />
-          <p className="mt-1.5 pl-6 text-[12px] text-muted">Es wird nichts automatisch versendet. Der Entwurf öffnet sich in Outlook oder Apple Mail; dort prüfen und senden.</p>
+          <p className="mt-1.5 pl-6 text-[12px] text-muted">Es wird nichts automatisch versendet. {outlook ? 'Der Entwurf wird in Ihrem Outlook-Postfach abgelegt; dort prüfen und senden.' : 'Der Entwurf öffnet sich in Outlook oder Apple Mail; dort prüfen und senden.'}</p>
         </div>
       </div>
+      )}
     </Modal>
   );
 }

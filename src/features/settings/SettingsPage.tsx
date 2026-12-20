@@ -14,6 +14,7 @@ import { AI_MODELS, fetchAiStatus, getAiConfig, setAiConfig, testAiConnection, u
 import { downloadFile } from '@/lib/download';
 import { useTabParam } from '@/lib/hooks';
 import { KurzprofilVorlageCard } from './KurzprofilVorlageCard';
+import { OutlookCard } from './OutlookCard';
 import { Badge, Button, Callout, Card, CardBody, CardHeader, Checkbox, DataTable, Field, FormGrid, IconButton, Input, Modal, NumberInput, PageHeader, Select, Tabs } from '@/components/ui';
 
 const TABS = ['firma', 'tarif', 'automatisierung', 'ki', 'benutzer', 'daten'] as const;
@@ -42,6 +43,7 @@ export default function SettingsPage() {
         <>
           <CompanyTab readOnly={!isAdmin} />
           <KurzprofilVorlageCard readOnly={!isAdmin} />
+          <OutlookCard readOnly={!isAdmin} />
         </>
       )}
       {tab === 'tarif' && <TariffTab readOnly={!isAdmin} />}

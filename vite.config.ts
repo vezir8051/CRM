@@ -78,6 +78,8 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 900,
+    // auth.html: Rückkehrseite der Microsoft-Anmeldung (Outlook-Anbindung)
+    rollupOptions: { input: { main: path.resolve(import.meta.dirname, 'index.html'), auth: path.resolve(import.meta.dirname, 'auth.html') } },
   },
   test: {
     environment: 'node',

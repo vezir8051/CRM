@@ -354,6 +354,15 @@ export interface Settings {
   tarif: TariffRates;
   /** Briefpapier/Logo für das Kurzprofil-PDF (Datei in der Dateiablage) */
   kurzprofilVorlage?: KurzprofilVorlage | null;
+  /** Outlook-Anbindung (Microsoft Graph); Client-ID ist kein Geheimnis */
+  outlook?: OutlookConfig | null;
+}
+
+export interface OutlookConfig {
+  /** Anwendungs-ID (Client) der App-Registrierung in Microsoft Entra */
+  clientId: string;
+  /** Verzeichnis-ID (Mandant) oder 'common' / 'organizations' */
+  tenant: string;
 }
 
 export interface KurzprofilVorlage {

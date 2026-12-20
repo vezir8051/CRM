@@ -86,6 +86,8 @@ export interface DocumentRef {
   groesse?: number;
   /** Extrahierter Text (gekürzt) – ermöglicht Volltextsuche */
   text?: string;
+  /** Originaldatei liegt in der Dateiablage (IndexedDB, Schlüssel = id) */
+  datei?: boolean;
 }
 
 export interface Candidate {
@@ -123,6 +125,9 @@ export interface Candidate {
   dokumente: DocumentRef[];
   /** Kurzprofil (KI- oder Vorlagen-generiert, editierbar) */
   kurzprofil: string;
+  /** Personalberater/in, die im Kurzprofil als Kontakt steht */
+  kurzprofilBeraterId?: ID;
+  kurzprofilAnonym?: boolean;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
@@ -347,6 +352,16 @@ export interface Settings {
   autoFollowup: boolean;
   followupTage: number;
   tarif: TariffRates;
+  /** Briefpapier/Logo für das Kurzprofil-PDF (Datei in der Dateiablage) */
+  kurzprofilVorlage?: KurzprofilVorlage | null;
+}
+
+export interface KurzprofilVorlage {
+  name: string;
+  typ: 'pdf' | 'bild';
+  /** Freiraum oben und unten in mm, damit der Text das Briefpapier nicht überdeckt */
+  obenMm: number;
+  untenMm: number;
 }
 
 export type Counters = Record<'K' | 'F' | 'V' | 'E' | 'R', number>;

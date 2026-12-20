@@ -32,7 +32,7 @@ export function CvImportDialog({ open, onClose, onResult }: { open: boolean; onC
     setError('');
     try {
       const result = await extractCandidate(file ? { file } : { text });
-      onResult({ result, fileName: file?.name, fileSize: file?.size });
+      onResult({ result, fileName: file?.name, fileSize: file?.size, file: file ?? undefined });
     } catch (e) {
       setError((e as Error).message);
     } finally {

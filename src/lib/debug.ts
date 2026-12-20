@@ -3,6 +3,7 @@
    und Prüfung verwaister Verknüpfungen im lokalen Datenbestand.
    Liest nur, verändert keine Daten.
    ============================================================ */
+import { clearFiles } from './filestore';
 import { create } from 'zustand';
 import type { CrmData } from '@/types';
 
@@ -68,8 +69,9 @@ export function storageUsage(): StorageEntry[] {
   return out.sort((a, b) => b.bytes - a.bytes);
 }
 
-export function clearAppStorage() {
+export async function clearAppStorage() {
   storageUsage().forEach((e) => localStorage.removeItem(e.key));
+  await clearFiles();
 }
 
 /** Gespeicherte Schema-Version des Datenbestands (zustand persist) */

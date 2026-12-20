@@ -13,16 +13,23 @@ import { fullName, todayISO } from '@/domain/format';
 import { SKILL_VOCABULARY } from '@/domain/cv-heuristics';
 import type { CvImportResult } from '@/lib/ai';
 import { useData } from '@/store/data';
+import { putFile } from '@/lib/filestore';
 import { emptyCandidate, type CandidateInput } from '@/store/factories';
 import { useCurrentUser } from '@/store/session';
 import { toast } from '@/store/ui';
-import { Button, Callout, ChipSelect, Field, FormGrid, FormSection, IconButton, Input, Modal, NumberInput, Select, TagInput, Textarea, type FieldState } from '@/components/ui';
+import { Button, Callout, ChipSelect, Combobox, Field, FormGrid, FormSection, IconButton, Input, Modal, NumberInput, Select, TagInput, Textarea, type FieldState } from '@/components/ui';
 import { SourceBadge } from '@/components/shared/AiStatus';
+import { GavHint } from '@/components/shared/GavHint';
+import { COMMON_COUNTRIES, COUNTRIES } from '@/domain/countries';
+import { BERUFE } from '@/domain/berufe';
+import { gavForBeruf } from '@/domain/gav';
 
 export interface CandidateImport {
   result: CvImportResult;
   fileName?: string;
   fileSize?: number;
+  /** Originaldatei, wird beim Speichern lokal abgelegt */
+  file?: File;
 }
 
 export function CandidateForm({ open, onClose, candidate, importData, onSaved }: { open: boolean; onClose: () => void; candidate?: Candidate | null; importData?: CandidateImport | null; onSaved?: (c: Candidate) => void }) {
@@ -109,7 +116,8 @@ export function CandidateForm({ open, onClose, candidate, importData, onSaved }:
     } else {
       const c = addCandidate(data);
       if (importData?.fileName) {
-        addDocument(c.id, { name: importData.fileName, typ: 'Lebenslauf', datum: todayISO(), groesse: importData.fileSize, text: importData.result.text });
+        const ref = addDocument(c.id, { name: importData.fileName, typ: 'Lebenslauf', datum: todayISO(), groesse: importData.fileSize, text: importData.result.text, datei: !!importData.file });
+        if (importData.file) void putFile(ref.id, importData.file).then((ok) => !ok && toast.error('Originaldatei konnte nicht gespeichert werden'));
       } else if (importData?.result.text) {
         addDocument(c.id, { name: 'Lebenslauf (eingefügter Text).txt', typ: 'Lebenslauf', datum: todayISO(), text: importData.result.text });
       }
@@ -181,7 +189,7 @@ export function CandidateForm({ open, onClose, candidate, importData, onSaved }:
           <Input name="telefon" value={form.telefon} onChange={(e) => set('telefon', e.target.value)} placeholder="+41 79 …" />
         </Field>
         <Field label="Nationalität" state={state('nationalitaet')}>
-          <Input value={form.nationalitaet} onChange={(e) => set('nationalitaet', e.target.value)} />
+          <Combobox value={form.nationalitaet} onChange={(v) => set('nationalitaet', v)} options={COUNTRIES} common={COMMON_COUNTRIES} placeholder="Land wählen oder tippen" />
         </Field>
         <Field label="Bewilligung" state={state('bewilligung')}>
           <Select value={form.bewilligung} onChange={(e) => set('bewilligung', e.target.value as Permit)}>
@@ -207,11 +215,16 @@ export function CandidateForm({ open, onClose, candidate, importData, onSaved }:
 
         <FormSection title="Beruf & Qualifikation" />
         <Field label="Beruf" state={state('beruf')} missingText={missingText}>
-          <Input name="beruf" value={form.beruf} onChange={(e) => set('beruf', e.target.value)} />
+          <Combobox name="beruf" value={form.beruf} onChange={(v) => set('beruf', v)} options={BERUFE} describe={(b) => (gavForBeruf(b) ? `GAV ${gavForBeruf(b)!.kurz}` : null)} placeholder="Beruf wählen oder tippen" />
         </Field>
         <Field label="Ausbildung" state={state('ausbildung')} missingText={missingText}>
           <Input name="ausbildung" value={form.ausbildung} onChange={(e) => set('ausbildung', e.target.value)} />
         </Field>
+        {form.beruf.trim() && (
+          <div className="sm:col-span-2">
+            <GavHint beruf={form.beruf} temporaer={form.anstellungsarten.includes('Temporär')} />
+          </div>
+        )}
         <Field label="Berufserfahrung (Jahre)" state={state('erfahrungJahre')} missingText={missingText}>
           <NumberInput name="erfahrungJahre" min={0} max={60} value={form.erfahrungJahre} onChange={(v) => set('erfahrungJahre', v)} />
         </Field>

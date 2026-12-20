@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
-  ArrowLeft, CalendarCheck, CalendarClock, Copy, Eye, FileText, Handshake, Mail, MapPin, Pencil, Phone, Plus, Printer, Sparkles, Trash2, User,
+  ArrowLeft, CalendarCheck, Download, CalendarClock, Copy, Eye, FileText, Handshake, Mail, MapPin, Pencil, Phone, Plus,  Sparkles, Trash2, User,
 } from 'lucide-react';
 import type { Candidate, DocumentType } from '@/types';
 import { DOCUMENT_TYPES } from '@/types';
@@ -13,6 +13,8 @@ import { generateText } from '@/lib/ai';
 import { copyToClipboard } from '@/lib/download';
 import { extractText, formatBytes, MAX_STORED_TEXT } from '@/lib/files';
 import { useTabParam } from '@/lib/hooks';
+import { downloadBlob, getFile, putFile } from '@/lib/filestore';
+import { buildKurzprofilPdf, kurzprofilFileName } from '@/lib/kurzprofil-pdf';
 import { useData } from '@/store/data';
 import { useLookups } from '@/store/selectors';
 import { confirmDialog, toast } from '@/store/ui';
@@ -24,6 +26,7 @@ import { ActivityDialog } from '@/components/shared/ActivityDialog';
 import { PlacementDialog } from '@/components/shared/PlacementDialog';
 import { AuditList } from '@/components/shared/AuditList';
 import { EmailComposer } from '@/components/shared/EmailComposer';
+import { ProposalMailDialog } from '@/components/shared/ProposalMailDialog';
 import { FileDropzone } from '@/components/shared/FileDropzone';
 import { SourceBadge } from '@/components/shared/AiStatus';
 import { CandidateForm } from './CandidateForm';
@@ -48,6 +51,7 @@ export default function CandidateDetailPage() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [proposeJob, setProposeJob] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
+  const [mailJob, setMailJob] = useState<string | null>(null);
 
   const own = useMemo(() => placements.filter((p) => p.candidateId === id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [placements, id]);
   const ownAssignments = useMemo(() => assignments.filter((a) => a.candidateId === id), [assignments, id]);
@@ -235,6 +239,14 @@ export default function CandidateDetailPage() {
               { key: 'phase', header: 'Phase', cell: (p) => <StatusBadge value={p.phase} /> },
               { key: 'seit', header: 'Letzte Änderung', cell: (p) => fmtRelative(p.updatedAt) },
               { key: 'honorar', header: 'Honorar', align: 'right', cell: (p) => fmtCHF(p.honorar) },
+              {
+                key: 'mail', header: '', align: 'right',
+                cell: (p) => (
+                  <IconButton size="sm" label="Per E-Mail vorschlagen" onClick={(e) => { e.stopPropagation(); setMailJob(p.jobId); }}>
+                    <Mail size={14} />
+                  </IconButton>
+                ),
+              },
             ]}
             empty={<EmptyState icon={<Handshake size={22} />} title="Noch keine Prozesse" text="Schlagen Sie den Kandidaten für eine passende Vakanz vor." />}
           />
@@ -281,7 +293,8 @@ export default function CandidateDetailPage() {
 
       <CandidateForm open={editOpen} onClose={() => setEditOpen(false)} candidate={c} />
       <ActivityDialog open={activityOpen} onClose={() => setActivityOpen(false)} bezug={{ typ: 'candidate', id: c.id }} />
-      <PlacementDialog open={proposeJob !== null} onClose={() => setProposeJob(null)} candidateId={c.id} jobId={proposeJob || undefined} />
+      <PlacementDialog open={proposeJob !== null} onClose={() => setProposeJob(null)} candidateId={c.id} jobId={proposeJob || undefined} onSaved={(p) => setMailJob(p.jobId)} />
+      <ProposalMailDialog open={mailJob !== null} onClose={() => setMailJob(null)} candidate={c} jobId={mailJob || undefined} />
       <EmailComposer open={emailOpen} onClose={() => setEmailOpen(false)} candidate={c} defaultKind="einladung" />
     </>
   );
@@ -305,10 +318,17 @@ function DocumentsTab({ candidate: c }: { candidate: Candidate }) {
     } catch {
       /* Text ist optional (nur für die Suche) */
     }
-    addDocument(c.id, { name: file.name, typ, datum: todayISO(), groesse: file.size, text });
-    toast.success('Dokument hinzugefügt');
+    const ref = addDocument(c.id, { name: file.name, typ, datum: todayISO(), groesse: file.size, text, datei: true });
+    if (await putFile(ref.id, file)) toast.success('Dokument hinzugefügt');
+    else toast.error('Text gespeichert, Originaldatei konnte nicht abgelegt werden');
     setFile(null);
     setBusy(false);
+  };
+
+  const downloadDoc = async (id: string, name: string) => {
+    const f = await getFile(id);
+    if (f) downloadBlob(f.name || name, f.blob);
+    else toast.error('Originaldatei nicht gefunden (in diesem Browser nicht gespeichert)');
   };
 
   return (
@@ -327,6 +347,9 @@ function DocumentsTab({ candidate: c }: { candidate: Candidate }) {
               key: 'a', header: '', align: 'right',
               cell: (d) => (
                 <span className="inline-flex">
+                  <IconButton size="sm" label="Original herunterladen" disabled={!d.datei} onClick={() => downloadDoc(d.id, d.name)}>
+                    <Download size={14} />
+                  </IconButton>
                   <IconButton size="sm" label="Text anzeigen" disabled={!d.text} onClick={() => setView({ name: d.name, text: d.text ?? '' })}>
                     <Eye size={14} />
                   </IconButton>
@@ -350,7 +373,7 @@ function DocumentsTab({ candidate: c }: { candidate: Candidate }) {
       <Card>
         <CardHeader title="Dokument hinzufügen" />
         <CardBody className="space-y-3">
-          <FileDropzone accept=".pdf,.docx,.txt,.md,image/*" file={file} onFile={setFile} title="Datei wählen" hint="Der Text wird lokal für die Suche gespeichert; die Datei selbst nicht." />
+          <FileDropzone accept=".pdf,.docx,.txt,.md,image/*" file={file} onFile={setFile} title="Datei wählen" hint="Datei und Text werden nur in diesem Browser gespeichert und mit dem Dokument gelöscht." />
           <Field label="Typ">
             <Select value={typ} onChange={(e) => setTyp(e.target.value as DocumentType)}>
               {DOCUMENT_TYPES.map((t) => (
@@ -373,63 +396,126 @@ function DocumentsTab({ candidate: c }: { candidate: Candidate }) {
 /* ---------- Kurzprofil (KI/Vorlage) ---------- */
 function ProfileTab({ candidate: c }: { candidate: Candidate }) {
   const updateCandidate = useData((s) => s.updateCandidate);
-  const [anonym, setAnonym] = useState(true);
+  const users = useData((s) => s.users);
+  const settings = useData((s) => s.settings);
+  const [params, setParams] = useSearchParams();
+  const [anonym, setAnonym] = useState(c.kurzprofilAnonym ?? true);
+  const [beraterId, setBeraterId] = useState(c.kurzprofilBeraterId ?? c.betreuerId);
   const [text, setText] = useState(c.kurzprofil);
   const [source, setSource] = useState<'ki' | 'vorlage' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [ask, setAsk] = useState(() => params.get('erstellen') === '1');
+  const berater = users.find((u) => u.id === beraterId) ?? null;
 
-  const generate = async () => {
+  const clearAsk = () => {
+    setAsk(false);
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      next.delete('erstellen');
+      return next;
+    }, { replace: true });
+  };
+
+  const generate = async (opts?: { save?: boolean; beraterId?: string }) => {
     setBusy(true);
     const res = await generateText({ kind: 'kurzprofil', candidate: c, anonym }, () => ({ betreff: '', text: kurzprofilTemplate(c, anonym) }));
     setText(res.text);
     setSource(res.source);
     if (res.warning) toast.info(res.warning);
+    if (opts?.save) {
+      updateCandidate(c.id, { kurzprofil: res.text, kurzprofilBeraterId: opts.beraterId ?? beraterId, kurzprofilAnonym: anonym });
+      toast.success('Kurzprofil erstellt und gespeichert – bitte prüfen');
+    }
     setBusy(false);
   };
 
-  const print = () => {
-    const w = window.open('', '_blank', 'width=800,height=900');
-    if (!w) return;
-    w.document.write(`<html><head><title>Kurzprofil ${anonym ? c.nr : fullName(c)}</title><style>body{font-family:Inter,Arial,sans-serif;padding:40px;line-height:1.55;color:#0f172a;white-space:pre-wrap;font-size:13px}</style></head><body></body></html>`);
-    w.document.body.textContent = text;
-    w.document.close();
-    w.print();
+  const save = () => {
+    updateCandidate(c.id, { kurzprofil: text, kurzprofilBeraterId: beraterId, kurzprofilAnonym: anonym });
+    toast.success('Kurzprofil gespeichert');
   };
+
+  const pdf = async () => {
+    setPdfBusy(true);
+    try {
+      downloadBlob(kurzprofilFileName(c, anonym), await buildKurzprofilPdf({ candidate: c, text, anonym, berater, settings }));
+    } catch {
+      toast.error('PDF konnte nicht erstellt werden. Vorlage in den Einstellungen prüfen.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const dirty = text !== c.kurzprofil || beraterId !== (c.kurzprofilBeraterId ?? c.betreuerId) || anonym !== (c.kurzprofilAnonym ?? true);
 
   return (
     <Card>
       <CardHeader
         title="Kurzprofil für Kunden"
-        subtitle="Anonymisiertes Profil zum Versand an Kunden – per KI oder Vorlage erstellt, frei bearbeitbar"
+        subtitle={settings.kurzprofilVorlage ? `Mit Vorlage «${settings.kurzprofilVorlage.name}»` : 'Ohne Logo-Vorlage – in Einstellungen › Agentur hochladen'}
         actions={source ? <SourceBadge source={source} /> : undefined}
       />
       <CardBody className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Personalberater/in (Kontakt im PDF)" className="min-w-56">
+            <Select value={beraterId} onChange={(e) => setBeraterId(e.target.value)}>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>{u.name}</option>
+              ))}
+            </Select>
+          </Field>
           <Checkbox label="Anonymisiert (ohne Name und Kontaktdaten)" checked={anonym} onChange={setAnonym} />
-          <Button className="ml-auto" variant="soft" icon={<Sparkles size={15} />} loading={busy} onClick={generate}>
+          <Button className="ml-auto" variant="soft" icon={<Sparkles size={15} />} loading={busy} onClick={() => generate()}>
             {text ? 'Neu erstellen' : 'Kurzprofil erstellen'}
           </Button>
         </div>
         <Textarea rows={16} value={text} onChange={(e) => setText(e.target.value)} placeholder="Noch kein Kurzprofil – klicken Sie auf «Kurzprofil erstellen»." />
+        <p className="text-[12px] text-muted">KI-Text vor dem Versand prüfen: Nur Angaben aus Lebenslauf und Profil, nichts ergänzen.</p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button icon={<Copy size={15} />} disabled={!text} onClick={async () => toast[(await copyToClipboard(text)) ? 'success' : 'error']('In die Zwischenablage kopiert')}>
             Kopieren
           </Button>
-          <Button icon={<Printer size={15} />} disabled={!text} onClick={print}>
-            Drucken / PDF
+          <Button icon={<Download size={15} />} disabled={!text} loading={pdfBusy} onClick={pdf}>
+            PDF herunterladen
           </Button>
-          <Button
-            variant="primary"
-            disabled={text === c.kurzprofil}
-            onClick={() => {
-              updateCandidate(c.id, { kurzprofil: text });
-              toast.success('Kurzprofil gespeichert');
-            }}
-          >
+          <Button variant="primary" disabled={!dirty} onClick={save}>
             Speichern
           </Button>
         </div>
       </CardBody>
+      <Modal
+        open={ask}
+        onClose={clearAsk}
+        title="Kurzprofil erstellen"
+        footer={
+          <>
+            <Button onClick={clearAsk}>Später</Button>
+            <Button
+              variant="primary"
+              icon={<Sparkles size={15} />}
+              onClick={() => {
+                const id = beraterId;
+                clearAsk();
+                void generate({ save: true, beraterId: id });
+              }}
+            >
+              Erstellen
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm">Aus dem Lebenslauf wird ein Kurzprofil mit eurer Vorlage erstellt.</p>
+          <Field label="Für welche/n Personalberater/in soll das Kurzprofil erstellt werden?">
+            <Select value={beraterId} onChange={(e) => setBeraterId(e.target.value)} autoFocus>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>{u.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Checkbox label="Anonymisiert (ohne Name und Kontaktdaten)" checked={anonym} onChange={setAnonym} />
+        </div>
+      </Modal>
     </Card>
   );
 }

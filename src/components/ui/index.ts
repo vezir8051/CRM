@@ -10,3 +10,4 @@ export * from './DataTable';
 export * from './Avatar';
 export * from './Menu';
 export * from './SearchInput';
+export * from './Combobox';

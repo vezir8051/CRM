@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
-import { STORAGE_KEY, useData } from '@/store/data';
+import { scheduleFilePrune, STORAGE_KEY, useData } from '@/store/data';
 import { applyTheme, useUi } from '@/store/ui';
 import { migrateFromV1, V1_STORAGE_KEY } from '@/data/migrate';
 import { installErrorCapture } from '@/lib/debug';
@@ -24,6 +24,9 @@ async function bootstrap() {
   } catch {
     /* Migration ist optional – bei Fehlern mit Demo-Daten starten */
   }
+
+  // Verwaiste Originaldateien (z. B. nach Löschung in einem anderen Tab) entfernen
+  scheduleFilePrune(5000);
 
   applyTheme(useUi.getState().theme);
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(useUi.getState().theme));

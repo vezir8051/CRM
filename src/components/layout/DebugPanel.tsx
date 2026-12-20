@@ -149,8 +149,8 @@ function DebugDrawer({ onClose }: { onClose: () => void }) {
   };
 
   const doClear = async () => {
-    if (!(await confirmDialog({ title: 'Browser-Speicher leeren', message: 'Alle PersoCRM-Daten in diesem Browser werden gelöscht, auch Anmeldung und KI-Einstellungen. Die Seite lädt danach mit den Demodaten neu.', confirmLabel: 'Speicher leeren', tone: 'danger' }))) return;
-    clearAppStorage();
+    if (!(await confirmDialog({ title: 'Browser-Speicher leeren', message: 'Alle PersoCRM-Daten in diesem Browser werden gelöscht, auch Anmeldung und KI-Einstellungen. Auch gespeicherte Dateien und die Kurzprofil-Vorlage werden gelöscht. Die Seite lädt danach mit den Demodaten neu.', confirmLabel: 'Speicher leeren', tone: 'danger' }))) return;
+    await clearAppStorage();
     window.location.reload();
   };
 

@@ -276,7 +276,7 @@ export default function CandidatesPage() {
           setImportData(null);
         }}
         importData={importData}
-        onSaved={(c) => navigate(`/kandidaten/${c.id}`)}
+        onSaved={(c) => navigate(`/kandidaten/${c.id}?tab=kurzprofil&erstellen=1`)}
       />
     </>
   );

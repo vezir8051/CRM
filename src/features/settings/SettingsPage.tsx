@@ -13,6 +13,7 @@ import { confirmDialog, toast } from '@/store/ui';
 import { AI_MODELS, fetchAiStatus, getAiConfig, setAiConfig, testAiConnection, useAiAvailability } from '@/lib/ai';
 import { downloadFile } from '@/lib/download';
 import { useTabParam } from '@/lib/hooks';
+import { KurzprofilVorlageCard } from './KurzprofilVorlageCard';
 import { Badge, Button, Callout, Card, CardBody, CardHeader, Checkbox, DataTable, Field, FormGrid, IconButton, Input, Modal, NumberInput, PageHeader, Select, Tabs } from '@/components/ui';
 
 const TABS = ['firma', 'tarif', 'automatisierung', 'ki', 'benutzer', 'daten'] as const;
@@ -37,7 +38,12 @@ export default function SettingsPage() {
           { value: 'daten', label: 'Daten', icon: <Database size={14} /> },
         ]}
       />
-      {tab === 'firma' && <CompanyTab readOnly={!isAdmin} />}
+      {tab === 'firma' && (
+        <>
+          <CompanyTab readOnly={!isAdmin} />
+          <KurzprofilVorlageCard readOnly={!isAdmin} />
+        </>
+      )}
       {tab === 'tarif' && <TariffTab readOnly={!isAdmin} />}
       {tab === 'automatisierung' && <AutomationTab readOnly={!isAdmin} />}
       {tab === 'ki' && <AiTab />}

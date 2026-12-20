@@ -21,6 +21,7 @@ import { addDays, nowISO, todayISO } from '@/domain/format';
 import { uid } from '@/domain/ids';
 import { buildHonorarInvoice, buildVerleihInvoice } from '@/domain/billing';
 import { actorId } from './auth';
+import { pruneFiles } from '@/lib/filestore';
 import type {
   ActivityInput, AssignmentInput, CandidateInput, CompanyInput, ContactInput, JobInput,
 } from './factories';
@@ -37,7 +38,7 @@ export interface DataActions {
   addCandidate: (input: CandidateInput) => Candidate;
   updateCandidate: (id: ID, patch: Partial<Candidate>) => void;
   deleteCandidate: (id: ID) => Result;
-  addDocument: (candidateId: ID, doc: Omit<DocumentRef, 'id'>) => void;
+  addDocument: (candidateId: ID, doc: Omit<DocumentRef, 'id'>) => DocumentRef;
   removeDocument: (candidateId: ID, docId: ID) => void;
   /* Unternehmen */
   addCompany: (input: CompanyInput) => Company;
@@ -185,15 +186,18 @@ export const useData = create<DataStore>()(
             activities: s.activities.filter((a) => !(a.bezug?.typ === 'candidate' && a.bezug.id === id) && !(a.bezug?.typ === 'assignment' && ownIds.has(a.bezug.id))),
           }));
           log('candidate', id, `Kandidat ${name} gelöscht`);
+          scheduleFilePrune();
           return ok(undefined);
         },
         addDocument: (candidateId, doc) => {
+          const ref: DocumentRef = { ...doc, id: uid() };
           set((s) => ({
             candidates: patchIn(s.candidates, candidateId, {
-              dokumente: [...(s.candidates.find((c) => c.id === candidateId)?.dokumente ?? []), { ...doc, id: uid() }],
+              dokumente: [...(s.candidates.find((c) => c.id === candidateId)?.dokumente ?? []), ref],
             }),
           }));
           log('candidate', candidateId, `Dokument «${doc.name}» hinzugefügt`);
+          return ref;
         },
         removeDocument: (candidateId, docId) => {
           set((s) => ({
@@ -202,6 +206,7 @@ export const useData = create<DataStore>()(
             }),
           }));
           log('candidate', candidateId, 'Dokument entfernt');
+          scheduleFilePrune();
         },
 
         /* ---------- Unternehmen ---------- */
@@ -491,10 +496,12 @@ export const useData = create<DataStore>()(
             counters: { ...base.counters, ...(d.counters ?? {}) },
           } as CrmData);
           log('system', '', 'Daten importiert');
+          scheduleFilePrune();
           return ok(undefined);
         },
         resetDemo: () => {
           set(createSeed());
+          scheduleFilePrune();
         },
         snapshot: () => {
           const saved = pickData(get());
@@ -510,6 +517,19 @@ export const useData = create<DataStore>()(
     },
   ),
 );
+
+/** IDs aller Dokumente mit gespeicherter Originaldatei */
+export function referencedFileIds(): Set<string> {
+  return new Set(useData.getState().candidates.flatMap((c) => c.dokumente.filter((d) => d.datei).map((d) => d.id)));
+}
+
+/**
+ * Löscht Originaldateien, auf die kein Dokument mehr verweist.
+ * Verzögert, damit «Rückgängig» (6 s) die Datei noch wiederherstellen kann.
+ */
+export function scheduleFilePrune(delayMs = 8000) {
+  window.setTimeout(() => void pruneFiles(referencedFileIds()), delayMs);
+}
 
 /** Direkter Zugriff ausserhalb von React (z.B. in Event-Handlern) */
 export const dataApi = () => useData.getState();

@@ -143,6 +143,13 @@ export const EU_EWR = [
   'Schweden', 'Slowakei', 'Slowenien', 'Spanien', 'Tschechien', 'Ungarn', 'Zypern', 'Island', 'Liechtenstein', 'Norwegen',
 ] as const;
 
+/** Amtliches Ortschaftenverzeichnis: PLZ mit Kanton und Ortschaften */
+export interface PlzZeile {
+  plz: string;
+  kanton: string;
+  orte: string[];
+}
+
 export const SUCH_ARTEN = ['umkreis', 'beruf', 'sprache', 'debitor', 'verfuegbar', 'eu', 'plz'] as const;
 export type SuchArt = (typeof SUCH_ARTEN)[number];
 /** Welche Suche für Kandidat bzw. Kunde gilt */

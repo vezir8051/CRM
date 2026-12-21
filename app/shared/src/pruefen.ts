@@ -13,6 +13,14 @@ export function formatAhvNr(v: string): string {
   return d.length === 13 ? `${d.slice(0, 3)}.${d.slice(3, 7)}.${d.slice(7, 11)}.${d.slice(11)}` : v;
 }
 
+/** Während der Eingabe: nur Ziffern, Punkte automatisch nach 3, 7 und 11 Ziffern */
+export function ahvEingabe(neu: string, alt: string): string {
+  const d = neu.replace(/\D/g, '').slice(0, 13);
+  const teile = [d.slice(0, 3), d.slice(3, 7), d.slice(7, 11), d.slice(11)].filter(Boolean).join('.');
+  // Beim Löschen keinen Punkt am Ende ergänzen, sonst kommt man nicht daran vorbei
+  return [3, 7, 11].includes(d.length) && neu.length > alt.length ? `${teile}.` : teile;
+}
+
 /** Maskiert: 756.****.****.97 */
 export function maskAhvNr(v: string): string {
   const d = v.replace(/\D/g, '');

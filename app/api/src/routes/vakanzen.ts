@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   BewerbungenFilter, BewerbungInput, BewerbungStatusInput, EU_EWR, SPRACHNIVEAUS, SucheAnfrage, SUCHE_FUER, VakanzAendern, VakanzenFilter, VakanzFelder,
-  type BewerbungZeile, type HistoryZeile, type ListEntry, type Vakanz, type VakanzBeruf, type VakanzZeile, type VerlaufZeile,
+  type BewerbungZeile, type HistoryZeile, type ListEntry, type PlzZeile, type Vakanz, type VakanzBeruf, type VakanzZeile, type VerlaufZeile,
 } from '@crm/shared';
 import { withCtx, type Tx } from '../db/client';
 import { activity, appUser, application, applicationVerlauf, candidate, candidateBeruf, contact, customer, kostenstelle, plzKoordinate, vacancy, vacancyBeruf } from '../db/schema';
@@ -276,6 +276,11 @@ export async function vakanzenRoutes(app: FastifyInstance) {
   });
 
   /** Berufe für die Auswahlliste (aus Kandidaten und Vakanzen) */
+  // Ganze Liste (gut 3000 Zeilen, keine Personendaten): die Felder PLZ und Ort suchen darin ohne weitere Anfragen
+  app.get('/api/plz', async (req): Promise<PlzZeile[]> =>
+    withCtx(ctxOf(req.auth), (tx) => tx.select({ plz: plzKoordinate.plz, kanton: plzKoordinate.kanton, orte: plzKoordinate.orte }).from(plzKoordinate).orderBy(asc(plzKoordinate.plz))),
+  );
+
   app.get('/api/berufe', async (req): Promise<string[]> => {
     need(req, 'kandidat.lesen');
     return withCtx(ctxOf(req.auth), async (tx) => {

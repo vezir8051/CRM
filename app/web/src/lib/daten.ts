@@ -1,10 +1,12 @@
 /* Abfragen und Speichern für Kandidat und Kunde */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Benutzer, HistoryZeile, Kandidat, KandidatFelder, KandidatVorschau, KontaktZeile, Kunde, KundeFelder, KundeVorschau } from '@crm/shared';
+import type { Benutzer, HistoryZeile, Kandidat, KandidatFelder, KandidatVorschau, KontaktZeile, Kunde, KundeFelder, KundeVorschau, PlzZeile } from '@crm/shared';
 import { api, ApiError } from './api';
 import { useSetPrefs } from './session';
 
 export const useBenutzer = () => useQuery({ queryKey: ['benutzer'], queryFn: () => api<Benutzer[]>('/benutzer'), staleTime: 300_000 });
+
+export const usePlz = () => useQuery({ queryKey: ['plz'], queryFn: () => api<PlzZeile[]>('/plz'), staleTime: Infinity });
 
 type Art = 'kandidat' | 'kunde';
 type Datensatz<A extends Art> = A extends 'kandidat' ? Kandidat : Kunde;

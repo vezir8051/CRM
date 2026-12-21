@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile, type DatenschutzEinstellungen, type LoeschZeile, type ProtokollZeile, KandidatFelder, LohnparameterFelder, LOHN_TEILE } from '@crm/shared';
+import { ahvEingabe, isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile, type DatenschutzEinstellungen, type LoeschZeile, type ProtokollZeile, KandidatFelder, LohnparameterFelder, LOHN_TEILE } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -445,6 +445,24 @@ describe('Schritt 4: Vakanzen, Bewerbung, Suche', () => {
     expect(homepage.every((z) => z.quelle === 'Homepage')).toBe(true);
     const proKandidat = (await get(vha, `/api/bewerbungen?kandidat=${mit.id}&art=Vorstellung`)).json() as BewerbungZeile[];
     expect(proKandidat.map((z) => z.id)).toContain(b.id);
+  });
+
+  it('PLZ-Verzeichnis: Orte und Kanton, nur angemeldet', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const liste = (await get(vha, '/api/plz')).json() as { plz: string; kanton: string; orte: string[] }[];
+    expect(liste.length).toBeGreaterThan(3000);
+    expect(liste.find((z) => z.plz === '8400')).toEqual({ plz: '8400', kanton: 'ZH', orte: ['Winterthur'] });
+    expect(liste.find((z) => z.plz === '8640')!.orte).toEqual(['Hurden', 'Rapperswil SG']);
+    expect((await app.inject({ method: 'GET', url: '/api/plz' })).statusCode).toBe(401);
+  });
+
+  it('AHV-Nr. bei der Eingabe: Punkte automatisch, löschbar', () => {
+    let v = '';
+    for (const z of '7560000000001') v = ahvEingabe(v + z, v);
+    expect(v).toBe('756.0000.0000.01');
+    expect(ahvEingabe('756', '75')).toBe('756.');
+    expect(ahvEingabe('756', '756.')).toBe('756');
+    expect(ahvEingabe('756 0000 0000 01', '')).toBe('756.0000.0000.01');
   });
 
   it('Suche: Umkreis (swisstopo), weiterführend, PLZ, EU/EWR, Sprachen, Verfügbar, Debitor', async () => {

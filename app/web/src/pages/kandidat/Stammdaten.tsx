@@ -6,14 +6,17 @@ import {
   type Zusatzadresse,
 } from '@crm/shared';
 import { Auswahl, Block, Datum, JaNein, Raster, Text, Wert, ZeilenTabelle, Zahl } from '@/components/form';
-import { AhvNr, Berater, ErfassungMutation, Land } from '@/components/felder';
-import { fmtDatumZeit } from '@/lib/format';
+import { AhvNr, Berater, ErfassungMutation, Land, PlzOrt } from '@/components/felder';
+import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { heute } from '@/lib/schritt5';
 
 type Set = <K extends keyof Kandidat>(k: K, v: Kandidat[K]) => void;
 
 export function KandidatStammdatenForm({ k, set, fehler }: { k: Kandidat; set: Set; fehler: Record<string, string> }) {
   const a = k.geburtsdatum ? alter(k.geburtsdatum) : null;
   const adresse = [[k.strasse, k.hausnr + k.hausnrZusatz].filter(Boolean).join(' '), [k.plz, k.ort].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  // Nur Hinweis, kein Speicher-Stopp: auch eine abgelaufene Bewilligung muss erfasst werden können. Jahr < 1900 = noch am Tippen
+  const abgelaufen = k.bewilligungBis >= '1900' && k.bewilligungBis < heute();
   return (
     <>
       <Block titel="Adresse">
@@ -29,10 +32,16 @@ export function KandidatStammdatenForm({ k, set, fehler }: { k: Kandidat; set: S
             <Text label="Hausnr. Zusatz" value={k.hausnrZusatz} onChange={(v) => set('hausnrZusatz', v)} maxLength={10} />
           </div>
           <Land label="Land" value={k.land} onChange={(v) => set('land', v)} />
-          <div className="grid grid-cols-[5.5rem_1fr] gap-2">
-            <Text label="PLZ" value={k.plz} onChange={(v) => set('plz', v)} maxLength={10} inputMode="numeric" />
-            <Text label="Ort" value={k.ort} onChange={(v) => set('ort', v)} maxLength={100} />
-          </div>
+          <PlzOrt
+            plz={k.plz}
+            ort={k.ort}
+            land={k.land}
+            onChange={(v) => {
+              if (v.plz !== undefined) set('plz', v.plz);
+              if (v.ort !== undefined) set('ort', v.ort);
+              if (v.kanton !== undefined) set('kanton', v.kanton as Kandidat['kanton']);
+            }}
+          />
           <Auswahl label="Kanton" value={k.kanton} onChange={(v) => set('kanton', v as Kandidat['kanton'])} optionen={KANTONE} />
           <Text label="GemeindeNr" value={k.gemeindeNr} onChange={(v) => set('gemeindeNr', v)} fehler={fehler.gemeindeNr} maxLength={4} inputMode="numeric" hinweis="BFS-Nummer" />
         </Raster>
@@ -61,7 +70,7 @@ export function KandidatStammdatenForm({ k, set, fehler }: { k: Kandidat; set: S
           <Land label="Nationalität" value={k.nationalitaet} onChange={(v) => set('nationalitaet', v)} />
           <Auswahl label="Bewilligung" value={k.bewilligung} onChange={(v) => set('bewilligung', v as Kandidat['bewilligung'])} optionen={BEWILLIGUNGEN} />
           <JaNein label="Quellensteuerpflichtig (Q-Steuer)" value={k.quellensteuer} onChange={(v) => set('quellensteuer', v)} />
-          <Datum label="Bewilligung gültig bis" value={k.bewilligungBis} onChange={(v) => set('bewilligungBis', v)} />
+          <Datum label="Bewilligung gültig bis" value={k.bewilligungBis} onChange={(v) => set('bewilligungBis', v)} fehler={abgelaufen ? `Abgelaufen am ${fmtDatum(k.bewilligungBis)}` : undefined} />
           <Datum label="Einreisedatum" value={k.einreise} onChange={(v) => set('einreise', v)} />
           <JaNein label="Im Zwischenverdienst" value={k.zwischenverdienst} onChange={(v) => set('zwischenverdienst', v)} />
           <div className="grid grid-cols-[auto_1fr] items-end gap-2">

@@ -1,0 +1,14 @@
+{
+  "name": "Rapport CRM Demo (nur Testdaten)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": { "label": "Rapport CRM", "onAutoForward": "openBrowser" }
+  },
+  "postStartCommand": "cd app && docker compose up -d --build",
+  "postAttachCommand": "bash .devcontainer/info.sh"
+}

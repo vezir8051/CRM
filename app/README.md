@@ -9,6 +9,16 @@ Alle Daten sind erfundene Testdaten und als Test markiert.
 - `api/` Fastify, Drizzle, Migrationen in `api/drizzle/`, Seed mit Testdaten
 - `web/` React, Vite, Tailwind
 
+## Demo auf dem eigenen Computer (nur Docker nötig)
+
+1. Docker Desktop installieren und starten.
+2. Im Ordner `app/`: `docker compose up --build`
+3. Im Log das Passwort suchen (Zeile «Passwort: …»), dann http://localhost:8080 öffnen.
+   Benutzer: `sme@example.com` (Backoffice), `vha@example.com` (Berater Zürich), `lbr@example.com` (Berater Bern).
+
+Nur erfundene Testdaten. Passwörter und Schlüssel werden beim ersten Start zufällig erzeugt und bleiben im
+Docker-Volume. Ein Neustart setzt die Testdaten zurück. Beenden: `docker compose down` (mit `-v` alles löschen).
+
 ## Lokal starten
 
 1. PostgreSQL 16 oder neuer. Rollen und Datenbank anlegen (Passwörter selbst wählen):

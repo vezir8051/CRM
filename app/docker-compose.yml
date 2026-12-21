@@ -1,0 +1,36 @@
+# Lokale Demo mit erfundenen Testdaten: docker compose up --build   →   http://localhost:8080
+# Nur für diesen Computer. Ein Neustart setzt die Testdaten zurück. Nicht für echte Daten.
+services:
+  geheimnisse:
+    image: rapport-crm:demo
+    user: root
+    pull_policy: never   # Image entsteht beim Build des Dienstes app
+    volumes: [geheimnisse:/s, ./demo/geheimnisse.cjs:/geheimnisse.cjs:ro]
+    entrypoint: ["node", "/geheimnisse.cjs"]
+
+  db:
+    image: postgres:16
+    depends_on: { geheimnisse: { condition: service_completed_successfully } }
+    environment: { POSTGRES_PASSWORD_FILE: /s/pg_super }
+    volumes: [geheimnisse:/s:ro, daten:/var/lib/postgresql/data, ./demo/rollen.sh:/docker-entrypoint-initdb.d/rollen.sh:ro]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres", "-d", "crm"], interval: 3s, retries: 20 }
+
+  app:
+    build: .
+    image: rapport-crm:demo
+    depends_on: { db: { condition: service_healthy } }
+    environment: { NODE_ENV: development }
+    volumes: [geheimnisse:/s:ro]
+    ports: ["127.0.0.1:8080:3001"]
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -a; . /s/demo.env; set +a
+        export DATABASE_URL_OWNER="postgres://crm_owner:$$PG_OWNER_PW@db:5432/crm"
+        export DATABASE_URL="postgres://crm_app:$$PG_APP_PW@db:5432/crm"
+        sh docker-start.sh migrate && sh docker-start.sh seed && exec sh docker-start.sh server
+
+volumes:
+  geheimnisse:
+  daten:

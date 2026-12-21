@@ -20,7 +20,7 @@ services:
     build: *build
     image: rapport-crm:demo
     depends_on: { db: { condition: service_healthy } }
-    environment: { NODE_ENV: development }
+    environment: { NODE_ENV: development, DEMO_KLEIN: ja } # nur 5 Kandidaten und 5 Kunden
     volumes: [geheimnisse:/s:ro]
     ports: ["127.0.0.1:8080:3001"]
     entrypoint:

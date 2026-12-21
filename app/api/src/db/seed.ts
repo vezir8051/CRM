@@ -2,6 +2,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { hashPassword } from '../auth/password';
+import { ausduennen } from './demoKlein';
 import * as s from './schema';
 
 // Seed leert alle Tabellen und legt erfundene Personen an. Mit NODE_ENV=production nur, wenn SEED_ERLAUBT=ja (nur Staging).
@@ -17,6 +18,7 @@ const db = drizzle(pool, { schema: s });
 
 // Live-Demo: vorhandene Testdaten behalten
 if (process.env.SEED_NUR_LEER === 'ja' && (await pool.query('SELECT 1 FROM tenant LIMIT 1')).rowCount) {
+  if (process.env.DEMO_KLEIN === 'ja') await ausduennen(pool);
   console.log('Testdaten sind schon da');
   process.exit(0);
 }
@@ -340,4 +342,5 @@ await pool.query(`UPDATE candidate SET loeschen_ab = current_date - (nr % 40) WH
   UNION (SELECT candidate_id FROM einsatz WHERE tenant_id = $1 ORDER BY nr LIMIT 2))`, [tenantId]);
 
 console.log(`Testdaten: ${kandidaten.length} Kandidaten, ${firmen.length} Kunden, ${kontakte.length} Kontakte, 4 Benutzer (vha, lbr, sme, adm @example.com)`);
+if (process.env.DEMO_KLEIN === 'ja') await ausduennen(pool);
 await pool.end();

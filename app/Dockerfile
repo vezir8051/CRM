@@ -15,7 +15,9 @@ RUN --mount=type=secret,id=npm_ca,required=false \
 COPY tsconfig.base.json ./
 COPY shared shared
 COPY web web
-RUN npm run build -w web && npm prune --omit=dev
+# Demo: --build-arg VITE_NOTIZEN=1 baut die Test-Notizen (Pins) ein. In Produktion leer lassen.
+ARG VITE_NOTIZEN=
+RUN VITE_NOTIZEN=$VITE_NOTIZEN npm run build -w web && npm prune --omit=dev
 
 FROM node:22-slim
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3001 WEB_DIST=/app/web/dist

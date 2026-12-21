@@ -3,7 +3,7 @@
 services:
   geheimnisse:
     image: rapport-crm:demo
-    build: .
+    build: &build { context: ., args: { VITE_NOTIZEN: "1" } }
     user: root
     volumes: [geheimnisse:/s, ./demo/geheimnisse.cjs:/geheimnisse.cjs:ro]
     entrypoint: ["node", "/geheimnisse.cjs"]
@@ -17,7 +17,7 @@ services:
     healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres", "-d", "crm"], interval: 3s, retries: 20 }
 
   app:
-    build: .
+    build: *build
     image: rapport-crm:demo
     depends_on: { db: { condition: service_healthy } }
     environment: { NODE_ENV: development }

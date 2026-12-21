@@ -19,6 +19,9 @@ Alle Daten sind erfundene Testdaten und als Test markiert.
 Nur erfundene Testdaten. Passwörter und Schlüssel werden beim ersten Start zufällig erzeugt und bleiben im
 Docker-Volume. Ein Neustart setzt die Testdaten zurück. Beenden: `docker compose down` (mit `-v` alles löschen).
 
+**Test-Notizen:** In der Demo unten rechts «Pin setzen» (oder Alt+N), Stelle anklicken, Notiz schreiben. «Notizen» →
+«Alle kopieren» gibt alles als Text. Die Notizen liegen nur im Browser. Produktion baut ohne `VITE_NOTIZEN`, dann ist der Code nicht enthalten.
+
 ## Lokal starten
 
 1. PostgreSQL 16 oder neuer. Rollen und Datenbank anlegen (Passwörter selbst wählen):

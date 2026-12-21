@@ -2,13 +2,14 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
 import type { Kriterien, Liste, ListEntry, SavedSearch } from '@crm/shared';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { useMe, useSetPrefs } from '@/lib/session';
 import { Button, cn, Dialog, Field, IconButton } from '@/components/ui';
 import { Logo } from '@/components/Logo';
+import { setTreffer, useTreffer } from '@/lib/suchtreffer';
 
 const TABS: { key: Liste; label: string; alle: string; anzahl: string }[] = [
   { key: 'kandidaten', label: 'Kandidaten', alle: 'Alle Kandidaten', anzahl: 'Anzahl Kandidaten' },
@@ -64,7 +65,9 @@ export function LeftColumn({ liste, setListe, onPick }: { liste: Liste; setListe
     return () => window.removeEventListener('keydown', onKey);
   }, [setListe]);
 
-  const sorted = useMemo(() => [...(list.data ?? [])].sort((a, b) => a.label.localeCompare(b.label, 'de-CH')), [list.data]);
+  const alleTreffer = useTreffer();
+  const treffer = alleTreffer?.liste === liste ? alleTreffer : null;
+  const sorted = useMemo(() => [...(treffer?.eintraege ?? list.data ?? [])].sort((a, b) => a.label.localeCompare(b.label, 'de-CH')), [list.data, treffer]);
   const shown = useMemo(() => (query ? sorted.filter((r) => norm(`${r.label} ${r.nr}`).includes(query)) : sorted), [sorted, query]);
 
   const aktivId = liste === 'kandidaten' ? me?.prefs.aktiverKandidatId : liste === 'kunden' ? me?.prefs.aktiverKundeId : params.get('kontakt');
@@ -155,6 +158,16 @@ export function LeftColumn({ liste, setListe, onPick }: { liste: Liste; setListe
         </div>
       </div>
 
+      {treffer && (
+        <div role="status" className="flex shrink-0 items-center gap-1 border-t border-line bg-accent-soft py-1 pr-1 pl-3 text-[12px]">
+          <span className="min-w-0 flex-1 truncate" title={treffer.titel}>
+            Suchtreffer: {treffer.titel}
+          </span>
+          <IconButton label="Suchtreffer schliessen, ganze Liste zeigen" onClick={() => setTreffer(null)}>
+            <X size={14} />
+          </IconButton>
+        </div>
+      )}
       <ul className="min-h-0 flex-1 overflow-y-auto border-t border-line" aria-busy={list.isLoading}>
         {shown.map((r) => (
           <li key={r.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_29px]">
@@ -173,7 +186,7 @@ export function LeftColumn({ liste, setListe, onPick }: { liste: Liste; setListe
           </li>
         ))}
         {list.isError && <li className="px-3 py-4 text-[13px] text-danger">Liste konnte nicht geladen werden.</li>}
-        {list.isSuccess && shown.length === 0 && <li className="px-3 py-6 text-center text-[13px] text-muted">{query || aktiveSuche ? 'Keine Treffer' : 'Keine Einträge'}</li>}
+        {(list.isSuccess || treffer) && shown.length === 0 && <li className="px-3 py-6 text-center text-[13px] text-muted">{query || aktiveSuche || treffer ? 'Keine Treffer' : 'Keine Einträge'}</li>}
       </ul>
 
       <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface-2 px-3 py-1.5 text-[12px] text-muted">

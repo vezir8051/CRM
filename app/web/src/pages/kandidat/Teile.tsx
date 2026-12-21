@@ -1,12 +1,17 @@
 /* Kandidat › Qualifikationen, Werdegang, Diverses (Abschnitt 5, Teil 2b) */
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { z } from 'zod';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import {
   BEWERBUNG_ARTEN, BEWERBUNG_STATUS, GEHALTSARTEN, SPRACHNIVEAUS,
-  type Beruf, type DiversesFelder, type Kenntnis, type QualifikationenFelder, type Sprache, type Station, type WerdegangFelder,
+  type Beruf, type DiversesFelder, type VakanzZeile, type Kenntnis, type QualifikationenFelder, type Sprache, type Station, type WerdegangFelder,
 } from '@crm/shared';
 import { Auswahl, Block, Datum, Mehrzeilig, Raster, Text, Unterzeile, ZeilenFehler, ZeilenTabelle, Zahl } from '@/components/form';
-import { IconButton } from '@/components/ui';
+import { Dialog, IconButton } from '@/components/ui';
+import { useAktivieren } from '@/components/NameLink';
+import { api } from '@/lib/api';
+import { fmtDatum } from '@/lib/format';
 import { Leer } from '@/components/WorkArea';
 
 type Props<T> = { d: T; set: <K extends keyof T & string>(k: K, v: T[K]) => void; fehler: Record<string, string> };
@@ -67,6 +72,7 @@ export function QualifikationenForm({ d, set, fehler }: Props<Q>) {
 }
 
 function BerufeTabelle({ zeilen, onChange }: { zeilen: Beruf[]; onChange: (z: Beruf[]) => void }) {
+  const [suche, setSuche] = useState<string | null>(null);
   const setZ = <K extends keyof Beruf>(i: number, k: K, v: Beruf[K]) => onChange(zeilen.map((z, j) => (j === i ? { ...z, [k]: v } : z)));
   const haken = (i: number, k: 'erlernt' | 'faehigkeitsausweis' | 'erwuenscht', label: string) => (
     <td className="px-1.5 py-1 text-center">
@@ -100,7 +106,7 @@ function BerufeTabelle({ zeilen, onChange }: { zeilen: Beruf[]; onChange: (z: Be
                 <input aria-label={`Bemerkungen Zeile ${i + 1}`} className="input" value={z.bemerkung} maxLength={300} onChange={(e) => setZ(i, 'bemerkung', e.target.value)} />
               </td>
               <td className="px-1 whitespace-nowrap">
-                <IconButton label="Suche entsprechende Vakanzen (folgt mit Schritt 4)" disabled>
+                <IconButton label={`Suche entsprechende Vakanzen: ${z.beruf}`} disabled={!z.beruf.trim()} onClick={() => setSuche(z.beruf.trim())}>
                   <Search size={15} />
                 </IconButton>
                 <IconButton label={`Zeile ${i + 1} entfernen`} onClick={() => onChange(zeilen.filter((_, j) => j !== i))}>
@@ -127,7 +133,38 @@ function BerufeTabelle({ zeilen, onChange }: { zeilen: Beruf[]; onChange: (z: Be
           Eintrag hinzufügen
         </button>
       </div>
+      <VakanzenZumBeruf beruf={suche} onClose={() => setSuche(null)} />
     </div>
+  );
+}
+
+/** «Suche entsprechende Vakanzen»: offene Vakanzen mit diesem Beruf; Klick öffnet die Vakanz beim Kunden */
+function VakanzenZumBeruf({ beruf, onClose }: { beruf: string | null; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['vakanzen', 'beruf', beruf], queryFn: () => api<VakanzZeile[]>(`/vakanzen?ansicht=offen&beruf=${encodeURIComponent(beruf!)}`), enabled: !!beruf });
+  const aktivieren = useAktivieren();
+  return (
+    <Dialog open={!!beruf} onClose={onClose} title={`Offene Vakanzen: ${beruf ?? ''}`} wide>
+      {q.isLoading ? (
+        <p className="text-muted">Laden …</p>
+      ) : q.isError ? (
+        <p role="alert" className="text-danger">{q.error.message}</p>
+      ) : !q.data?.length ? (
+        <p className="text-muted">Keine offenen Vakanzen mit diesem Beruf.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {q.data.map((v) => (
+            <li key={v.id}>
+              <button type="button" className="flex w-full items-baseline gap-2 px-1 py-1.5 text-left hover:bg-surface-2" onClick={() => { onClose(); aktivieren('kunde', v.kundeId, `vakanzen?vakanz=${v.id}`); }}>
+                <span className="w-12 text-right text-muted tabular-nums">{v.nr}</span>
+                <span className="flex-1 text-accent">{v.bezeichnung}</span>
+                <span>{v.firma}</span>
+                <span className="text-muted tabular-nums">{fmtDatum(v.datum)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }
 

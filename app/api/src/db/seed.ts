@@ -33,7 +33,7 @@ const iso = (dt: Date) => dt.toISOString().slice(0, 10);
 const tel = (i: number) => `000 000 ${String(10 + (i % 90)).padStart(2, '0')} ${String(i % 100).padStart(2, '0')}`;
 const mail = (v: string, n: string) => `${v}.${n}`.toLowerCase().normalize('NFD').replace(/[^a-z.]/g, '') + '@example.com';
 
-await pool.query('TRUNCATE tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log, candidate_teil, customer_teil, kostenstelle, lohndaten CASCADE');
+await pool.query('TRUNCATE application_verlauf, application, vacancy_beruf, vacancy, tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log, candidate_teil, customer_teil, kostenstelle, lohndaten CASCADE');
 
 const [t] = await db.insert(s.tenant).values({ name: 'Muster Personal AG (Test)', hotline: '000 000 00 00', supportMail: 'support@example.com', isTest: true }).returning();
 const tenantId = t!.id;
@@ -64,14 +64,15 @@ const kandidaten = Array.from({ length: 160 }, (_, i) => {
   const w = rnd() < 0.45;
   const vorname = i === 0 ? 'Max' : pick(w ? VORNAMEN_F : VORNAMEN_M);
   const nachname = i === 0 ? 'Muster' : pick(NACHNAMEN);
-  const [plz, ort] = pick(zuerich ? ORTE_ZH : ORTE_BE);
+  const ausland = i % 25 === 7;
+  const [plz, ort] = ausland ? (zuerich ? ['78462', 'Konstanz'] : ['68300', 'Saint-Louis']) : pick(zuerich ? ORTE_ZH : ORTE_BE);
   const berater = zuerich ? vha : lbr;
   const nation = i === 0 ? 'Schweiz' : pick(NATIONEN);
   const geb = new Date(1965 + Math.floor(rnd() * 40), Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 28));
   const verf = pick(['Verfügbar', 'Verfügbar', 'Im Einsatz', 'Nicht verfügbar'] as const);
   return {
     tenantId, branchId: (zuerich ? zh : be)!.id, nr: 7001 + i, geschlecht: w ? 'weiblich' : 'männlich', nachname, vorname,
-    strasse: pick(STRASSEN), hausnr: String(1 + Math.floor(rnd() * 80)), land: 'Schweiz', plz, ort, kanton: zuerich ? 'ZH' : 'BE',
+    strasse: pick(STRASSEN), hausnr: String(1 + Math.floor(rnd() * 80)), land: ausland ? (zuerich ? 'Deutschland' : 'Frankreich') : 'Schweiz', plz, ort, kanton: ausland ? '' : zuerich ? 'ZH' : 'BE',
     geburtsdatum: iso(geb), nationalitaet: nation, bewilligung: nation === 'Schweiz' ? 'CH' : pick(['B', 'C', 'C', 'L'] as const),
     zivilstand: pick(['ledig', 'verheiratet', 'ledig', 'geschieden'] as const), spracheDok: 'Deutsch', lohnabrechnungPer: 'E-Mail',
     kontaktangaben: [{ art: 'Mobile' as const, kontakt: tel(i), bemerkung: '' }, { art: 'E-Mail' as const, kontakt: mail(vorname, nachname), bemerkung: '' }],
@@ -117,7 +118,7 @@ const kontakte = custs.flatMap((c, i) =>
     return { tenantId, customerId: c.id, nr: kontaktNr++, anrede: w ? 'Frau' : 'Herr', nachname, vorname, funktion, abteilung, zustaendigkeit: abteilung, adressatFuer: abteilung === 'Finanzen' ? ['Rechnungen'] : abteilung === 'HR' ? ['Rapporte'] : [], telefon: tel(500 + kontaktNr), handy: tel(700 + kontaktNr), email: mail(vorname, nachname), isTest: true, ...auditBy('VHA', 100) };
   }),
 );
-await db.insert(s.contact).values(kontakte);
+const kons = await db.insert(s.contact).values(kontakte).returning({ id: s.contact.id, customerId: s.contact.customerId });
 
 const HEUTE = new Date();
 HEUTE.setHours(10, 0, 0, 0);
@@ -157,7 +158,47 @@ await db.insert(s.candidateTeil).values(
 );
 await db.insert(s.kostenstelle).values(custs.slice(0, 12).map((c, i) => ({ tenantId, customerId: c.id, bezeichnung: `KST ${100 + i}`, adresse: 'Testadresse', ...auditBy('VHA', 50) })));
 
+// Schritt 4: Vakanzen, Berufe, Bewerbungen (mit Verlauf)
+const kst = await db.select({ id: s.kostenstelle.id, customerId: s.kostenstelle.customerId }).from(s.kostenstelle);
+const vakDaten = custs.slice(0, 24).flatMap((c, i) =>
+  Array.from({ length: 1 + (i % 2) }, (_, j) => {
+    const beruf = BERUFE[(i * 2 + j) % BERUFE.length]!;
+    const art = pick(['Temporär', 'Temporär', 'Temporär mit Übernahme (T+H)', 'Festanstellung'] as const);
+    const status = i % 8 === 5 ? 'Archiviert' : i % 7 === 3 ? 'Besetzt' : 'Offen';
+    return {
+      c, beruf, art,
+      werte: {
+        tenantId, branchId: c.branchId, customerId: c.id, datum: iso(new Date(Date.now() - (i * 3 + j) * 86400000)), bezeichnung: `${beruf} (Test)`,
+        kostenstelleId: kst.find((k) => k.customerId === c.id)?.id ?? null, stellenantritt: iso(new Date(Date.now() + (14 + i) * 86400000)),
+        stellenbeschrieb: 'Testdaten: erfundene Stelle.', anforderungsprofil: 'Testdaten: Berufserfahrung, Deutsch B1.', herkunft: pick(['Kundenanfrage', 'Akquisition'] as const), art, status,
+        beraterId: c.branchId === zh!.id ? vha.id : lbr.id, contactId: kons.find((k) => k.customerId === c.id)?.id ?? null,
+        bemerkungIntern: i % 3 === 0 ? 'Testeintrag: Kunde wünscht Rückruf' : '', isTest: true, ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', i * 3 + j),
+      },
+    };
+  }),
+);
+const vaks = await db.insert(s.vacancy).values(vakDaten.map((v, i) => ({ ...v.werte, nr: 5001 + i }))).returning({ id: s.vacancy.id });
+await db.insert(s.vacancyBeruf).values(vakDaten.map((v, i) => ({
+  tenantId, vacancyId: vaks[i]!.id, beruf: v.beruf, prio: '1', temp: v.art !== 'Festanstellung', th: v.art.includes('T+H'), fest: v.art !== 'Temporär', ...auditBy('VHA', 0),
+})));
+const STATI = ['Entscheid noch offen', 'Entscheid noch offen', 'positiver Entscheid', 'negativer Entscheid', 'Absage Kunde', 'Absage Kandidat', 'anderes Ergebnis'] as const;
+let bewNr = 1;
+const bewerbungen = vakDaten.flatMap((v, i) => {
+  if (v.werte.status !== 'Offen' && v.werte.status !== 'Besetzt') return [];
+  const passend = kandidaten.map((k, n) => ({ k, n })).filter(({ k, n }) => k.dsgEinwilligung && cands[n]!.branchId === v.c.branchId).slice(i * 2, i * 2 + 1 + (i % 3));
+  return passend.map(({ k, n }, j) => ({
+    tenantId, branchId: v.c.branchId, nr: bewNr++, datum: iso(new Date(Date.now() - (i + j) * 86400000)), candidateId: cands[n]!.id, vacancyId: vaks[i]!.id,
+    customerId: v.c.id, contactId: v.werte.contactId, art: j === 2 ? 'Vorstellung' : 'Bewerbung', status: STATI[(i + j) % STATI.length]!,
+    quelle: (i + j) % 3 === 0 ? 'Homepage' : pick(['E-Mail', 'Telefon', 'Persönlich'] as const), bemerkung: (i + j) % 3 === 0 ? 'Testeintrag: über Formular' : '',
+    isTest: true, ...auditBy(k.erfasstVisum, i + j),
+  }));
+});
+const bews = await db.insert(s.application).values(bewerbungen).returning({ id: s.application.id, status: s.application.status, v: s.application.erfasstVisum });
+await db.insert(s.applicationVerlauf).values(bews.map((b) => ({ tenantId, applicationId: b.id, status: b.status, bemerkung: 'erfasst', visum: b.v })));
+
 await db.insert(s.counter).values([
+  { tenantId, art: 'vakanz', wert: 5000 + vaks.length },
+  { tenantId, art: 'bewerbung', wert: bewNr - 1 },
   { tenantId, art: 'kandidat', wert: 7000 + kandidaten.length },
   { tenantId, art: 'kunde', wert: 70000100 + firmen.length },
   { tenantId, art: 'kontakt', wert: kontaktNr - 1 },

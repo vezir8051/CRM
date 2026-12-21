@@ -1,15 +1,21 @@
 /* Rahmen (Abschnitt 3): linke Spalte, Menü oben, Arbeitsbereich, Fusszeile */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import type { Liste } from '@crm/shared';
 import { LeftColumn } from './LeftColumn';
 import { TopBar } from './TopBar';
 import { Footer } from './Footer';
+import { useTreffer } from '@/lib/suchtreffer';
 
 export function Shell() {
   const loc = useLocation();
   const [liste, setListe] = useState<Liste>(loc.pathname.startsWith('/kunde') ? 'kunden' : 'kandidaten');
   const [drawer, setDrawer] = useState(false);
+  // Neue Suchtreffer: passenden Reiter links zeigen
+  const treffer = useTreffer();
+  useEffect(() => {
+    if (treffer) setListe(treffer.liste);
+  }, [treffer]);
 
   return (
     <div className="flex h-dvh overflow-hidden">

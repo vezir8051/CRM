@@ -88,3 +88,18 @@ body {
 .input {
   @apply h-8 w-full rounded-ui border border-line bg-surface px-2.5 text-[13px] text-fg outline-none focus:border-accent;
 }
+/* Einzelnes Blatt drucken (z. B. eine Bewerbung): nur .druck-blatt sichtbar */
+@media print {
+  body.druck-einzeln * {
+    visibility: hidden;
+  }
+  body.druck-einzeln .druck-blatt,
+  body.druck-einzeln .druck-blatt * {
+    visibility: visible;
+  }
+  body.druck-einzeln .druck-blatt {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+  }
+}

@@ -20,6 +20,8 @@ import { DiversesForm, QualifikationenForm, WerdegangForm } from './kandidat/Tei
 import { LohnparameterForm, QuellensteuerForm } from './kandidat/Lohn';
 import { FaktorzuteilungForm, KonditionenForm, SonstigesForm } from './kunde/Teile';
 import { KontakteAnsicht } from './kunde/Kontakte';
+import { VakanzenAnsicht } from './kunde/Vakanzen';
+import { BewerbungAssistent, BewerbungenHistory } from './Bewerbung';
 import { KostenstellenAnsicht, LohndatenAnsicht } from './Zeilen';
 import { useTeil } from '@/lib/teil';
 import { ErfassungMutation } from '@/components/felder';
@@ -32,6 +34,7 @@ export function BereichPage() {
   if (!haupt) return <Navigate to="/" replace />;
   if (!u) return <Navigate to={`/${haupt.key}/${haupt.start}`} replace />;
   if (haupt.bezug) return <DatensatzAnsicht key={`${haupt.key}/${u.key}`} haupt={haupt} u={u} />;
+  if (haupt.key === 'bewerbung') return u.key === 'bewerbung' ? <BewerbungAssistent /> : <BewerbungenHistory />;
   return (
     <WorkArea teile={[t(haupt.label)]} ansicht={t(u.label)} knoepfe={false}>
       <Platzhalter schritt={u.schritt} />
@@ -74,6 +77,7 @@ function DatensatzAnsicht({ haupt, u }: { haupt: Hauptpunkt; u: Unterpunkt }) {
     );
   if (teilSchema(art, u.key)) return <TeilBearbeiten art={art} id={kopf.data.id} teil={u.key} teile={teile} ansicht={t(u.label)} />;
   if (art === 'kunde' && u.key === 'kontakte') return <KontakteAnsicht key={kopf.data.id} kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
+  if (art === 'kunde' && u.key === 'vakanzen') return <VakanzenAnsicht key={kopf.data.id} kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
   if (art === 'kunde' && u.key === 'kostenstellen') return <KostenstellenAnsicht kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
   if (art === 'kandidat' && u.key === 'lohndaten') return <LohndatenAnsicht kandidatId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
 

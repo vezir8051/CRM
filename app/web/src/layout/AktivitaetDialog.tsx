@@ -1,7 +1,7 @@
 /* Neue Aktivität zum aktiven Kandidaten und/oder Kunden */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AKTIVITAETS_ARTEN, type Kopf } from '@crm/shared';
+import { AKTIVITAETS_ARTEN, type Kopf, type VakanzZeile } from '@crm/shared';
 import { api } from '@/lib/api';
 import { useMe } from '@/lib/session';
 import { Button, Dialog, Field } from '@/components/ui';
@@ -23,6 +23,9 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
     queryFn: () => api<{ id: string; nachname: string; vorname: string; funktion: string | null }[]>(`/kunde/${cid}/kontakte`),
     enabled: open && !!cid,
   });
+  const vakanzen = useQuery({ queryKey: ['vakanzen', cid], queryFn: () => api<VakanzZeile[]>(`/kunde/${cid}/vakanzen`), enabled: open && !!cid });
+  const [vakanz, setVakanz] = useState('');
+  useEffect(() => setVakanz(''), [cid]);
   const [art, setArt] = useState<(typeof AKTIVITAETS_ARTEN)[number]>('Telefon');
   const [mitKand, setMitKand] = useState(true);
   const [mitKunde, setMitKunde] = useState(true);
@@ -39,7 +42,7 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
     mutationFn: () =>
       api('/aktivitaet', {
         method: 'POST',
-        body: { art, datum: new Date(datum).toISOString(), kurzinfo, text, candidateId, customerId, contactId: customerId && kontakt ? kontakt : null },
+        body: { art, datum: new Date(datum).toISOString(), kurzinfo, text, candidateId, customerId, contactId: customerId && kontakt ? kontakt : null, vakanzId: customerId && vakanz ? vakanz : null },
       }),
     onSuccess: () => {
       setOk(true);
@@ -47,6 +50,7 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
       void qc.invalidateQueries({ queryKey: ['start'] });
       if (candidateId) void qc.invalidateQueries({ queryKey: ['kandidat', candidateId] });
       if (customerId) void qc.invalidateQueries({ queryKey: ['kunde', customerId] });
+      if (customerId && vakanz) void qc.invalidateQueries({ queryKey: ['vakanz', vakanz, 'aktivitaeten'] });
     },
   });
 
@@ -116,6 +120,22 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
                       {k.funktion ? `, ${k.funktion}` : ''}
                     </option>
                   ))}
+                </select>
+              )}
+            </Field>
+          )}
+          {customerId && (vakanzen.data ?? []).some((v) => v.status !== 'Archiviert') && (
+            <Field label="Vakanz (optional)">
+              {(id) => (
+                <select id={id} className="input" value={vakanz} onChange={(e) => setVakanz(e.target.value)}>
+                  <option value="">keine Vakanz</option>
+                  {(vakanzen.data ?? [])
+                    .filter((v) => v.status !== 'Archiviert')
+                    .map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.nr} {v.bezeichnung} ({v.status})
+                      </option>
+                    ))}
                 </select>
               )}
             </Field>

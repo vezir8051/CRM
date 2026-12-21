@@ -74,13 +74,13 @@ export const datumNull = <T extends Record<string, unknown>>(o: T, felder: strin
 const KAND_DATUM = ['geburtsdatum', 'bewilligungBis', 'einreise', 'zivilstandAb'];
 const KUNDE_DATUM = ['zusammenarbeitsvertrag'];
 
-async function pruefeBerater(a: Auth, beraterId: string | null | undefined) {
+export async function pruefeBerater(a: Auth, beraterId: string | null | undefined) {
   if (!beraterId) return;
   const [m] = await authDb.select({ u: membership.userId }).from(membership).where(and(eq(membership.tenantId, a.tenantId), eq(membership.userId, beraterId)));
   if (!m) throw new Problem(400, 'Ungültige Eingabe', 'Berater/in gehört nicht zu diesem Mandanten.');
 }
 
-async function history(tx: Tx, wo: SQL | undefined, limit?: number): Promise<HistoryZeile[]> {
+export async function history(tx: Tx, wo: SQL | undefined, limit?: number): Promise<HistoryZeile[]> {
   const q = tx
     .select({
       id: activity.id, datum: activity.datum, art: activity.art, kurzinfo: activity.kurzinfo, text: activity.text, berater: activity.erfasstVisum,

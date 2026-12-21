@@ -1,6 +1,6 @@
 /* Startseite (Abschnitt 4): 9 Reiter. Klick auf einen Namen macht den Datensatz aktiv. */
 import { useState, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileSpreadsheet, Filter, Search, Trash2 } from 'lucide-react';
 import { AKTIVITAETS_ARTEN, START_MAX, START_REITER, type AktivitaetenFilter, type Bezug, type StartReiter, type StartZeile } from '@crm/shared';
@@ -8,11 +8,13 @@ import { api } from '@/lib/api';
 import { useBenutzer } from '@/lib/daten';
 import { fmtDatum, fmtDatumZeit } from '@/lib/format';
 import { useT } from '@/lib/i18n';
-import { can, useMe, useSetPrefs } from '@/lib/session';
+import { can, useMe } from '@/lib/session';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { Wert } from '@/components/form';
 import { cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea } from '@/components/WorkArea';
+import { NameLink } from '@/components/NameLink';
+import { StartBewerbungen, StartSuche, StartVakanzen } from './StartSchritt4';
 
 const fmt = new Intl.DateTimeFormat('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -60,10 +62,10 @@ export function StartPage() {
         {reiter === 'news' && <News />}
         {reiter === 'aktivitaeten' && <Aktivitaeten />}
         {reiter === 'todo' && <ToDo />}
-        {reiter === 'homepage' && <Folgt titel="Bewerbungen von der Homepage" schritt={4} spalten={['Datum', 'Name / Vorname', 'Bewerbung auf Vakanz', 'BeraterIn', 'Bemerkung', 'Quelle', 'Status']} />}
-        {reiter === 'suche' && <Folgt titel="Suche" schritt={4} />}
-        {reiter === 'vakanzen' && <Folgt titel="Vakanzen" schritt={4} spalten={['Nr.', 'Datum', 'Firma', 'Bezeichnung', 'Bemerkung (intern)', 'Export am', 'Berater']} />}
-        {reiter === 'bewerbungen' && <Folgt titel="Bewerbungen" schritt={4} spalten={['Nr.', 'Datum', 'Bezeichnung', 'Kunde', 'Kandidat', 'Berater', 'Art', 'Status']} />}
+        {reiter === 'homepage' && <StartBewerbungen key="hp" homepage />}
+        {reiter === 'suche' && <StartSuche />}
+        {reiter === 'vakanzen' && <StartVakanzen />}
+        {reiter === 'bewerbungen' && <StartBewerbungen key="bw" />}
         {reiter === 'verleih' && <Folgt titel="Verleih" schritt={5} spalten={['Nummer', 'Firma', 'Name', 'GAV', 'Von', 'Bis', 'Lohn', 'Tarif', 'Marge', 'Fkt', 'Std.Ma', 'Std.Ku', 'Bw', 'Vis', 'Ech']} />}
         {reiter === 'vermittlung' && <Folgt titel="Vermittlung" schritt={5} spalten={['Nr.', 'Datum', 'Bezeichnung', 'Kunde', 'Kandidat', 'Berater', 'Retour']} />}
       </div>
@@ -72,26 +74,6 @@ export function StartPage() {
 }
 
 /* ---------- Gemeinsames ---------- */
-
-/** Klick auf einen Namen: Datensatz wird aktiv und das Profil öffnet sich */
-function useAktivieren() {
-  const setPrefs = useSetPrefs();
-  const navigate = useNavigate();
-  return (art: 'kandidat' | 'kunde', b: Bezug) => {
-    setPrefs.mutate(art === 'kandidat' ? { aktiverKandidatId: b.id } : { aktiverKundeId: b.id });
-    navigate(`/${art}/profil`);
-  };
-}
-
-function NameLink({ art, b }: { art: 'kandidat' | 'kunde'; b: Bezug | null }) {
-  const aktivieren = useAktivieren();
-  if (!b) return null;
-  return (
-    <button type="button" className="text-left whitespace-nowrap text-accent underline-offset-2 hover:underline" onClick={() => aktivieren(art, b)}>
-      {b.name}
-    </button>
-  );
-}
 
 const name = (b: Bezug | null) => b?.name ?? '';
 const datumSpalte = (label = 'Datum'): Spalte<StartZeile> => ({

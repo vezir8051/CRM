@@ -11,6 +11,9 @@ export interface Aktionen {
   dirty?: boolean;
   busy?: boolean;
   lohninfo?: () => void;
+  /** nur wo es «Kopieren» gibt (Vakanzen) */
+  kopieren?: () => void;
+  mitKopieren?: boolean;
 }
 
 export interface Meldung {
@@ -46,6 +49,11 @@ export function WorkArea({ teile, ansicht, knoepfe = true, aktionen = {}, lohnin
             <Button disabled={!aktionen.neu || aktionen.busy} onClick={aktionen.neu}>
               {t('Neu')}
             </Button>
+            {aktionen.mitKopieren && (
+              <Button disabled={!aktionen.kopieren || aktionen.busy} onClick={aktionen.kopieren}>
+                {t('Kopieren')}
+              </Button>
+            )}
             <Button variant="primary" disabled={!aktionen.speichern || !aktionen.dirty || aktionen.busy} onClick={aktionen.speichern}>
               {aktionen.busy ? t('Speichern …') : t('Speichern')}
             </Button>

@@ -1,6 +1,6 @@
 /* Datenbankschema Schritt 1. Fachtabellen tragen tenant_id (RLS) und Erfassung/Mutation mit Visum. */
 import { sql } from 'drizzle-orm';
-import { bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { Kontaktangabe, StatusZeitraum, Zusatzadresse } from '@crm/shared';
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
@@ -242,6 +242,7 @@ export const activity = pgTable('activity', {
   candidateId: uuid('candidate_id').references(() => candidate.id, { onDelete: 'cascade' }),
   customerId: uuid('customer_id').references(() => customer.id, { onDelete: 'cascade' }),
   contactId: uuid('contact_id').references(() => contact.id, { onDelete: 'set null' }),
+  vacancyId: uuid('vacancy_id').references((): AnyPgColumn => vacancy.id, { onDelete: 'set null' }),
   /** fortlaufende Nummer pro Mandant (Spalte «Nr.» bei To Do) */
   nr: integer('nr').notNull(),
   /** Telefon, E-Mail, SMS, Sonstiges, Einsatz */
@@ -329,3 +330,90 @@ export const lohndaten = pgTable('lohndaten', {
   vertrag: t('vertrag'),
   ...audit,
 }, (t) => [uniqueIndex('lohndaten_nr_uq').on(t.tenantId, t.nr), index('lohndaten_candidate_idx').on(t.candidateId)]);
+
+/* ---------- Schritt 4 ---------- */
+
+/** Vakanz eines Kunden (Abschnitt 6) */
+export const vacancy = pgTable('vacancy', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  customerId: uuid('customer_id').notNull().references(() => customer.id, { onDelete: 'cascade' }),
+  nr: integer('nr').notNull(),
+  datum: d('datum').notNull(),
+  bezeichnung: text('bezeichnung').notNull(),
+  kostenstelleId: uuid('kostenstelle_id').references(() => kostenstelle.id, { onDelete: 'set null' }),
+  stellenantritt: d('stellenantritt'),
+  stellenbeschrieb: t('stellenbeschrieb'),
+  anforderungsprofil: t('anforderungsprofil'),
+  herkunft: t('herkunft'),
+  art: t('art'),
+  status: text('status').notNull().default('Offen'),
+  internetExport: b('internet_export'),
+  exportAm: timestamp('export_am', { withTimezone: true }),
+  beraterId: uuid('berater_id').references(() => appUser.id),
+  geschlecht: text('geschlecht').notNull().default('Keine Vorgabe'),
+  contactId: uuid('contact_id').references(() => contact.id, { onDelete: 'set null' }),
+  bemerkungIntern: t('bemerkung_intern'),
+  stellenprofil: t('stellenprofil'),
+  bewerberprofil: t('bewerberprofil'),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [uniqueIndex('vacancy_nr_uq').on(t.tenantId, t.nr), index('vacancy_customer_idx').on(t.customerId)]);
+
+export const vacancyBeruf = pgTable('vacancy_beruf', {
+  id: id(),
+  tenantId: tenantId(),
+  vacancyId: uuid('vacancy_id').notNull().references(() => vacancy.id, { onDelete: 'cascade' }),
+  beruf: text('beruf').notNull(),
+  prio: t('prio'),
+  temp: b('temp'),
+  th: b('th'),
+  fest: b('fest'),
+  ...audit,
+}, (t) => [index('vacancy_beruf_idx').on(t.vacancyId)]);
+
+/** Bewerbung = Kandidat + Vakanz + Kontakt + Status + Art (Abschnitt 8) */
+export const application = pgTable('application', {
+  id: id(),
+  tenantId: tenantId(),
+  /** Filiale der Vakanz */
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  nr: integer('nr').notNull(),
+  datum: d('datum').notNull(),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id, { onDelete: 'cascade' }),
+  vacancyId: uuid('vacancy_id').notNull().references(() => vacancy.id, { onDelete: 'cascade' }),
+  customerId: uuid('customer_id').notNull().references(() => customer.id, { onDelete: 'cascade' }),
+  contactId: uuid('contact_id').references(() => contact.id, { onDelete: 'set null' }),
+  art: text('art').notNull(),
+  status: text('status').notNull(),
+  quelle: t('quelle'),
+  bemerkung: t('bemerkung'),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [
+  uniqueIndex('application_nr_uq').on(t.tenantId, t.nr),
+  uniqueIndex('application_einmal_uq').on(t.candidateId, t.vacancyId, t.art),
+  index('application_vacancy_idx').on(t.vacancyId),
+  index('application_customer_idx').on(t.customerId),
+]);
+
+/** Verlauf der Bewerbung (Status-Änderungen) */
+export const applicationVerlauf = pgTable('application_verlauf', {
+  id: id(),
+  tenantId: tenantId(),
+  applicationId: uuid('application_id').notNull().references(() => application.id, { onDelete: 'cascade' }),
+  am: now('am'),
+  status: text('status').notNull(),
+  bemerkung: t('bemerkung'),
+  visum: text('visum').notNull(),
+}, (t) => [index('application_verlauf_idx').on(t.applicationId, t.am)]);
+
+/** Koordinaten pro PLZ für die Umkreissuche (Quelle: swisstopo, Amtliches Ortschaftenverzeichnis, LV95). Keine Personendaten. */
+export const plzKoordinate = pgTable('plz_koordinate', {
+  plz: text('plz').primaryKey(),
+  orte: text('orte').array().notNull(),
+  kanton: text('kanton').notNull(),
+  e: integer('e').notNull(),
+  n: integer('n').notNull(),
+});

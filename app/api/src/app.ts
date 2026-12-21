@@ -5,12 +5,13 @@ import { and, asc, count, desc, eq, gt, ilike, or, sql, type SQL } from 'drizzle
 import { z } from 'zod';
 import { ActivityInput, Kriterien, LISTEN, LoginInput, PrefsInput, SavedSearchInput, type Kopf, type ListEntry, type Me, type SavedSearch } from '@crm/shared';
 import { authDb, pool, withCtx } from './db/client';
-import { activity, appUser, branch, candidate, contact, customer, loginAttempt, membership, savedSearch, tenant, userPref } from './db/schema';
+import { activity, appUser, branch, candidate, contact, customer, loginAttempt, membership, savedSearch, tenant, userPref, vacancy } from './db/schema';
 import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
 import { auditNew, ctxOf, IdParam, need, Problem } from './http';
 import { nextNr, stammdatenRoutes } from './routes/stammdaten';
 import { startRoutes } from './routes/start';
+import { vakanzenRoutes } from './routes/vakanzen';
 import { teileRoutes } from './routes/teile';
 
 declare module 'fastify' {
@@ -233,10 +234,15 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
         const [ct] = await tx.select({ cid: contact.customerId }).from(contact).where(eq(contact.id, input.contactId));
         if (!ct || ct.cid !== input.customerId) throw new Problem(400, 'Kontakt gehört nicht zu diesem Kunden');
       }
+      if (input.vakanzId) {
+        const [v] = await tx.select({ cid: vacancy.customerId }).from(vacancy).where(eq(vacancy.id, input.vakanzId));
+        if (!v || v.cid !== input.customerId) throw new Problem(400, 'Vakanz gehört nicht zu diesem Kunden');
+      }
       const nr = await nextNr(tx, a.tenantId, 'aktivitaet');
+      const { vakanzId, ...rest } = input;
       const [r] = await tx
         .insert(activity)
-        .values({ tenantId: a.tenantId, branchId: (c ?? k)!.b, nr, ...input, datum: new Date(input.datum), faelligAm: input.faelligAm ? new Date(input.faelligAm) : null, ...auditNew(a) })
+        .values({ tenantId: a.tenantId, branchId: (c ?? k)!.b, nr, ...rest, vacancyId: vakanzId, datum: new Date(input.datum), faelligAm: input.faelligAm ? new Date(input.faelligAm) : null, ...auditNew(a) })
         .returning({ id: activity.id });
       return r;
     });
@@ -245,6 +251,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   await stammdatenRoutes(app);
   await teileRoutes(app);
   await startRoutes(app);
+  await vakanzenRoutes(app);
 
   return app;
 }

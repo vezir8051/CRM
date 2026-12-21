@@ -50,3 +50,6 @@ export function titleForPath(pathname: string): string {
   const item = ALL_NAV_ITEMS.find((i) => i.to !== '/' && pathname.startsWith(i.to));
   return item?.label ?? 'PersoCRM';
 }
+
+/** Obere waagrechte Leiste: alles ausser Kandidaten/Unternehmen (die kommen aus der Liste links) */
+export const TOP_NAV = ALL_NAV_ITEMS.filter((i) => i.to !== '/kandidaten' && i.to !== '/unternehmen');

@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { NavLink, useNavigate } from 'react-router';
+import { Link, NavLink, useNavigate } from 'react-router';
 import { cn } from '@/lib/cn';
 import { useData } from '@/store/data';
 import { useUi } from '@/store/ui';
@@ -7,9 +7,9 @@ import { useUi } from '@/store/ui';
 type Tab = 'kandidaten' | 'kunden';
 interface Row { key: string; label: string; sub: string; to: string }
 
-const TABS: { id: Tab; label: string; anzahl: string }[] = [
-  { id: 'kandidaten', label: 'Kandidaten', anzahl: 'Anzahl Kandidaten' },
-  { id: 'kunden', label: 'Kunden', anzahl: 'Anzahl Kunden' },
+const TABS: { id: Tab; label: string; anzahl: string; liste: string }[] = [
+  { id: 'kandidaten', label: 'Kandidaten', anzahl: 'Anzahl Kandidaten', liste: '/kandidaten' },
+  { id: 'kunden', label: 'Kunden', anzahl: 'Anzahl Kunden', liste: '/unternehmen' },
 ];
 
 const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -23,6 +23,8 @@ export function QuickList() {
   const candidates = useData((s) => s.candidates);
   const companies = useData((s) => s.companies);
   const navigate = useNavigate();
+  const drawer = useUi((s) => s.sidebarOpen);
+  const setDrawer = useUi((s) => s.setSidebarOpen);
   const [q, setQ] = useState('');
   const query = norm(useDeferredValue(q).trim());
 
@@ -39,15 +41,24 @@ export function QuickList() {
     [rows, query],
   );
 
-  if (!open) return null;
   const meta = TABS.find((t) => t.id === tab)!;
 
   return (
+    <>
+    {drawer && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setDrawer(false)} />}
     <aside
       aria-label="Schnellliste"
-      className="no-print fixed inset-y-0 left-60 z-10 hidden w-64 flex-col border-r border-line bg-surface xl:flex"
+      className={cn(
+        'no-print fixed inset-y-0 left-0 z-40 w-64 flex-col border-r border-line bg-surface',
+        drawer ? 'flex shadow-pop' : 'hidden',
+        open ? 'lg:z-10 lg:flex lg:shadow-none' : 'lg:hidden',
+      )}
     >
-      <div role="tablist" className="flex h-[60px] shrink-0 items-end gap-1 border-b border-line px-2">
+      <Link to="/" onClick={() => setDrawer(false)} className="flex h-12 shrink-0 items-center gap-2 px-3">
+        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand text-[14px] font-bold text-brand-fg">P</span>
+        <span className="text-[15px] font-bold">PersoCRM</span>
+      </Link>
+      <div role="tablist" className="flex shrink-0 items-end gap-1 border-b border-line px-2">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -71,7 +82,10 @@ export function QuickList() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && shown[0]) navigate(shown[0].to);
+            if (e.key === 'Enter' && shown[0]) {
+              navigate(shown[0].to);
+              setDrawer(false);
+            }
             if (e.key === 'Escape') setQ('');
           }}
           placeholder="Name, Nr. oder Ort"
@@ -87,6 +101,7 @@ export function QuickList() {
           <li key={r.key} className="[content-visibility:auto] [contain-intrinsic-size:auto_34px]">
             <NavLink
               to={r.to}
+              onClick={() => setDrawer(false)}
               title={r.sub ? `${r.label} – ${r.sub}` : r.label}
               className={({ isActive }) =>
                 cn(
@@ -102,10 +117,16 @@ export function QuickList() {
         {shown.length === 0 && <li className="px-3 py-6 text-center text-[13px] text-muted">{query ? 'Keine Treffer' : 'Noch keine Einträge'}</li>}
       </ul>
 
-      <div className="shrink-0 border-t border-line px-3 py-2 text-[12px] text-muted">
-        {meta.anzahl} = <span className="font-bold tabular-nums text-fg">{shown.length}</span>
-        {query && <span className="tabular-nums"> von {rows.length}</span>}
+      <div className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2 text-[12px] text-muted">
+        <span>
+          {meta.anzahl} = <span className="font-bold tabular-nums text-fg">{shown.length}</span>
+          {query && <span className="tabular-nums"> von {rows.length}</span>}
+        </span>
+        <Link to={meta.liste} onClick={() => setDrawer(false)} className="ml-auto font-medium text-brand hover:underline">
+          Tabelle
+        </Link>
       </div>
     </aside>
+    </>
   );
 }

@@ -1,0 +1,36 @@
+/* Prüfungen für Lohnangaben (Format und Prüfziffer, keine Inhalte) */
+
+/** AHV-Nummer: 756.XXXX.XXXX.XX, Prüfziffer nach EAN-13 */
+export function isAhvNr(v: string): boolean {
+  const d = v.replace(/[\s.]/g, '');
+  if (!/^756\d{10}$/.test(d)) return false;
+  const sum = [...d.slice(0, 12)].reduce((s, c, i) => s + Number(c) * (i % 2 ? 3 : 1), 0);
+  return (10 - (sum % 10)) % 10 === Number(d[12]);
+}
+
+export function formatAhvNr(v: string): string {
+  const d = v.replace(/\D/g, '');
+  return d.length === 13 ? `${d.slice(0, 3)}.${d.slice(3, 7)}.${d.slice(7, 11)}.${d.slice(11)}` : v;
+}
+
+/** IBAN: Prüfsumme Modulo 97 (ISO 13616); CH/LI mit 21 Stellen */
+export function isIban(v: string): boolean {
+  const s = v.replace(/\s/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return false;
+  if (/^(CH|LI)/.test(s) && s.length !== 21) return false;
+  const num = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
+  let r = 0;
+  for (const ch of num) r = (r * 10 + Number(ch)) % 97;
+  return r === 1;
+}
+
+export function formatIban(v: string): string {
+  return v.replace(/\s/g, '').toUpperCase().replace(/(.{4})/g, '$1 ').trim();
+}
+
+/** Quellensteuer-Tarifcode: Buchstabe, Anzahl Kinder, Kirchensteuer Y/N (z.B. A0N, C2Y) */
+export function isQstTarif(v: string): boolean {
+  return /^[A-Z]\d{1,2}[YN]$/.test(v.trim().toUpperCase());
+}
+
+export const KANTONE = ['AG', 'AI', 'AR', 'BE', 'BL', 'BS', 'FR', 'GE', 'GL', 'GR', 'JU', 'LU', 'NE', 'NW', 'OW', 'SG', 'SH', 'SO', 'SZ', 'TG', 'TI', 'UR', 'VD', 'VS', 'ZG', 'ZH'] as const;

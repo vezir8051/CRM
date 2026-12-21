@@ -2,7 +2,6 @@ import { Suspense, useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { useCurrentUser } from '@/store/session';
 import { Spinner } from '@/components/ui';
-import { Sidebar } from './Sidebar';
 import { QuickList } from './QuickList';
 import { useUi } from '@/store/ui';
 import { cn } from '@/lib/cn';
@@ -33,9 +32,8 @@ export function AppLayout() {
 
   return (
     <div className="min-h-screen">
-      <Sidebar />
       <QuickList />
-      <div className={cn('flex min-h-screen flex-col lg:pl-60', quickList && 'xl:pl-124')}>
+      <div className={cn('flex min-h-screen flex-col', quickList && 'lg:pl-64')}>
         <Topbar />
         <main className="mx-auto w-full max-w-[1500px] flex-1 p-4 md:p-6">
           <Suspense fallback={<PageLoader />}>

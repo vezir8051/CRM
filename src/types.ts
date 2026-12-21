@@ -128,8 +128,62 @@ export interface Candidate {
   /** Personalberater/in, die im Kurzprofil als Kontakt steht */
   kurzprofilBeraterId?: ID;
   kurzprofilAnonym?: boolean;
+  /** Beruflicher Werdegang (aus Lebenslauf) */
+  werdegang?: WerdegangEintrag[];
+  /** Lohnangaben – erst bei Anstellung/Einsatz erfassen */
+  lohn?: Lohnparameter;
+  /** Quellensteuer – erst bei Anstellung/Einsatz erfassen */
+  quellensteuer?: QuellensteuerAngaben;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
+}
+
+export interface WerdegangEintrag {
+  id: ID;
+  /** YYYY-MM */
+  von: string;
+  /** YYYY-MM, '' = heute */
+  bis: string;
+  firma: string;
+  funktion: string;
+  ort: string;
+}
+
+export const ZIVILSTAENDE = ['ledig', 'verheiratet', 'eingetragene Partnerschaft', 'getrennt', 'geschieden', 'verwitwet'] as const;
+
+export interface Lohnparameter {
+  ahvNr: string;
+  iban: string;
+  lohnart: 'Stundenlohn' | 'Monatslohn' | '';
+  /** Prozentsätze gemäss Vertrag/GAV – keine Vorgabewerte */
+  ferienZuschlag: number | null;
+  feiertagZuschlag: number | null;
+  dreizehnter: number | null;
+  notiz: string;
+}
+
+export interface QuellensteuerAngaben {
+  pflichtig: 'ja' | 'nein' | '';
+  kanton: string;
+  /** Tarifcode gemäss kantonaler Steuerverwaltung, z.B. A0N */
+  tarif: string;
+  zivilstand: (typeof ZIVILSTAENDE)[number] | '';
+  kinder: number | null;
+  gueltigAb: ISODate;
+  notiz: string;
+}
+
+export interface Kostenstelle {
+  id: ID;
+  nr: string;
+  bezeichnung: string;
+}
+
+/** Verleih-Faktor je Beruf/Funktion (Tarif = Bruttolohn × Faktor) */
+export interface Faktor {
+  id: ID;
+  beruf: string;
+  faktor: number | null;
 }
 
 export interface Contact {
@@ -161,6 +215,8 @@ export interface Company {
   betreuerId: ID;
   notizen: string;
   kontakte: Contact[];
+  kostenstellen?: Kostenstelle[];
+  faktoren?: Faktor[];
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }

@@ -26,15 +26,16 @@ import { ActivityDialog } from '@/components/shared/ActivityDialog';
 import { PlacementDialog } from '@/components/shared/PlacementDialog';
 import { AuditList } from '@/components/shared/AuditList';
 import { EmailComposer } from '@/components/shared/EmailComposer';
+import { LohnTab, QuellensteuerTab, WerdegangTab } from './CandidateSubTabs';
 import { RecordBadge } from '@/components/shared/RecordBadge';
 import { ProposalMailDialog } from '@/components/shared/ProposalMailDialog';
 import { FileDropzone } from '@/components/shared/FileDropzone';
 import { SourceBadge } from '@/components/shared/AiStatus';
 import { CandidateForm } from './CandidateForm';
 
-const TABS = ['profil', 'prozesse', 'einsaetze', 'aktivitaeten', 'dokumente', 'kurzprofil', 'verlauf'] as const;
+const TABS = ['profil', 'stammdaten', 'qualifikationen', 'werdegang', 'lohn', 'quellensteuer', 'dokumente', 'kurzprofil', 'prozesse', 'einsaetze', 'aktivitaeten', 'verlauf'] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABELS: Record<Tab, string> = { profil: 'Profil', prozesse: 'Prozesse', einsaetze: 'Einsätze', aktivitaeten: 'Aktivitäten', dokumente: 'Dokumente', kurzprofil: 'Kurzprofil', verlauf: 'Verlauf' };
+const TAB_LABELS: Record<Tab, string> = { profil: 'Profil', stammdaten: 'Stammdaten', qualifikationen: 'Qualifikationen', werdegang: 'Werdegang', lohn: 'Lohnparameter', quellensteuer: 'Quellensteuer', prozesse: 'Prozesse', einsaetze: 'Einsätze', aktivitaeten: 'Aktivitäten', dokumente: 'Dokumente', kurzprofil: 'Kurzprofil', verlauf: 'Verlauf' };
 
 export default function CandidateDetailPage() {
   const { id = '' } = useParams();
@@ -127,11 +128,16 @@ export default function CandidateDetailPage() {
         onChange={setTab}
         items={[
           { value: 'profil', label: 'Profil' },
+          { value: 'stammdaten', label: 'Stammdaten' },
+          { value: 'qualifikationen', label: 'Qualifikationen' },
+          { value: 'werdegang', label: 'Werdegang', count: c.werdegang?.length ?? 0 },
+          { value: 'lohn', label: 'Lohnparameter' },
+          { value: 'quellensteuer', label: 'Quellensteuer' },
+          { value: 'dokumente', label: 'Dokumente', count: c.dokumente.length },
+          { value: 'kurzprofil', label: 'Kurzprofil', icon: <Sparkles size={13} /> },
           { value: 'prozesse', label: 'Prozesse', count: own.length },
           { value: 'einsaetze', label: 'Einsätze', count: ownAssignments.length },
           { value: 'aktivitaeten', label: 'Aktivitäten', count: actCount },
-          { value: 'dokumente', label: 'Dokumente', count: c.dokumente.length },
-          { value: 'kurzprofil', label: 'Kurzprofil', icon: <Sparkles size={13} /> },
           { value: 'verlauf', label: 'Verlauf' },
         ]}
       />
@@ -140,65 +146,28 @@ export default function CandidateDetailPage() {
         <div className="grid gap-5 xl:grid-cols-[2fr_1fr]">
           <div className="space-y-5">
             <Card>
-              <CardHeader title="Kontakt & Person" />
+              <CardHeader title="Verfügbarkeit" />
               <CardBody>
                 <InfoList
                   items={[
-                    ['E-Mail', c.email ? <a className="text-brand hover:underline" href={`mailto:${c.email}`}>{c.email}</a> : ''],
-                    ['Telefon', c.telefon ? <a className="text-brand hover:underline" href={`tel:${c.telefon}`}>{c.telefon}</a> : ''],
-                    ['Adresse', [c.strasse, `${c.plz} ${c.ort}`.trim()].filter(Boolean).join(', ')],
-                    ['Geburtsdatum', c.geburtsdatum ? `${fmtDate(c.geburtsdatum)} (${age(c.geburtsdatum)} Jahre)` : ''],
-                    ['Nationalität', c.nationalitaet],
-                    ['Bewilligung', c.bewilligung ? PERMIT_LABELS[c.bewilligung] : ''],
-                    ['Quelle', c.quelle],
-                    ['Betreuer/in', l.user.get(c.betreuerId)?.name ?? ''],
-                    ['Erfasst am', fmtDate(c.createdAt)],
-                  ]}
-                />
-              </CardBody>
-            </Card>
-            <Card>
-              <CardHeader title="Beruf & Verfügbarkeit" />
-              <CardBody>
-                <InfoList
-                  items={[
+                    ['Status', <StatusBadge value={c.status} />],
                     ['Beruf', c.beruf],
-                    ['Ausbildung', c.ausbildung],
-                    ['Erfahrung', c.erfahrungJahre !== null ? `${c.erfahrungJahre} Jahre` : ''],
                     ['Verfügbar ab', c.verfuegbarAb ? `${fmtDate(c.verfuegbarAb)} (${fmtRelative(c.verfuegbarAb)})` : ''],
                     ['Pensum', c.pensum],
                     ['Anstellung', c.anstellungsarten.length ? <span className="flex flex-wrap gap-1">{c.anstellungsarten.map((a) => <StatusBadge key={a} value={a} />)}</span> : ''],
                     ['Lohnvorstellung', c.lohnvorstellung ? `${fmtCHF(c.lohnvorstellung)} / Jahr` : ''],
+                    ['Betreuer/in', l.user.get(c.betreuerId)?.name ?? ''],
                     ['Stundenlohn', c.stundenlohn ? `${fmtCHF(c.stundenlohn, { decimals: true })} / h` : ''],
                   ]}
                 />
               </CardBody>
             </Card>
             <Card>
-              <CardHeader title="Notizen" />
+              <CardHeader title="Mitarbeiterinfo" />
               <CardBody>{c.notizen ? <p className="whitespace-pre-line text-[13.5px]">{c.notizen}</p> : <span className="text-sm text-subtle">Keine Notizen.</span>}</CardBody>
             </Card>
           </div>
           <div className="space-y-5">
-            <Card>
-              <CardHeader title="Skills" />
-              <CardBody className="flex flex-wrap gap-1.5">{c.skills.length ? c.skills.map((s) => <Tag key={s}>{s}</Tag>) : <span className="text-sm text-subtle">Keine Skills erfasst.</span>}</CardBody>
-            </Card>
-            <Card>
-              <CardHeader title="Sprachen" />
-              <CardBody className="space-y-1.5 text-[13.5px]">
-                {c.sprachen.length ? (
-                  c.sprachen.map((s) => (
-                    <div key={s.sprache} className="flex justify-between">
-                      <span>{s.sprache}</span>
-                      <span className="text-muted">{s.niveau || '–'}</span>
-                    </div>
-                  ))
-                ) : (
-                  <span className="text-subtle">Keine Sprachen erfasst.</span>
-                )}
-              </CardBody>
-            </Card>
             <Card>
               <CardHeader title="Passende Vakanzen" subtitle="Automatisches Matching" icon={<Sparkles size={15} />} />
               <CardBody className="space-y-3">
@@ -226,6 +195,73 @@ export default function CandidateDetailPage() {
           </div>
         </div>
       )}
+
+      {tab === 'stammdaten' && (
+        <div className="max-w-3xl">
+            <Card>
+              <CardHeader title="Kontakt & Person" actions={<Button icon={<Pencil size={16} />} onClick={() => setEditOpen(true)}>Bearbeiten</Button>} />
+              <CardBody>
+                <InfoList
+                  items={[
+                    ['E-Mail', c.email ? <a className="text-brand hover:underline" href={`mailto:${c.email}`}>{c.email}</a> : ''],
+                    ['Telefon', c.telefon ? <a className="text-brand hover:underline" href={`tel:${c.telefon}`}>{c.telefon}</a> : ''],
+                    ['Adresse', [c.strasse, `${c.plz} ${c.ort}`.trim()].filter(Boolean).join(', ')],
+                    ['Geburtsdatum', c.geburtsdatum ? `${fmtDate(c.geburtsdatum)} (${age(c.geburtsdatum)} Jahre)` : ''],
+                    ['Nationalität', c.nationalitaet],
+                    ['Bewilligung', c.bewilligung ? PERMIT_LABELS[c.bewilligung] : ''],
+                    ['Quelle', c.quelle],
+                    ['Betreuer/in', l.user.get(c.betreuerId)?.name ?? ''],
+                    ['Erfasst am', fmtDate(c.createdAt)],
+                  ]}
+                />
+              </CardBody>
+            </Card>
+        </div>
+      )}
+
+      {tab === 'qualifikationen' && (
+        <div className="grid gap-5 xl:grid-cols-[2fr_1fr]">
+          <div>
+            <Card>
+              <CardHeader title="Beruf & Ausbildung" actions={<Button icon={<Pencil size={16} />} onClick={() => setEditOpen(true)}>Bearbeiten</Button>} />
+              <CardBody>
+                <InfoList
+                  items={[
+                    ['Beruf', c.beruf],
+                    ['Ausbildung', c.ausbildung],
+                    ['Erfahrung', c.erfahrungJahre !== null ? `${c.erfahrungJahre} Jahre` : ''],
+                  ]}
+                />
+              </CardBody>
+            </Card>
+          </div>
+          <div className="space-y-5">
+            <Card>
+              <CardHeader title="Skills" />
+              <CardBody className="flex flex-wrap gap-1.5">{c.skills.length ? c.skills.map((s) => <Tag key={s}>{s}</Tag>) : <span className="text-sm text-subtle">Keine Skills erfasst.</span>}</CardBody>
+            </Card>
+            <Card>
+              <CardHeader title="Sprachen" />
+              <CardBody className="space-y-1.5 text-[13.5px]">
+                {c.sprachen.length ? (
+                  c.sprachen.map((s) => (
+                    <div key={s.sprache} className="flex justify-between">
+                      <span>{s.sprache}</span>
+                      <span className="text-muted">{s.niveau || '–'}</span>
+                    </div>
+                  ))
+                ) : (
+                  <span className="text-subtle">Keine Sprachen erfasst.</span>
+                )}
+              </CardBody>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {tab === 'werdegang' && <WerdegangTab key={c.id} candidate={c} />}
+      {tab === 'lohn' && <LohnTab key={c.id} candidate={c} />}
+      {tab === 'quellensteuer' && <QuellensteuerTab key={c.id} candidate={c} />}
 
       {tab === 'prozesse' && (
         <Card>

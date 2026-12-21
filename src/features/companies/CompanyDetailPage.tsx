@@ -14,12 +14,13 @@ import { ActivityDialog } from '@/components/shared/ActivityDialog';
 import { AuditList } from '@/components/shared/AuditList';
 import { CompanyForm } from './CompanyForm';
 import { ContactDialog } from './ContactDialog';
+import { KonditionenTab } from './KonditionenTab';
 import { RecordBadge } from '@/components/shared/RecordBadge';
 import { cn } from '@/lib/cn';
 
-const TABS = ['uebersicht', 'kontakte', 'vakanzen', 'einsaetze', 'rechnungen', 'aktivitaeten', 'verlauf'] as const;
+const TABS = ['uebersicht', 'stammdaten', 'kontakte', 'konditionen', 'vakanzen', 'einsaetze', 'rechnungen', 'aktivitaeten', 'verlauf'] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABELS: Record<Tab, string> = { uebersicht: 'Übersicht', kontakte: 'Zust. Personen', vakanzen: 'Vakanzen', einsaetze: 'Einsätze', rechnungen: 'Rechnungen', aktivitaeten: 'Aktivitäten', verlauf: 'Verlauf' };
+const TAB_LABELS: Record<Tab, string> = { uebersicht: 'Übersicht', stammdaten: 'Stammdaten', konditionen: 'Konditionen', kontakte: 'Zust. Personen', vakanzen: 'Vakanzen', einsaetze: 'Einsätze', rechnungen: 'Rechnungen', aktivitaeten: 'Aktivitäten', verlauf: 'Verlauf' };
 
 export default function CompanyDetailPage() {
   const { id = '' } = useParams();
@@ -113,7 +114,9 @@ export default function CompanyDetailPage() {
         onChange={setTab}
         items={[
           { value: 'uebersicht', label: 'Übersicht' },
+          { value: 'stammdaten', label: 'Stammdaten' },
           { value: 'kontakte', label: 'Kontakte', count: f.kontakte.length },
+          { value: 'konditionen', label: 'Konditionen' },
           { value: 'vakanzen', label: 'Vakanzen', count: ownJobs.length },
           { value: 'einsaetze', label: 'Einsätze', count: ownAssignments.length },
           { value: 'rechnungen', label: 'Rechnungen', count: ownInvoices.length },
@@ -132,28 +135,51 @@ export default function CompanyDetailPage() {
           </div>
           <div className="grid gap-5 xl:grid-cols-2">
             <Card>
-              <CardHeader title="Firmendaten" />
+              <CardHeader title="Notizen" />
+              <CardBody>{f.notizen ? <p className="whitespace-pre-line text-[13.5px]">{f.notizen}</p> : <span className="text-sm text-subtle">Keine Notizen.</span>}</CardBody>
+            </Card>
+          </div>
+        </>
+      )}
+
+      {tab === 'stammdaten' && (
+          <div className="max-w-3xl">
+            <Card>
+              <CardHeader title="Firmendaten" actions={<Button icon={<Pencil size={16} />} onClick={() => setEditOpen(true)}>Bearbeiten</Button>} />
               <CardBody>
                 <InfoList
                   items={[
                     ['Adresse', [f.strasse, `${f.plz} ${f.ort}`.trim()].filter(Boolean).join(', ')],
                     ['Telefon', f.telefon ? <a className="text-brand hover:underline" href={`tel:${f.telefon}`}>{f.telefon}</a> : ''],
                     ['E-Mail', f.email ? <a className="text-brand hover:underline" href={`mailto:${f.email}`}>{f.email}</a> : ''],
+                    ['Branche', f.branche],
                     ['Website', f.website ? <a className="text-brand hover:underline" href={websiteUrl(f.website)} target="_blank" rel="noreferrer">{websiteHost(f.website)}</a> : ''],
-                    ['Honorarsatz', f.honorarSatz !== null ? `${f.honorarSatz} %` : ''],
-                    ['Zahlungsfrist', `${f.zahlungsfrist} Tage`],
                     ['Betreuer/in', l.user.get(f.betreuerId)?.name ?? ''],
                     ['Kunde seit', fmtDate(f.createdAt)],
                   ]}
                 />
               </CardBody>
             </Card>
+          </div>
+      )}
+
+      {tab === 'konditionen' && (
+        <div className="space-y-5">
+          <div className="max-w-3xl">
             <Card>
-              <CardHeader title="Notizen" />
-              <CardBody>{f.notizen ? <p className="whitespace-pre-line text-[13.5px]">{f.notizen}</p> : <span className="text-sm text-subtle">Keine Notizen.</span>}</CardBody>
+              <CardHeader title="Honorar & Zahlung" actions={<Button icon={<Pencil size={16} />} onClick={() => setEditOpen(true)}>Bearbeiten</Button>} />
+              <CardBody>
+                <InfoList
+                  items={[
+                    ['Honorarsatz', f.honorarSatz !== null ? `${f.honorarSatz} %` : ''],
+                    ['Zahlungsfrist', `${f.zahlungsfrist} Tage`],
+                  ]}
+                />
+              </CardBody>
             </Card>
           </div>
-        </>
+          <KonditionenTab key={f.id} company={f} />
+        </div>
       )}
 
       {tab === 'kontakte' && (

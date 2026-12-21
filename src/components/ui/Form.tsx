@@ -5,7 +5,7 @@
      missing   → rot, «Nicht gefunden – bitte ergänzen»
      uncertain → gelb, «Unsicher – bitte prüfen»
    ============================================================ */
-import { forwardRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { cloneElement, forwardRef, isValidElement, useId, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { CircleAlert, CircleHelp } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { Tag } from './Badge';
@@ -27,13 +27,18 @@ export interface FieldProps {
 }
 
 export function Field({ label, children, hint, error, required, state, missingText, className, wide }: FieldProps) {
+  // Label mit dem Eingabefeld verknüpfen (Klick aufs Label, Screenreader)
+  const autoId = useId();
+  const child = isValidElement<{ id?: string }>(children) && typeof children.type !== 'symbol' ? children : null;
+  const inputId = child ? (child.props.id ?? autoId) : undefined;
+  const content = child && !child.props.id ? cloneElement(child, { id: inputId }) : children;
   return (
     <div className={cn('min-w-0', wide && 'sm:col-span-2', state === 'missing' && 'field-missing', state === 'uncertain' && 'field-uncertain', className)}>
-      <label className={cn('mb-1.5 block text-[12.5px] font-semibold', state === 'missing' ? 'text-red-600 dark:text-red-400' : state === 'uncertain' ? 'text-amber-700 dark:text-amber-400' : 'text-muted')}>
+      <label htmlFor={inputId} className={cn('mb-1.5 block text-[12.5px] font-semibold', state === 'missing' ? 'text-red-600 dark:text-red-400' : state === 'uncertain' ? 'text-amber-700 dark:text-amber-400' : 'text-muted')}>
         {label}
         {required && <span className="ml-0.5 text-red-500">*</span>}
       </label>
-      {children}
+      {content}
       {state === 'missing' && (
         <p className="mt-1 flex items-center gap-1 text-[11.5px] font-medium text-red-600 dark:text-red-400">
           <CircleAlert size={12} /> {missingText ?? 'Nicht gefunden – bitte ergänzen'}

@@ -98,8 +98,8 @@ export async function history(tx: Tx, wo: SQL | undefined, limit?: number): Prom
 }
 
 export async function stammdatenRoutes(app: FastifyInstance) {
-  // Fotos kommen als rohe Bilddaten
-  app.addContentTypeParser(FOTO_TYPEN, { parseAs: 'buffer', bodyLimit: FOTO_MAX }, (_req, body, done) => done(null, body));
+  // Fotos und Bild-Zusatzdokumente kommen als rohe Bilddaten (Grösse prüft die Route)
+  app.addContentTypeParser(FOTO_TYPEN, { parseAs: 'buffer', bodyLimit: 5 * 1024 * 1024 }, (_req, body, done) => done(null, body));
 
   app.get('/api/benutzer', async (req): Promise<Benutzer[]> => {
     const rows = await authDb
@@ -185,6 +185,7 @@ export async function stammdatenRoutes(app: FastifyInstance) {
     const mime = (req.headers['content-type'] ?? '').split(';')[0]!.trim();
     const daten = req.body;
     if (!FOTO_TYPEN.includes(mime) || !Buffer.isBuffer(daten) || daten.length === 0) throw new Problem(415, 'Nur JPEG, PNG oder WebP');
+    if (daten.length > FOTO_MAX) throw new Problem(413, 'Foto zu gross', 'Höchstens 2 MB.');
     // Bildkopf prüfen, nicht nur dem Content-Type glauben
     const kopf = daten.subarray(0, 12);
     const echt =

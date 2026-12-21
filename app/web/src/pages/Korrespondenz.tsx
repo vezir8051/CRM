@@ -1,0 +1,348 @@
+/* Korrespondenz (Abschnitt 10): Dokument erstellen, Vorlagen, Dokumentliste. Dazu das Regelwerk (Systemverwaltung). */
+import { useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Copy, Pencil, Replace, Trash2 } from 'lucide-react';
+import {
+  PLATZHALTER, REGEL_SCHLUESSEL, regelLabel, VORLAGE_FUER, VORLAGE_SPRACHEN, VORLAGE_TYPEN,
+  type DokumentZeile, type ListEntry, type Regelwert, type RegelwertFelder, type Vorlage, type VorlageFelder, type VorlageFuer,
+} from '@crm/shared';
+import { api } from '@/lib/api';
+import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { can, useMe } from '@/lib/session';
+import { dokumentOeffnen, heute, useDokumente, zahl } from '@/lib/schritt5';
+import { Button, cn, Dialog, IconButton } from '@/components/ui';
+import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Auswahl, Datum, Mehrzeilig, Raster, Text } from '@/components/form';
+import { DataTable, type Spalte } from '@/components/DataTable';
+import { NameLink } from '@/components/NameLink';
+import { Radios } from './StartSchritt4';
+
+const FUER_LABEL: Record<VorlageFuer, string> = {
+  kandidat: 'Kandidat/en', kunde: 'Kunde/n', kontakt: 'Zuständige Person/en', einsatz: 'Einsatz', festvermittlung: 'Festvermittlung',
+};
+const useVorlagen = () => useQuery({ queryKey: ['vorlagen'], queryFn: () => api<Vorlage[]>('/vorlagen') });
+
+/* ---------- Dokumentliste (History, Vorschau, Kopfzeile) ---------- */
+
+export function DokumentListe({ filter, titel = 'Dokumente', mitBezug }: { filter: { kandidat?: string | null; kunde?: string | null }; titel?: string; mitBezug?: boolean }) {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const q = useDokumente(filter);
+  const loeschen = useMutation({ mutationFn: (id: string) => api(`/dokument/${id}`, { method: 'DELETE' }), onSuccess: () => void qc.invalidateQueries({ queryKey: ['dokumente'] }) });
+  const spalten: Spalte<DokumentZeile>[] = [
+    { key: 'datum', label: 'Datum', wert: (d) => d.datum, anzeige: (d) => <span className="whitespace-nowrap tabular-nums">{fmtDatumZeit(d.datum)}</span> },
+    { key: 'berater', label: 'Berater', wert: (d) => d.berater },
+    { key: 'typ', label: 'Dokumenttyp', wert: (d) => d.typ },
+    {
+      key: 'name', label: 'Name', wert: (d) => d.name, className: 'w-full',
+      anzeige: (d) => <button type="button" className="text-left text-accent underline-offset-2 hover:underline" onClick={() => dokumentOeffnen(d.id)}>{d.name}</button>,
+    },
+    ...(mitBezug
+      ? ([
+          { key: 'kandidat', label: 'Kandidat', wert: (d) => d.kandidat ?? '', anzeige: (d) => (d.kandidatId ? <NameLink art="kandidat" b={{ id: d.kandidatId, name: d.kandidat ?? '' }} /> : '') },
+          { key: 'kunde', label: 'Kunde', wert: (d) => d.kunde ?? '', anzeige: (d) => (d.kundeId ? <NameLink art="kunde" b={{ id: d.kundeId, name: d.kunde ?? '' }} /> : '') },
+        ] satisfies Spalte<DokumentZeile>[])
+      : []),
+  ];
+  return (
+    <DataTable
+      titel={titel}
+      zeilen={q.data ?? []}
+      spalten={spalten}
+      laedt={q.isLoading}
+      startSort={{ key: 'datum', ab: true }}
+      leer="Keine Dokumente"
+      aktionen={(d) => (
+        <IconButton label={`${d.name} löschen`} disabled={!can(me, 'kandidat.schreiben') || loeschen.isPending} onClick={() => window.confirm(`Dokument «${d.name}» löschen?`) && loeschen.mutate(d.id)}>
+          <Trash2 size={15} />
+        </IconButton>
+      )}
+    />
+  );
+}
+
+/* ---------- Dokument erstellen (Assistent) ---------- */
+
+type Empf = 'kandidat' | 'kunde' | 'kontakt';
+const LISTE: Record<Empf, string> = { kandidat: 'kandidaten', kunde: 'kunden', kontakt: 'kontakte' };
+
+export function DokumentErstellen() {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const [art, setArt] = useState<Empf>('kandidat');
+  const [schritt, setSchritt] = useState<1 | 2>(1);
+  const [gewaehlt, setGewaehlt] = useState<string[]>(() => (me?.prefs.aktiverKandidatId ? [me.prefs.aktiverKandidatId] : []));
+  const [filter, setFilter] = useState('');
+  const [vorlageId, setVorlageId] = useState('');
+  const [meldung, setMeldung] = useState<Meldung | null>(null);
+  const liste = useQuery({ queryKey: ['liste', LISTE[art], 'alle'], queryFn: () => api<ListEntry[]>(`/liste/${LISTE[art]}`) });
+  const vorlagen = useVorlagen();
+  const passend = (vorlagen.data ?? []).filter((v) => v.fuer === art);
+  const sichtbar = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    return (liste.data ?? []).filter((e) => !f || e.label.toLowerCase().includes(f) || String(e.nr).includes(f));
+  }, [liste.data, filter]);
+
+  const vorbelegen = (a: Empf) => {
+    setArt(a);
+    setVorlageId('');
+    const aktiv = a === 'kandidat' ? me?.prefs.aktiverKandidatId : a === 'kunde' ? me?.prefs.aktiverKundeId : null;
+    setGewaehlt(aktiv ? [aktiv] : []);
+  };
+  const erstellen = useMutation({
+    mutationFn: () => api<{ ids: string[] }>('/dokumente/erstellen', { method: 'POST', body: { vorlageId, ids: gewaehlt } }),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ['dokumente'] });
+      void qc.invalidateQueries({ queryKey: ['aktivitaeten'] });
+      setMeldung({ art: 'ok', text: `${r.ids.length} Dokument(e) erstellt und als Aktivität «Dokument» eingetragen.`, aktion: r.ids.length === 1 ? { label: 'PDF öffnen', onClick: () => dokumentOeffnen(r.ids[0]!) } : undefined });
+      setSchritt(1);
+    },
+    onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
+  });
+  const umschalten = (id: string) => setGewaehlt((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
+
+  return (
+    <WorkArea teile={['Korrespondenz']} ansicht="Dokument erstellen" knoepfe={false} meldung={meldung}>
+      <ol className="mb-3 flex gap-4 text-[13px]" aria-label="Schritte">
+        <li className={cn(schritt === 1 ? 'font-semibold' : 'text-muted')} aria-current={schritt === 1 ? 'step' : undefined}>1. Empfänger</li>
+        <li className={cn(schritt === 2 ? 'font-semibold' : 'text-muted')} aria-current={schritt === 2 ? 'step' : undefined}>2. Vorlage</li>
+      </ol>
+      {schritt === 1 ? (
+        <section className="rounded-ui border border-line bg-surface p-3">
+          <Radios name="empf-art" label="Dokument für" wert={art} onChange={vorbelegen} optionen={[['kandidat', FUER_LABEL.kandidat], ['kunde', FUER_LABEL.kunde], ['kontakt', FUER_LABEL.kontakt]] as const} />
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <Text label="Filtern" value={filter} onChange={setFilter} className="w-64" />
+            <span className="pb-1.5 text-[13px] text-muted">{gewaehlt.length} gewählt</span>
+            <Button className="ml-auto" disabled={!sichtbar.length} onClick={() => setGewaehlt((x) => [...new Set([...x, ...sichtbar.slice(0, 200).map((e) => e.id)])])}>Alle sichtbaren wählen</Button>
+            <Button disabled={!gewaehlt.length} onClick={() => setGewaehlt([])}>Auswahl leeren</Button>
+          </div>
+          <ul className="mt-2 max-h-80 divide-y divide-line overflow-y-auto rounded-ui border border-line text-[13px]" aria-label="Empfänger">
+            {liste.isLoading && <li className="p-3 text-muted">Laden …</li>}
+            {!liste.isLoading && !sichtbar.length && <li className="p-3 text-center text-muted">Keine Treffer</li>}
+            {sichtbar.map((e) => (
+              <li key={e.id}>
+                <label className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 hover:bg-surface-2">
+                  <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={gewaehlt.includes(e.id)} onChange={() => umschalten(e.id)} />
+                  <span className="w-16 text-muted tabular-nums">{e.nr}</span>
+                  <span>{e.label}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex justify-end">
+            <Button variant="primary" disabled={!gewaehlt.length} onClick={() => setSchritt(2)}>Weiter</Button>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-ui border border-line bg-surface p-3">
+          <p className="mb-2 text-[13px]">{gewaehlt.length} Empfänger ({FUER_LABEL[art]}). Pro Empfänger wird ein PDF erstellt und in der Dokumentenhistory abgelegt.</p>
+          <Auswahl label="Vorlage" value={vorlageId} onChange={setVorlageId} optionen={passend.map((v) => [v.id, `${v.name} (${v.sprache})`] as const)} className="max-w-md" />
+          {!passend.length && !vorlagen.isLoading && <p className="mt-2 text-[13px] text-muted">Für diese Empfänger gibt es noch keine Vorlage. Bitte unter «Vorlagen erstellen / anpassen» anlegen.</p>}
+          <div className="mt-3 flex justify-between">
+            <Button onClick={() => setSchritt(1)}>Zurück</Button>
+            <Button variant="primary" disabled={!vorlageId || erstellen.isPending || !can(me, 'aktivitaet.schreiben')} onClick={() => erstellen.mutate()}>Dokument(e) erstellen</Button>
+          </div>
+        </section>
+      )}
+      <div className="mt-4">
+        <DokumentListe filter={{}} titel="Zuletzt erstellte Dokumente" mitBezug />
+      </div>
+    </WorkArea>
+  );
+}
+
+/* ---------- Vorlagen ---------- */
+
+const leereVorlage = (): VorlageFelder => ({ name: '', typ: 'Brief', fuer: 'kandidat', sprache: 'Deutsch', inhalt: '' });
+
+export function VorlagenAnsicht() {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const darf = can(me, 'kandidat.schreiben') || can(me, 'einstellungen.verwalten');
+  const q = useVorlagen();
+  const [edit, setEdit] = useState<{ v: Vorlage | null; f: VorlageFelder } | null>(null);
+  const [ersetzen, setErsetzen] = useState<Vorlage | null>(null);
+  const [meldung, setMeldung] = useState<Meldung | null>(null);
+  const datei = useRef<HTMLInputElement>(null);
+  const neuLaden = () => void qc.invalidateQueries({ queryKey: ['vorlagen'] });
+  const fehler = (e: Error) => setMeldung({ art: 'fehler', text: e.message });
+
+  const speichern = useMutation({
+    mutationFn: ({ v, f }: { v: Vorlage | null; f: Partial<VorlageFelder> }) =>
+      v ? api<Vorlage>(`/vorlage/${v.id}`, { method: 'PATCH', body: { stand: v.mutiertAm, felder: f } }) : api<Vorlage>('/vorlagen', { method: 'POST', body: f }),
+    onSuccess: (v) => { neuLaden(); setEdit(null); setMeldung({ art: 'ok', text: `Vorlage «${v.name}» gespeichert.` }); },
+    onError: fehler,
+  });
+  const kopieren = useMutation({ mutationFn: (v: Vorlage) => api<Vorlage>(`/vorlage/${v.id}/kopieren`, { method: 'POST' }), onSuccess: (v) => { neuLaden(); setMeldung({ art: 'ok', text: `Kopie «${v.name}» erstellt.` }); }, onError: fehler });
+  const loeschen = useMutation({ mutationFn: (v: Vorlage) => api(`/vorlage/${v.id}`, { method: 'DELETE' }), onSuccess: neuLaden, onError: fehler });
+
+  /** .txt einlesen: neue Vorlage oder Inhalt einer bestehenden ersetzen */
+  const einlesen = async (file: File) => {
+    if (file.size > 200_000) return setMeldung({ art: 'fehler', text: 'Datei zu gross: höchstens 200 KB Text.' });
+    if (!/\.txt$/i.test(file.name)) return setMeldung({ art: 'fehler', text: 'Bitte eine Textdatei (.txt) wählen.' });
+    const inhalt = (await file.text()).slice(0, 50_000);
+    if (ersetzen) {
+      speichern.mutate({ v: ersetzen, f: { inhalt } });
+      setErsetzen(null);
+    } else setEdit({ v: null, f: { ...leereVorlage(), name: file.name.replace(/\.txt$/i, '').slice(0, 120), inhalt } });
+  };
+
+  const spalten: Spalte<Vorlage>[] = [
+    { key: 'name', label: 'Name', wert: (v) => v.name, className: 'w-full', anzeige: (v) => <>{v.name}{v.isTest && <span className="ml-2 rounded-full bg-warn-bg px-1.5 text-[11px] text-warn-fg">Test</span>}</> },
+    { key: 'typ', label: 'Dokumenttyp', wert: (v) => v.typ },
+    { key: 'fuer', label: 'Für', wert: (v) => FUER_LABEL[v.fuer] },
+    { key: 'sprache', label: 'Sprache', wert: (v) => v.sprache },
+    { key: 'mutiert', label: 'Mutiert', wert: (v) => v.mutiertAm, anzeige: (v) => <span className="whitespace-nowrap tabular-nums">{fmtDatum(v.mutiertAm)} {v.mutiertVisum}</span> },
+  ];
+  return (
+    <WorkArea teile={['Korrespondenz']} ansicht="Vorlagen erstellen / anpassen" knoepfe={false} meldung={meldung}>
+      <div className="mb-2 flex flex-wrap gap-2">
+        <Button variant="primary" disabled={!darf} onClick={() => setEdit({ v: null, f: leereVorlage() })}>Neue Vorlage</Button>
+        <Button disabled={!darf} onClick={() => { setErsetzen(null); datei.current?.click(); }}>Neue Vorlagen hochladen</Button>
+      </div>
+      <DataTable
+        titel="Vorlagen"
+        zeilen={q.data ?? []}
+        spalten={spalten}
+        laedt={q.isLoading}
+        startSort={{ key: 'name', ab: false }}
+        leer="Keine Vorlagen"
+        aktionen={(v) => (
+          <span className="flex">
+            <IconButton label={`${v.name} editieren`} disabled={!darf} onClick={() => setEdit({ v, f: { name: v.name, typ: v.typ, fuer: v.fuer, sprache: v.sprache, inhalt: v.inhalt } })}><Pencil size={15} /></IconButton>
+            <IconButton label={`${v.name} kopieren`} disabled={!darf} onClick={() => kopieren.mutate(v)}><Copy size={15} /></IconButton>
+            <IconButton label={`${v.name} ersetzen (Textdatei)`} disabled={!darf} onClick={() => { setErsetzen(v); datei.current?.click(); }}><Replace size={15} /></IconButton>
+            <IconButton label={`${v.name} löschen`} disabled={!darf} onClick={() => window.confirm(`Vorlage «${v.name}» löschen?`) && loeschen.mutate(v)}><Trash2 size={15} /></IconButton>
+          </span>
+        )}
+      />
+      <p className="mt-2 text-[12px] text-muted">Die Testvorlagen sind Mustertexte ohne Rechtsgültigkeit. Verträge nach AVG müssen von einer Fachperson erstellt werden.</p>
+      <input ref={datei} type="file" accept=".txt,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void einlesen(f); e.target.value = ''; }} />
+      <Dialog
+        open={!!edit}
+        onClose={() => setEdit(null)}
+        title={edit?.v ? `Vorlage «${edit.v.name}» editieren` : 'Neue Vorlage'}
+        wide
+        footer={
+          <>
+            <Button onClick={() => setEdit(null)}>Abbrechen</Button>
+            <Button variant="primary" disabled={!edit?.f.name.trim() || speichern.isPending} onClick={() => edit && speichern.mutate(edit)}>Speichern</Button>
+          </>
+        }
+      >
+        {edit && (
+          <div className="grid gap-3">
+            <Raster spalten={4}>
+              <Text label="Name" value={edit.f.name} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, name: v } })} maxLength={120} />
+              <Auswahl label="Dokumenttyp" value={edit.f.typ} leer={null} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, typ: v as VorlageFelder['typ'] } })} optionen={VORLAGE_TYPEN} />
+              <Auswahl label="Für" value={edit.f.fuer} leer={null} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, fuer: v as VorlageFuer } })} optionen={VORLAGE_FUER.map((x) => [x, FUER_LABEL[x]] as const)} />
+              <Auswahl label="Sprache" value={edit.f.sprache} leer={null} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, sprache: v as VorlageFelder['sprache'] } })} optionen={VORLAGE_SPRACHEN} />
+            </Raster>
+            <Mehrzeilig label="Text" value={edit.f.inhalt} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, inhalt: v } })} zeilen={14} maxLength={50_000} />
+            <div className="text-[12px] text-muted">
+              Platzhalter (anklicken fügt am Ende ein):{' '}
+              {PLATZHALTER[edit.f.fuer].map((p) => (
+                <button key={p} type="button" className="mr-1.5 mb-1 rounded-ui border border-line px-1.5 font-mono hover:bg-surface-2" onClick={() => setEdit({ ...edit, f: { ...edit.f, inhalt: `${edit.f.inhalt}{{${p}}}` } })}>
+                  {`{{${p}}}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </WorkArea>
+  );
+}
+
+/* ---------- Regelwerk (Systemverwaltung) ---------- */
+
+type RegelEntwurf = Omit<RegelwertFelder, 'wert'> & { wert: string };
+const leereRegel = (): RegelEntwurf => ({ schluessel: 'suva', gav: '', wert: '', quelle: '', gueltigAb: heute(), gueltigBis: '', bemerkung: '' });
+
+export function RegelwerkAnsicht() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { data: me } = useMe();
+  const darf = can(me, 'einstellungen.verwalten') || can(me, 'lohn.schreiben');
+  const q = useQuery({ queryKey: ['regelwerte'], queryFn: () => api<Regelwert[]>('/regelwerte') });
+  const [edit, setEdit] = useState<{ r: Regelwert | null; f: RegelEntwurf } | null>(null);
+  const [meldung, setMeldung] = useState<Meldung | null>(null);
+  const neuLaden = () => { void qc.invalidateQueries({ queryKey: ['regelwerte'] }); void qc.invalidateQueries({ queryKey: ['gavs'] }); };
+  const speichern = useMutation({
+    mutationFn: ({ r, f }: { r: Regelwert | null; f: RegelEntwurf }) => {
+      const felder = { ...f, wert: zahl(f.wert) };
+      return r ? api<Regelwert>(`/regelwert/${r.id}`, { method: 'PATCH', body: { stand: r.mutiertAm, felder } }) : api<Regelwert>('/regelwerte', { method: 'POST', body: felder });
+    },
+    onSuccess: () => { neuLaden(); setEdit(null); setMeldung({ art: 'ok', text: 'Regelwert gespeichert. Bestehende Einsätze behalten ihre Sätze; neue Einsätze laden den neuen Wert.' }); },
+    onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
+  });
+  const loeschen = useMutation({ mutationFn: (r: Regelwert) => api(`/regelwert/${r.id}`, { method: 'DELETE' }), onSuccess: neuLaden, onError: (e) => setMeldung({ art: 'fehler', text: e.message }) });
+  const spalten: Spalte<Regelwert>[] = [
+    { key: 'schluessel', label: 'Position', wert: (r) => regelLabel(r.schluessel) },
+    { key: 'gav', label: 'GAV', wert: (r) => r.gav || 'allgemein' },
+    {
+      key: 'wert', label: 'Wert', wert: (r) => r.wert ?? -1, rechts: true,
+      anzeige: (r) => (r.wert === null ? <span className="rounded-full bg-warn-bg px-1.5 text-[11px] text-warn-fg">nicht erfasst</span> : <span className="tabular-nums">{r.wert} {r.schluessel === 'mindestlohn' ? 'CHF' : '%'}</span>),
+    },
+    { key: 'ab', label: 'Gültig ab', wert: (r) => r.gueltigAb, anzeige: (r) => <span className="tabular-nums">{fmtDatum(r.gueltigAb)}</span> },
+    { key: 'bis', label: 'Gültig bis', wert: (r) => r.gueltigBis, anzeige: (r) => <span className="tabular-nums">{fmtDatum(r.gueltigBis)}</span> },
+    { key: 'quelle', label: 'Quelle', wert: (r) => r.quelle, className: 'max-w-80', anzeige: (r) => <span title={r.bemerkung}>{r.quelle}</span> },
+    { key: 'mutiert', label: 'Mutiert', wert: (r) => r.mutiertAm, anzeige: (r) => <span className="whitespace-nowrap tabular-nums">{fmtDatum(r.mutiertAm)} {r.mutiertVisum}</span> },
+  ];
+  const ef = edit?.f;
+  const setE = (p: Partial<RegelEntwurf>) => edit && setEdit({ ...edit, f: { ...edit.f, ...p } });
+  return (
+    <WorkArea teile={['Systemverwaltung']} ansicht="Regelwerk" knoepfe={false} meldung={meldung}>
+      <p className="mb-2 max-w-3xl text-[13px] text-muted">
+        Sätze für die Lohn-Kalkulation im Verleih. Nur amtliche Werte mit Quelle sind vorbelegt. SUVA, KTG, BVG, FAK, Gemeinkosten und GAV-Werte bitte aus Ihren Verträgen bzw. dem GAV erfassen.
+        Ein Wert mit GAV geht dem allgemeinen Wert vor.
+      </p>
+      <div className="mb-2 flex gap-2">
+        <Button variant="primary" disabled={!darf} onClick={() => setEdit({ r: null, f: leereRegel() })}>Neuer Regelwert</Button>
+        <Button onClick={() => navigate(-1)}>Zurück</Button>
+      </div>
+      <DataTable
+        titel="Regelwerk"
+        zeilen={q.data ?? []}
+        spalten={spalten}
+        laedt={q.isLoading}
+        startSort={{ key: 'schluessel', ab: false }}
+        leer="Keine Regelwerte"
+        aktionen={(r) => (
+          <span className="flex">
+            <IconButton label={`${regelLabel(r.schluessel)} bearbeiten`} disabled={!darf} onClick={() => setEdit({ r, f: { ...r, wert: r.wert === null ? '' : String(r.wert) } })}><Pencil size={15} /></IconButton>
+            <IconButton label={`${regelLabel(r.schluessel)} löschen`} disabled={!darf} onClick={() => window.confirm('Regelwert löschen?') && loeschen.mutate(r)}><Trash2 size={15} /></IconButton>
+          </span>
+        )}
+      />
+      {!darf && <p className="mt-2 text-[13px] text-muted">Ändern dürfen Backoffice und Administration.</p>}
+      <Dialog
+        open={!!edit}
+        onClose={() => setEdit(null)}
+        title={edit?.r ? 'Regelwert bearbeiten' : 'Neuer Regelwert'}
+        wide
+        footer={
+          <>
+            <Button onClick={() => setEdit(null)}>Abbrechen</Button>
+            <Button variant="primary" disabled={speichern.isPending || (!!ef?.wert && !ef.quelle.trim())} onClick={() => edit && speichern.mutate(edit)}>Speichern</Button>
+          </>
+        }
+      >
+        {ef && (
+          <div className="grid gap-3">
+            <Raster spalten={3}>
+              <Auswahl label="Position" value={ef.schluessel} leer={null} onChange={(v) => setE({ schluessel: v as RegelEntwurf['schluessel'] })} optionen={REGEL_SCHLUESSEL.map(([k, l, h]) => [k, `${l} (${h})`] as const)} />
+              <Text label="GAV" value={ef.gav} onChange={(v) => setE({ gav: v })} maxLength={120} hinweis={ef.schluessel === 'mindestlohn' ? 'Pflicht beim Mindestlohn' : 'leer = allgemein'} />
+              <Text label={ef.schluessel === 'mindestlohn' ? 'Wert (CHF pro Std.)' : 'Wert (%)'} value={ef.wert} onChange={(v) => setE({ wert: v })} inputMode="numeric" hinweis="leer = noch nicht erfasst" />
+              <Datum label="Gültig ab" value={ef.gueltigAb} onChange={(v) => setE({ gueltigAb: v })} />
+              <Datum label="Gültig bis" value={ef.gueltigBis} onChange={(v) => setE({ gueltigBis: v })} />
+              <Text label="Quelle" value={ef.quelle} onChange={(v) => setE({ quelle: v })} maxLength={300} fehler={ef.wert && !ef.quelle.trim() ? 'Bitte Quelle angeben (Gesetz, GAV, Vertrag)' : undefined} />
+            </Raster>
+            <Mehrzeilig label="Bemerkung" value={ef.bemerkung} onChange={(v) => setE({ bemerkung: v })} zeilen={2} maxLength={500} />
+          </div>
+        )}
+      </Dialog>
+    </WorkArea>
+  );
+}

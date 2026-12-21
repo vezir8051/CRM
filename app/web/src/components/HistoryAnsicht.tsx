@@ -1,4 +1,5 @@
 /* History: Aktivitäten (Lupe, Papierkorb), Dokumenten History, To Do */
+import { DokumentListe } from '@/pages/Korrespondenz';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Search, Trash2 } from 'lucide-react';
@@ -10,7 +11,6 @@ import { can, useMe } from '@/lib/session';
 import { DataTable, type Spalte } from './DataTable';
 import { cn, Dialog, IconButton } from './ui';
 import { Wert } from './form';
-import { Leer } from './WorkArea';
 
 type Reiter = 'aktivitaet' | 'dokumente' | 'todo';
 
@@ -94,9 +94,7 @@ export function HistoryAnsicht({ art, id, mitKontakt, reiter }: { art: 'kandidat
         <DataTable titel="Aktivitäten" zeilen={aktivitaeten} spalten={spalten} aktionen={aktionen} laedt={h.isLoading} startSort={{ key: 'datum', ab: true }} leer="Keine Aktivitäten" />
       )}
       {reiter && tab === 'dokumente' && (
-        <div className="rounded-ui border border-line bg-surface">
-          <Leer>Noch keine Dokumente. Die Dokumentenhistory kommt mit der Korrespondenz (Schritt 5).</Leer>
-        </div>
+        <DokumentListe filter={art === 'kandidat' ? { kandidat: id } : { kunde: id }} titel="Dokumenten History" />
       )}
       {reiter && tab === 'todo' && <DataTable titel="To Do" zeilen={todos} spalten={todoSpalten} aktionen={aktionen} laedt={h.isLoading} startSort={{ key: 'faellig', ab: false }} leer="Keine To Do" />}
       {loeschen.isError && <p role="alert" className="mt-2 text-danger">{loeschen.error.message}</p>}

@@ -6,3 +6,4 @@ export * from './laender';
 export * from "./teile";
 export * from "./start";
 export * from "./vakanz";
+export * from "./einsatz";

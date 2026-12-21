@@ -1,7 +1,7 @@
 /* Ein- und Ausgaben der API (von API und Web geteilt) */
 import { z } from 'zod';
 
-export const AKTIVITAETS_ARTEN = ['Telefon', 'E-Mail', 'SMS', 'Sonstiges', 'Einsatz'] as const;
+export const AKTIVITAETS_ARTEN = ['Telefon', 'E-Mail', 'SMS', 'Sonstiges', 'Einsatz', 'Dokument'] as const;
 export const LISTEN = ['kandidaten', 'kunden', 'kontakte'] as const;
 export type Liste = (typeof LISTEN)[number];
 export const DESIGNS = ['klassisch', 'modern'] as const;

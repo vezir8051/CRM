@@ -479,3 +479,123 @@ describe('Schritt 4: Vakanzen, Bewerbung, Suche', () => {
     expect(vhaUmkreis).toHaveLength(0);
   });
 });
+
+describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
+  const send = (cookie: string, method: 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown, extra: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...H, cookie, ...extra }, ...(payload === undefined ? {} : Buffer.isBuffer(payload) ? { body: payload } : { payload: payload as object }) });
+
+  it('Kalkulation: fehlende Sätze zählen 0 und werden gemeldet', async () => {
+    const { kalkulieren } = await import('@crm/shared');
+    const k = kalkulieren({ basislohn: 30, tarif: 50, saetze: { ferien: 8.33, ahv: 5.3, alv: 1.1 }, quellen: {} });
+    expect(k.brutto).toBe(32.5);
+    expect(k.selbstkosten).toBe(34.58);
+    expect(k.marge).toBe(15.42);
+    expect(k.faktor).toBeCloseTo(1.667, 3);
+    expect(k.fehlend).toEqual(expect.arrayContaining(['feiertag', 'dreizehnter', 'suva', 'ktg', 'bvg', 'fak', 'gemeinkosten']));
+    expect(k.zeilen.find((z) => z.key === 'ahv')?.fehlt).toBe(true);
+  });
+
+  it('Regelwerk: nur amtliche Sätze gesetzt, Rest leer; ändern nur Backoffice/Admin; GAV geht vor', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    const r = (await get(vha, '/api/regelwerte')).json() as { schluessel: string; wert: number | null; quelle: string; id: string; mutiertAm: string }[];
+    const gesetzt = r.filter((x) => x.wert !== null).map((x) => x.schluessel).sort();
+    expect(gesetzt).toEqual(['ahv', 'alv', 'ferien']);
+    expect(r.filter((x) => x.wert !== null).every((x) => x.quelle.includes('Fedlex'))).toBe(true);
+    expect((await send(vha, 'POST', '/api/regelwerte', { schluessel: 'suva', wert: 2, gueltigAb: '2026-01-01' })).statusCode).toBe(403);
+    const neu = await send(sme, 'POST', '/api/regelwerte', { schluessel: 'feiertag', gav: 'Test-GAV', wert: 3.2, quelle: 'Test', gueltigAb: '2026-01-01' });
+    expect(neu.statusCode).toBe(200);
+    expect((await send(sme, 'POST', '/api/regelwerte', { schluessel: 'mindestlohn', gav: 'Test-GAV', wert: 25, quelle: 'Test', gueltigAb: '2026-01-01' })).statusCode).toBe(200);
+    const mitGav = (await get(vha, '/api/regelwerte/aktuell?gav=Test-GAV')).json();
+    expect(mitGav.saetze.feiertag).toBe(3.2);
+    expect(mitGav.saetze.ahv).toBe(5.3);
+    expect(mitGav.mindestlohn.wert).toBe(25);
+    const ohne = (await get(vha, '/api/regelwerte/aktuell')).json();
+    expect(ohne.saetze.feiertag).toBeUndefined();
+    expect(ohne.mindestlohn).toBeNull();
+    expect((await get(vha, '/api/gavs')).json()).toEqual(['Test-GAV']);
+    const id = neu.json().id;
+    expect((await send(sme, 'DELETE', `/api/regelwert/${id}`)).statusCode).toBe(200);
+  });
+
+  it('Einsatz: erfassen mit Aktivität und Verträgen (PDF), Rapporte, Filiale, Löschen nur ohne Rapporte', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const lbr = (await login('lbr@example.com')).cookie;
+    const me = (await get(vha, '/api/me')).json() as Me;
+    const kand = ((await get(vha, '/api/liste/kandidaten')).json() as ListEntry[])[0]!;
+    const kunde = ((await get(vha, '/api/liste/kunden')).json() as ListEntry[])[0]!;
+    const fremdKunde = ((await get(lbr, '/api/liste/kunden')).json() as ListEntry[])[0]!;
+    const basis = {
+      branchId: me.filiale.id, kandidatId: kand.id, kundeId: kunde.id, ab: '2026-12-01', einsatzAls: 'Maurer/in (Test)',
+      kalkulation: { basislohn: 30, tarif: 52, saetze: { ferien: 8.33, ahv: 5.3, alv: 1.1 }, quellen: {} },
+    };
+    expect((await send(vha, 'POST', '/api/einsaetze', { ...basis, kundeId: fremdKunde.id })).statusCode).toBe(404);
+    const r = await send(vha, 'POST', '/api/einsaetze', { ...basis, dokumente: ['Einsatzvertrag', 'Leihvertrag'] });
+    expect(r.statusCode).toBe(200);
+    const { einsatz, dokumente, hinweise } = r.json();
+    expect(dokumente).toBe(2);
+    expect(hinweise).toEqual([]);
+    const docs = (await get(vha, `/api/dokumente?einsatz=${einsatz.id}`)).json() as { id: string; typ: string; mime: string }[];
+    expect(docs.map((d) => d.typ).sort()).toEqual(['Einsatzvertrag', 'Leihvertrag']);
+    const pdf = await get(vha, `/api/dokument/${docs[0]!.id}/datei`);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+    expect((await get(lbr, `/api/dokument/${docs[0]!.id}/datei`)).statusCode).toBe(404);
+    const hist = (await get(vha, `/api/kandidat/${kand.id}/history`)).json() as HistoryZeile[];
+    expect(hist.some((h) => h.art === 'Einsatz' && h.kurzinfo.includes(String(einsatz.nr)))).toBe(true);
+    expect(hist.filter((h) => h.art === 'Dokument').length).toBeGreaterThanOrEqual(2);
+    expect((await get(lbr, `/api/einsatz/${einsatz.id}`)).statusCode).toBe(404);
+    // Rapporte
+    expect((await send(vha, 'POST', `/api/einsatz/${einsatz.id}/rapporte`, { datum: '2026-12-07', stundenMa: 41.5 })).statusCode).toBe(200);
+    const zeilen = (await get(vha, `/api/einsaetze?kandidat=${kand.id}`)).json() as { id: string; stundenMa: number; stundenKu: number; marge: number }[];
+    const z = zeilen.find((x) => x.id === einsatz.id)!;
+    expect(z.stundenMa).toBe(41.5);
+    expect(z.stundenKu).toBe(41.5);
+    expect(z.marge).toBeCloseTo(52 - 34.58, 2);
+    expect((await send(vha, 'DELETE', `/api/einsatz/${einsatz.id}`)).statusCode).toBe(409);
+    // Ändern mit Stand
+    const alt = einsatz.mutiertAm;
+    const p = await send(vha, 'PATCH', `/api/einsatz/${einsatz.id}`, { stand: alt, felder: { signatur: 'unterschrieben' } });
+    expect(p.json().signatur).toBe('unterschrieben');
+    expect((await send(vha, 'PATCH', `/api/einsatz/${einsatz.id}`, { stand: alt, felder: { signatur: 'offen' } })).statusCode).toBe(409);
+  });
+
+  it('Zusatzdokument: Dateikopf geprüft; Dokument erstellen aus Vorlage für mehrere Kandidaten', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const einsaetze = (await get(vha, '/api/einsaetze')).json() as { id: string }[];
+    const e = einsaetze[0]!.id;
+    const falsch = await send(vha, 'POST', `/api/einsatz/${e}/dokumente`, Buffer.from('kein pdf'), { 'content-type': 'application/pdf', 'x-dateiname': 'x.pdf' });
+    expect(falsch.statusCode).toBe(415);
+    const ok = await send(vha, 'POST', `/api/einsatz/${e}/dokumente`, Buffer.from('%PDF-1.4\n%%EOF'), { 'content-type': 'application/pdf', 'x-dateiname': encodeURIComponent('Rapport Woche 49.pdf') });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().name).toBe('Rapport Woche 49.pdf');
+    const vorlagen = (await get(vha, '/api/vorlagen')).json() as { id: string; fuer: string; isTest: boolean; inhalt: string }[];
+    expect(vorlagen.every((v) => v.isTest && v.inhalt.startsWith('MUSTERTEXT FÜR TESTS'))).toBe(true);
+    const brief = vorlagen.find((v) => v.fuer === 'kandidat')!;
+    const ks = ((await get(vha, '/api/liste/kandidaten')).json() as ListEntry[]).slice(0, 2);
+    const r = await send(vha, 'POST', '/api/dokumente/erstellen', { vorlageId: brief.id, ids: ks.map((k) => k.id) });
+    expect(r.json().ids).toHaveLength(2);
+    const einsatzVorlage = vorlagen.find((v) => v.fuer === 'einsatz')!;
+    expect((await send(vha, 'POST', '/api/dokumente/erstellen', { vorlageId: einsatzVorlage.id, ids: [ks[0]!.id] })).statusCode).toBe(400);
+    expect(((await get(vha, `/api/dokumente?kandidat=${ks[1]!.id}`)).json() as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it('Vorschuss nur Backoffice (API und RLS); Festvermittlung mit Honorar', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    expect((await get(vha, '/api/vorschuesse')).statusCode).toBe(403);
+    expect(((await get(sme, '/api/vorschuesse')).json() as unknown[]).length).toBe(3);
+    const fest = (await get(vha, '/api/festvermittlungen')).json() as { id: string; total: number }[];
+    expect(fest.length).toBeGreaterThan(0);
+    const me = (await get(vha, '/api/me')).json() as Me;
+    const kand = ((await get(vha, '/api/liste/kandidaten')).json() as ListEntry[])[2]!;
+    const kunde = ((await get(vha, '/api/liste/kunden')).json() as ListEntry[])[1]!;
+    const r = await send(vha, 'POST', '/api/festvermittlungen', {
+      branchId: me.filiale.id, datum: '2026-12-20', kundeId: kunde.id, kandidatId: kand.id, stellenantrittAls: 'Polymechaniker/in (Test)',
+      honorar: [{ anzahl: 13, ansatz: 6000, prozent: 15 }], zusatzkosten: 200, dokumente: ['Vermittlungsbestätigung Kunde'],
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().festvermittlung.total).toBe(11900);
+    expect(r.json().dokumente).toBe(1);
+  });
+});

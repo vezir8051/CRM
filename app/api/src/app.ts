@@ -13,6 +13,8 @@ import { nextNr, stammdatenRoutes } from './routes/stammdaten';
 import { startRoutes } from './routes/start';
 import { vakanzenRoutes } from './routes/vakanzen';
 import { teileRoutes } from './routes/teile';
+import { verleihRoutes } from './routes/verleih';
+import { dokumenteRoutes } from './routes/dokumente';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -252,6 +254,8 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   await teileRoutes(app);
   await startRoutes(app);
   await vakanzenRoutes(app);
+  await verleihRoutes(app);
+  await dokumenteRoutes(app);
 
   return app;
 }

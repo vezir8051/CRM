@@ -1,6 +1,6 @@
 /* Hauptmenü mit Unterzeile und Symbole rechts (Abschnitt 3.2 und 3.3) */
 import { useEffect, useState } from 'react';
-import { NavLink, useLocation, useParams } from 'react-router';
+import { NavLink, useLocation, useNavigate, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { BookOpen, CircleHelp, FileText, ListChecks, LogOut, Mail, Menu as MenuIcon, MessageSquare, Newspaper, Settings } from 'lucide-react';
 import { MENU, findMenu } from '@/lib/menu';
@@ -9,19 +9,22 @@ import { SPRACH_LABEL, uebersetzt, useT, type Sprache } from '@/lib/i18n';
 import { can, useMe, useSetPrefs } from '@/lib/session';
 import { cn, Dialog, IconButton, Menu } from '@/components/ui';
 import { AktivitaetDialog } from './AktivitaetDialog';
+import { DokumentListe } from '@/pages/Korrespondenz';
 
-type Info = 'infoboard' | 'direkthilfe' | 'handbuch' | 'kurzbefehle' | 'dokumente' | 'sms' | 'mail' | null;
+type Info = 'infoboard' | 'direkthilfe' | 'handbuch' | 'kurzbefehle' | 'sms' | 'mail' | null;
 
 export function TopBar({ onOpenList }: { onOpenList: () => void }) {
   const t = useT();
   const qc = useQueryClient();
   const loc = useLocation();
+  const navigate = useNavigate();
   const { bereich } = useParams();
   const { data: meNav } = useMe();
   const { data: me } = useMe();
   const setPrefs = useSetPrefs();
   const [info, setInfo] = useState<Info>(null);
   const [aktivitaet, setAktivitaet] = useState(false);
+  const [dokumente, setDokumente] = useState(false);
   const { haupt } = findMenu(bereich);
 
   // Alt+A: neue Aktivität
@@ -86,7 +89,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
               })),
             ]}
           />
-          <IconButton label={t('Dokumente')} onClick={() => setInfo('dokumente')}>
+          <IconButton label={t('Dokumente')} onClick={() => setDokumente(true)}>
             <FileText size={17} />
           </IconButton>
           <IconButton label={t('Neue Aktivität (Alt+A)')} onClick={() => setAktivitaet(true)}>
@@ -105,6 +108,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
               </IconButton>
             )}
             items={[
+              { label: t('Regelwerk (Lohn-Kalkulation)'), onSelect: () => navigate('/system/regelwerk') },
               { label: `${t('Design')}: ${t('Modern')}`, checked: p?.design !== 'klassisch', onSelect: () => setPrefs.mutate({ design: 'modern' }) },
               { label: `${t('Design')}: ${t('Klassisch')}`, checked: p?.design === 'klassisch', onSelect: () => setPrefs.mutate({ design: 'klassisch' }) },
               { label: `${t('Darstellung')}: ${t('Hell')}`, checked: p?.darstellung === 'hell', onSelect: () => setPrefs.mutate({ darstellung: 'hell' }) },
@@ -135,6 +139,9 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
       )}
 
       <InfoDialog info={info} onClose={() => setInfo(null)} />
+      <Dialog open={dokumente} onClose={() => setDokumente(false)} title={t('Dokumente')} wide>
+        {dokumente && <DokumentListe filter={{ kandidat: p?.aktiverKandidatId, kunde: p?.aktiverKandidatId ? null : p?.aktiverKundeId }} titel={p?.aktiverKandidatId ? 'Dokumente des aktiven Kandidaten' : p?.aktiverKundeId ? 'Dokumente des aktiven Kunden' : 'Alle Dokumente'} mitBezug />}
+      </Dialog>
       <AktivitaetDialog open={aktivitaet} onClose={() => setAktivitaet(false)} key={aktivitaet ? loc.key : 'zu'} />
     </header>
   );
@@ -173,7 +180,6 @@ const TEXTE: Record<Exclude<Info, null>, { titel: string; text: React.ReactNode 
       </table>
     ),
   },
-  dokumente: { titel: 'Dokumente', text: 'Die Dokumentablage kommt in Schritt 5 (Korrespondenz).' },
   sms: { titel: 'SMS', text: 'Für SMS ist noch kein Anbieter gewählt. Darum ist der Versand nicht angeschlossen.' },
   mail: { titel: 'E-Mail', text: 'Der Mailversand wird angeschlossen, sobald der Anbieter feststeht.' },
 };

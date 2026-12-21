@@ -15,7 +15,7 @@ import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink, useAktivieren } from '@/components/NameLink';
 import { VerlaufDialog } from './Bewerbung';
 
-const Radios = <T extends string>({ name, wert, optionen, onChange, label }: { name: string; wert: T; optionen: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }) => (
+export const Radios = <T extends string>({ name, wert, optionen, onChange, label }: { name: string; wert: T; optionen: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }) => (
   <fieldset className="flex flex-wrap items-center gap-3 text-[13px]">
     <legend className="sr-only">{label}</legend>
     {optionen.map(([v, l]) => (

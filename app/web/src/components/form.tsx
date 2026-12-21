@@ -40,8 +40,10 @@ interface Basis {
   disabled?: boolean;
 }
 
-export function Text({ label, value, onChange, fehler, hinweis, className, disabled, type = 'text', maxLength = 200, placeholder, inputMode, autoComplete = 'off' }: Basis & {
+export function Text({ label, value, onChange, fehler, hinweis, className, disabled, type = 'text', maxLength = 200, placeholder, inputMode, autoComplete = 'off', liste }: Basis & {
   value: string;
+  /** id einer <datalist> mit Vorschlägen */
+  liste?: string;
   onChange: (v: string) => void;
   type?: 'text' | 'email' | 'tel' | 'url';
   maxLength?: number;
@@ -62,6 +64,7 @@ export function Text({ label, value, onChange, fehler, hinweis, className, disab
         placeholder={placeholder}
         inputMode={inputMode}
         autoComplete={autoComplete}
+        list={liste}
         disabled={disabled}
         aria-invalid={!!fehler || undefined}
         aria-describedby={fehler || hinweis ? `${id}-h` : undefined}

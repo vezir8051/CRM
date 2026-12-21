@@ -1,4 +1,6 @@
 /* Startseite (Abschnitt 4): 9 Reiter. Klick auf einen Namen macht den Datensatz aktiv. */
+import { StartVerleih } from './Verleih';
+import { StartVermittlung } from './Vermittlung';
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -66,8 +68,8 @@ export function StartPage() {
         {reiter === 'suche' && <StartSuche />}
         {reiter === 'vakanzen' && <StartVakanzen />}
         {reiter === 'bewerbungen' && <StartBewerbungen key="bw" />}
-        {reiter === 'verleih' && <Folgt titel="Verleih" schritt={5} spalten={['Nummer', 'Firma', 'Name', 'GAV', 'Von', 'Bis', 'Lohn', 'Tarif', 'Marge', 'Fkt', 'Std.Ma', 'Std.Ku', 'Bw', 'Vis', 'Ech']} />}
-        {reiter === 'vermittlung' && <Folgt titel="Vermittlung" schritt={5} spalten={['Nr.', 'Datum', 'Bezeichnung', 'Kunde', 'Kandidat', 'Berater', 'Retour']} />}
+        {reiter === 'verleih' && <StartVerleih />}
+        {reiter === 'vermittlung' && <StartVermittlung />}
       </div>
     </WorkArea>
   );
@@ -305,15 +307,4 @@ function ToDo() {
       {dialog}
     </>
   );
-}
-
-/* ---------- Reiter, deren Daten in einem späteren Schritt kommen ---------- */
-
-function Folgt({ titel, schritt, spalten }: { titel: string; schritt: number; spalten?: string[] }) {
-  const text = `Die Daten für «${titel}» kommen mit Schritt ${schritt}.`;
-  if (!spalten) {
-    return <div className="rounded-ui border border-dashed border-line bg-surface px-5 py-8 text-center text-muted">{text}</div>;
-  }
-  const sp: Spalte<{ id: string }>[] = spalten.map((label, i) => ({ key: String(i), label, wert: () => '' }));
-  return <DataTable titel={titel} zeilen={[]} spalten={sp} leer={text} />;
 }

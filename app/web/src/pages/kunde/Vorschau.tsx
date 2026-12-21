@@ -1,11 +1,16 @@
 /* Kunde › Vorschau (nur lesen): Adresse, Kontakte, History, Dokumente, Einsätze */
-import type { KundeVorschau } from '@crm/shared';
+import { useQuery } from '@tanstack/react-query';
+import type { EinsatzZeile, KundeVorschau } from '@crm/shared';
+import { api } from '@/lib/api';
+import { useDokumente } from '@/lib/schritt5';
 import { Block, Raster, Wert } from '@/components/form';
 import { fmtDatum, fmtDatumZeit } from '@/lib/format';
 import { Tabelle } from '../kandidat/Vorschau';
 
 export function KundeVorschauAnsicht({ v }: { v: KundeVorschau }) {
   const k = v.kunde;
+  const docs = useDokumente({ kunde: k.id });
+  const einsaetze = useQuery({ queryKey: ['einsaetze', `kunde=${k.id}`], queryFn: () => api<EinsatzZeile[]>(`/einsaetze?kunde=${k.id}`) });
   return (
     <div className="grid gap-x-3 lg:grid-cols-2">
       <Block titel="Adresse" className="lg:col-span-2">
@@ -31,10 +36,10 @@ export function KundeVorschauAnsicht({ v }: { v: KundeVorschau }) {
         <Tabelle kopf={['Datum', 'Berater', 'Aktivität', 'Kurzinfo']} zeilen={v.history.map((h) => [fmtDatumZeit(h.datum), h.berater, h.art, h.kurzinfo])} leer="Keine Aktivitäten." />
       </Block>
       <Block titel="Dokumente">
-        <Tabelle kopf={['Datum', 'Dokumententyp', 'Name']} zeilen={[]} leer="Noch keine Dokumente (Schritt 5)." />
+        <Tabelle kopf={['Datum', 'Dokumententyp', 'Name']} zeilen={(docs.data ?? []).map((d) => [fmtDatum(d.datum), d.typ, d.name])} leer="Keine Dokumente." />
       </Block>
       <Block titel="Einsätze">
-        <Tabelle kopf={['Von', 'Bis', 'Vertrag', 'Mitarbeiter', 'Visum']} zeilen={[]} leer="Noch keine Einsätze (Verleih, Schritt 5)." />
+        <Tabelle kopf={['Von', 'Bis', 'Vertrag', 'Mitarbeiter', 'Visum']} zeilen={(einsaetze.data ?? []).map((e) => [fmtDatum(e.von), fmtDatum(e.bis), `${e.nr} ${e.einsatzAls}`, e.name, e.visum])} leer="Keine Einsätze." />
       </Block>
     </div>
   );

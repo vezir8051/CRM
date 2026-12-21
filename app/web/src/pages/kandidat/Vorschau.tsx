@@ -5,11 +5,13 @@ import { useVisumName } from '@/components/felder';
 import { Leer } from '@/components/WorkArea';
 import { fmtDatum, fmtDatumZeit, jaNein } from '@/lib/format';
 import { useBenutzer } from '@/lib/daten';
+import { useDokumente } from '@/lib/schritt5';
 
 export function KandidatVorschauAnsicht({ v }: { v: KandidatVorschau }) {
   const k = v.kandidat;
   const benutzer = useBenutzer();
   const visumName = useVisumName();
+  const docs = useDokumente({ kandidat: k.id });
   const heute = new Date().toISOString().slice(0, 10);
   // aktueller Status: Zeitraum, der heute gilt, sonst der zuletzt begonnene
   const zr = [...k.statusZeitraeume].sort((a, b) => b.von.localeCompare(a.von));
@@ -80,7 +82,7 @@ export function KandidatVorschauAnsicht({ v }: { v: KandidatVorschau }) {
       </Block>
 
       <Block titel="Dokumentenhistory">
-        <Tabelle kopf={['Datum', 'Berater', 'Dokumententyp', 'Name']} zeilen={[]} leer="Noch keine Dokumente (Schritt 5)." />
+        <Tabelle kopf={['Datum', 'Berater', 'Dokumententyp', 'Name']} zeilen={(docs.data ?? []).map((d) => [fmtDatumZeit(d.datum), d.berater, d.typ, d.name])} leer="Keine Dokumente." />
       </Block>
       <Block titel="Individuelle Felder">
         <Leer>Keine individuellen Felder definiert.</Leer>

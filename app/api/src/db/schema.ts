@@ -1,7 +1,7 @@
 /* Datenbankschema Schritt 1. Fachtabellen tragen tenant_id (RLS) und Erfassung/Mutation mit Visum. */
 import { sql } from 'drizzle-orm';
 import { type AnyPgColumn, bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import type { Kontaktangabe, StatusZeitraum, Zusatzadresse } from '@crm/shared';
+import type { Honorarzeile, Kalkulation, Kontaktangabe, Spesenzeile, StatusZeitraum, Zusatzadresse } from '@crm/shared';
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 const d = (name: string) => date(name, { mode: 'string' });
@@ -417,3 +417,145 @@ export const plzKoordinate = pgTable('plz_koordinate', {
   e: integer('e').notNull(),
   n: integer('n').notNull(),
 });
+
+/* ---------- Schritt 5 ---------- */
+
+/** Konfigurierbare Kalkulationssätze pro Mandant (nie im Code). gav = '' gilt allgemein. */
+export const regelwert = pgTable('regelwert', {
+  id: id(),
+  tenantId: tenantId(),
+  schluessel: text('schluessel').notNull(),
+  gav: t('gav'),
+  wert: numeric('wert', { precision: 12, scale: 4, mode: 'number' }),
+  quelle: t('quelle'),
+  gueltigAb: d('gueltig_ab').notNull(),
+  gueltigBis: d('gueltig_bis'),
+  bemerkung: t('bemerkung'),
+  ...audit,
+}, (t) => [index('regelwert_idx').on(t.tenantId, t.schluessel, t.gav, t.gueltigAb)]);
+
+/** Einsatz = Kandidat + Kunde + Kontakt + Lohn/Tarif + Zeitraum (Abschnitt 8) */
+export const einsatz = pgTable('einsatz', {
+  id: id(),
+  tenantId: tenantId(),
+  /** Vertrag auf Filiale */
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  nr: integer('nr').notNull(),
+  customerId: uuid('customer_id').notNull().references(() => customer.id),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id),
+  ab: d('ab').notNull(),
+  abZeit: t('ab_zeit'),
+  endeVoraussichtlich: d('ende_voraussichtlich'),
+  kuendigungAm: d('kuendigung_am'),
+  austrittsgrund: t('austrittsgrund'),
+  einsatzAls: text('einsatz_als').notNull(),
+  uvg: t('uvg'),
+  ktg: t('ktg'),
+  einsatzdauer: t('einsatzdauer'),
+  contactId: uuid('contact_id').references(() => contact.id, { onDelete: 'set null' }),
+  meldenBei: t('melden_bei'),
+  kostenstelleId: uuid('kostenstelle_id').references(() => kostenstelle.id, { onDelete: 'set null' }),
+  plz: t('plz'),
+  arbeitsort: t('arbeitsort'),
+  kanton: t('kanton'),
+  arbeitszeit: t('arbeitszeit'),
+  beschaeftigungsgrad: integer('beschaeftigungsgrad'),
+  gav: t('gav'),
+  kalkulation: jsonb('kalkulation').$type<Kalkulation>().notNull(),
+  spesen: jsonb('spesen').$type<Spesenzeile[]>().notNull().default([]),
+  beraterId: uuid('berater_id').references(() => appUser.id),
+  beraterAnteil: numeric('berater_anteil', { precision: 5, scale: 2, mode: 'number' }),
+  signatur: text('signatur').notNull().default('offen'),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [uniqueIndex('einsatz_nr_uq').on(t.tenantId, t.nr), index('einsatz_candidate_idx').on(t.candidateId), index('einsatz_customer_idx').on(t.customerId)]);
+
+/** Rapport: Stunden pro Woche eines Einsatzes */
+export const rapport = pgTable('rapport', {
+  id: id(),
+  tenantId: tenantId(),
+  einsatzId: uuid('einsatz_id').notNull().references(() => einsatz.id, { onDelete: 'cascade' }),
+  datum: d('datum').notNull(),
+  kommission: t('kommission'),
+  stundenMa: numeric('stunden_ma', { precision: 6, scale: 2, mode: 'number' }).notNull(),
+  stundenKu: numeric('stunden_ku', { precision: 6, scale: 2, mode: 'number' }).notNull(),
+  ...audit,
+}, (t) => [index('rapport_einsatz_idx').on(t.einsatzId, t.datum)]);
+
+/** Vorschuss (Lohn, nur Backoffice) */
+export const vorschuss = pgTable('vorschuss', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  nr: integer('nr').notNull(),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id, { onDelete: 'cascade' }),
+  einsatzId: uuid('einsatz_id').references(() => einsatz.id, { onDelete: 'set null' }),
+  datum: d('datum').notNull(),
+  guthaben: numeric('guthaben', { precision: 12, scale: 2, mode: 'number' }),
+  auszahlung: numeric('auszahlung', { precision: 12, scale: 2, mode: 'number' }).notNull(),
+  art: text('art').notNull(),
+  spesen: numeric('spesen', { precision: 12, scale: 2, mode: 'number' }),
+  bank: b('bank'),
+  bemerkung: t('bemerkung'),
+  ...audit,
+}, (t) => [uniqueIndex('vorschuss_nr_uq').on(t.tenantId, t.nr), index('vorschuss_candidate_idx').on(t.candidateId)]);
+
+/** Festvermittlung = Kandidat + Kunde + Honorar (Abschnitt 8) */
+export const festvermittlung = pgTable('festvermittlung', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  nr: integer('nr').notNull(),
+  datum: d('datum').notNull(),
+  art: text('art').notNull(),
+  customerId: uuid('customer_id').notNull().references(() => customer.id),
+  firma: t('firma'),
+  adresse: t('adresse'),
+  fakturaadresse: t('fakturaadresse'),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id),
+  contactId: uuid('contact_id').references(() => contact.id, { onDelete: 'set null' }),
+  stellenantritt: d('stellenantritt'),
+  stellenantrittAls: text('stellenantritt_als').notNull(),
+  verrechnungPer: d('verrechnung_per'),
+  honorar: jsonb('honorar').$type<Honorarzeile[]>().notNull().default([]),
+  zusatzkosten: numeric('zusatzkosten', { precision: 12, scale: 2, mode: 'number' }),
+  garantie: t('garantie'),
+  beraterId: uuid('berater_id').references(() => appUser.id),
+  beraterAnteil: numeric('berater_anteil', { precision: 5, scale: 2, mode: 'number' }),
+  retour: b('retour'),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [uniqueIndex('festvermittlung_nr_uq').on(t.tenantId, t.nr), index('festvermittlung_customer_idx').on(t.customerId), index('festvermittlung_candidate_idx').on(t.candidateId)]);
+
+/** Dokumentvorlage mit {{platzhaltern}} */
+export const vorlage = pgTable('vorlage', {
+  id: id(),
+  tenantId: tenantId(),
+  name: text('name').notNull(),
+  typ: text('typ').notNull(),
+  fuer: text('fuer').notNull(),
+  sprache: text('sprache').notNull(),
+  inhalt: t('inhalt'),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+});
+
+/** Erstellte oder hochgeladene Dokumente (PDF/Bild) */
+export const dokument = pgTable('dokument', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  candidateId: uuid('candidate_id').references(() => candidate.id, { onDelete: 'cascade' }),
+  customerId: uuid('customer_id').references(() => customer.id, { onDelete: 'cascade' }),
+  contactId: uuid('contact_id').references(() => contact.id, { onDelete: 'set null' }),
+  einsatzId: uuid('einsatz_id').references(() => einsatz.id, { onDelete: 'cascade' }),
+  festvermittlungId: uuid('festvermittlung_id').references(() => festvermittlung.id, { onDelete: 'cascade' }),
+  vorlageId: uuid('vorlage_id').references(() => vorlage.id, { onDelete: 'set null' }),
+  typ: text('typ').notNull(),
+  name: text('name').notNull(),
+  mime: text('mime').notNull(),
+  groesse: integer('groesse').notNull(),
+  daten: bytea('daten').notNull(),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [index('dokument_candidate_idx').on(t.candidateId), index('dokument_customer_idx').on(t.customerId), index('dokument_einsatz_idx').on(t.einsatzId)]);

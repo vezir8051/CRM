@@ -22,6 +22,9 @@ import { FaktorzuteilungForm, KonditionenForm, SonstigesForm } from './kunde/Tei
 import { KontakteAnsicht } from './kunde/Kontakte';
 import { VakanzenAnsicht } from './kunde/Vakanzen';
 import { BewerbungAssistent, BewerbungenHistory } from './Bewerbung';
+import { VerleihHistory, VerleihNeu, VorschussAnsicht } from './Verleih';
+import { FestNeu, VermittlungHistory } from './Vermittlung';
+import { DokumentErstellen, VorlagenAnsicht } from './Korrespondenz';
 import { KostenstellenAnsicht, LohndatenAnsicht } from './Zeilen';
 import { useTeil } from '@/lib/teil';
 import { ErfassungMutation } from '@/components/felder';
@@ -35,6 +38,9 @@ export function BereichPage() {
   if (!u) return <Navigate to={`/${haupt.key}/${haupt.start}`} replace />;
   if (haupt.bezug) return <DatensatzAnsicht key={`${haupt.key}/${u.key}`} haupt={haupt} u={u} />;
   if (haupt.key === 'bewerbung') return u.key === 'bewerbung' ? <BewerbungAssistent /> : <BewerbungenHistory />;
+  if (haupt.key === 'verleih') return u.key === 'neu' ? <VerleihNeu /> : u.key === 'vorschuss' ? <VorschussAnsicht /> : <VerleihHistory />;
+  if (haupt.key === 'vermittlung') return u.key === 'neu' ? <FestNeu /> : <VermittlungHistory />;
+  if (haupt.key === 'korrespondenz') return u.key === 'vorlagen' ? <VorlagenAnsicht /> : <DokumentErstellen />;
   return (
     <WorkArea teile={[t(haupt.label)]} ansicht={t(u.label)} knoepfe={false}>
       <Platzhalter schritt={u.schritt} />

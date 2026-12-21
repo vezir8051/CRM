@@ -1,0 +1,761 @@
+/* Verleih (Abschnitt 8): Einsatz neu/bearbeiten mit Lohn-Kalkulation, Verleih History mit Rapporten, Vorschuss, Startseite «Verleih» */
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FileSignature, Pencil, Printer, ScanLine, Trash2, Upload } from 'lucide-react';
+import {
+  EINSATZ_DAUER, EINSATZ_DOKUMENTE, kalkulieren, KANTONE, SIGNATUR_STATUS, VORSCHUSS_ARTEN,
+  type Einsatz, type EinsatzDokument, type EinsatzFelder, type EinsatzZeile, type KalkSatz, type Kalkulation, type Kandidat, type Kunde, type Rapport,
+  type Spesenzeile, type Vorschuss,
+} from '@crm/shared';
+import { api } from '@/lib/api';
+import { useDatensatz, useKontakte } from '@/lib/daten';
+import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { can, useMe } from '@/lib/session';
+import { chf, dokumentOeffnen, heute, useDokumente, useFilialen, zahl, zusatzHochladen } from '@/lib/schritt5';
+import { Button, cn, Dialog, IconButton } from '@/components/ui';
+import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl } from '@/components/form';
+import { Berater, ErfassungMutation } from '@/components/felder';
+import { DataTable, type Spalte } from '@/components/DataTable';
+import { NameLink } from '@/components/NameLink';
+import { Radios } from './StartSchritt4';
+import { useBerufe } from './kunde/Vakanzen';
+
+const kandName = (k: Kandidat) => `${k.nachname} ${k.vorname}`.trim();
+const kundeName = (k: Kunde) => (k.ort ? `${k.firma}, ${k.ort}` : k.firma);
+const zahlZelle = (x: number | null | undefined) => <span className="whitespace-nowrap tabular-nums">{chf(x)}</span>;
+
+/* ---------- Lohn-Kalkulation ---------- */
+
+type Aktuell = { saetze: Partial<Record<KalkSatz, number>>; quellen: Partial<Record<KalkSatz, string>>; mindestlohn: { wert: number; quelle: string } | null };
+const ladeSaetze = (gav: string, tag: string) => api<Aktuell>(`/regelwerte/aktuell?${new URLSearchParams({ gav, ...(tag ? { tag } : {}) })}`);
+
+/** Eingaben pro Zeile: welche Sätze die Zeile bilden */
+const ZEILEN_SAETZE: Record<string, [KalkSatz, string][]> = {
+  ferien: [['ferien', 'Ferien']],
+  feiertag: [['feiertag', 'Feiertag']],
+  dreizehnter: [['dreizehnter', '13. Monat']],
+  suva: [['suva', 'SUVA']],
+  ktg: [['ktg', 'KTG']],
+  bvg: [['bvg', 'BVG']],
+  ahv: [['ahv', 'AHV/IV/EO'], ['alv', 'ALV'], ['fak', 'FAK']],
+  gemeinkosten: [['gemeinkosten', 'Gemeinkosten']],
+};
+
+function SatzFeld({ s, label, k, setK, disabled }: { s: KalkSatz; label: string; k: Kalkulation; setK: (k: Kalkulation) => void; disabled?: boolean }) {
+  const v = k.saetze[s];
+  return (
+    <label className="flex items-center gap-1" title={k.quellen[s] ? `Quelle: ${k.quellen[s]}` : 'Kein Satz im Regelwerk'}>
+      <span className="sr-only">{label} in Prozent</span>
+      <input
+        type="number"
+        step="any"
+        min={0}
+        max={100}
+        aria-label={`${label} in Prozent`}
+        className={cn('input h-7 w-20 text-right tabular-nums', (v === null || v === undefined) && 'border-warn-fg')}
+        value={v ?? ''}
+        disabled={disabled}
+        onChange={(e) => {
+          const n = zahl(e.target.value);
+          setK({ ...k, saetze: { ...k.saetze, [s]: n }, quellen: { ...k.quellen, [s]: 'manuell' } });
+        }}
+      />
+      {['ahv', 'alv', 'fak'].includes(s) && <span className="text-[11px] text-muted">{label}</span>}
+    </label>
+  );
+}
+
+export function KalkulationTabelle({ k, setK, disabled }: { k: Kalkulation; setK: (k: Kalkulation) => void; disabled?: boolean }) {
+  const e = kalkulieren(k);
+  return (
+    <div>
+      <div className="overflow-x-auto rounded-ui border border-line">
+        <table className="w-full min-w-[640px] text-[13px]">
+          <caption className="sr-only">Lohn-Kalkulation pro Stunde</caption>
+          <thead className="bg-surface-2 text-left text-[12px] text-muted">
+            <tr>
+              <th scope="col" className="px-2 py-1.5">Position</th>
+              <th scope="col" className="px-2 py-1.5">Satz %</th>
+              <th scope="col" className="px-2 py-1.5 text-right">MA (CHF/Std.)</th>
+              <th scope="col" className="px-2 py-1.5 text-right">KU (CHF/Std.)</th>
+              <th scope="col" className="px-2 py-1.5 text-right">Fkt</th>
+            </tr>
+          </thead>
+          <tbody>
+            {e.zeilen.map((z) => (
+              <tr key={z.key} className={cn('border-t border-line', z.summe && 'bg-surface-2 font-semibold')}>
+                <th scope="row" className="px-2 py-1 text-left font-[inherit] whitespace-nowrap">
+                  {z.label}
+                  {z.fehlt && <span className="ml-2 rounded-full bg-warn-bg px-1.5 text-[11px] font-normal text-warn-fg">Satz fehlt</span>}
+                </th>
+                <td className="px-2 py-1">
+                  {ZEILEN_SAETZE[z.key] ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {ZEILEN_SAETZE[z.key]!.map(([s, l]) => (
+                        <SatzFeld key={s} s={s} label={l} k={k} setK={setK} disabled={disabled} />
+                      ))}
+                    </div>
+                  ) : z.key === 'marge' && z.satz !== null ? (
+                    <span className="tabular-nums">{z.satz.toFixed(2)} %</span>
+                  ) : null}
+                </td>
+                <td className="px-2 py-1 text-right">
+                  {z.key === 'basislohn' ? (
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0}
+                      aria-label="Basislohn CHF pro Stunde"
+                      className="input ml-auto h-7 w-24 text-right tabular-nums"
+                      value={k.basislohn ?? ''}
+                      disabled={disabled}
+                      onChange={(ev) => setK({ ...k, basislohn: zahl(ev.target.value) })}
+                    />
+                  ) : (
+                    zahlZelle(z.ma)
+                  )}
+                </td>
+                <td className="px-2 py-1 text-right">
+                  {z.key === 'tarif' ? (
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0}
+                      aria-label="Tarif CHF pro Stunde"
+                      className="input ml-auto h-7 w-24 text-right tabular-nums"
+                      value={k.tarif ?? ''}
+                      disabled={disabled}
+                      onChange={(ev) => setK({ ...k, tarif: zahl(ev.target.value) })}
+                    />
+                  ) : (
+                    <span className={cn('whitespace-nowrap tabular-nums', z.key === 'marge' && z.ku !== null && z.ku < 0 && 'text-danger')}>{chf(z.ku)}</span>
+                  )}
+                </td>
+                <td className="px-2 py-1 text-right">
+                  {z.key === 'tarif' ? (
+                    <input
+                      type="number"
+                      step="0.001"
+                      min={0}
+                      aria-label="Faktor Tarif zu Basislohn"
+                      className="input ml-auto h-7 w-20 text-right tabular-nums"
+                      value={e.faktor ?? ''}
+                      disabled={disabled || !k.basislohn}
+                      onChange={(ev) => {
+                        const f = zahl(ev.target.value);
+                        setK({ ...k, tarif: f === null || !k.basislohn ? null : Math.round(k.basislohn * f * 100) / 100 });
+                      }}
+                    />
+                  ) : (
+                    <span className="tabular-nums">{z.fkt === null ? '' : z.fkt.toFixed(3)}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1.5 text-[12px] text-muted">
+        Ferien, Feiertag und 13. Monat in % vom Basislohn. Sozialabzüge (Arbeitgeberanteil) und Gemeinkosten in % vom Bruttolohn. Marge = Tarif − Selbstkosten.
+        Fehlende Sätze zählen als 0, bis sie im Regelwerk oder hier erfasst sind.
+      </p>
+    </div>
+  );
+}
+
+/* ---------- Spesen / weitere Lohnarten ---------- */
+
+function SpesenTabelle({ zeilen, onChange, disabled }: { zeilen: Spesenzeile[]; onChange: (z: Spesenzeile[]) => void; disabled?: boolean }) {
+  const set = (i: number, p: Partial<Spesenzeile>) => onChange(zeilen.map((z, j) => (j === i ? { ...z, ...p } : z)));
+  return (
+    <div className="overflow-x-auto rounded-ui border border-line">
+      <table className="w-full min-w-[560px] text-[13px]">
+        <caption className="sr-only">Spesen und weitere Lohnarten</caption>
+        <thead className="bg-surface-2 text-left text-[12px] text-muted">
+          <tr>
+            {['Lohnart', 'Anzahl', 'Ansatz MA', 'Ansatz KU', 'Einheit'].map((h) => (
+              <th key={h} scope="col" className="px-2 py-1.5">{h}</th>
+            ))}
+            <th className="w-10"><span className="sr-only">Aktion</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {zeilen.map((z, i) => (
+            <tr key={i} className="border-t border-line">
+              <td className="px-1.5 py-1"><input aria-label={`Lohnart Zeile ${i + 1}`} className="input" maxLength={120} value={z.lohnart} disabled={disabled} onChange={(e) => set(i, { lohnart: e.target.value })} /></td>
+              {(['anzahl', 'ansatzMa', 'ansatzKu'] as const).map((f) => (
+                <td key={f} className="px-1.5 py-1">
+                  <input type="number" step="any" min={0} aria-label={`${f} Zeile ${i + 1}`} className="input w-24 text-right tabular-nums" value={z[f] ?? ''} disabled={disabled} onChange={(e) => set(i, { [f]: zahl(e.target.value) })} />
+                </td>
+              ))}
+              <td className="px-1.5 py-1"><input aria-label={`Einheit Zeile ${i + 1}`} className="input w-24" maxLength={30} value={z.einheit} disabled={disabled} onChange={(e) => set(i, { einheit: e.target.value })} /></td>
+              <td className="px-1 text-center">
+                <IconButton label={`Zeile ${i + 1} entfernen`} disabled={disabled} onClick={() => onChange(zeilen.filter((_, j) => j !== i))}>
+                  <Trash2 size={15} />
+                </IconButton>
+              </td>
+            </tr>
+          ))}
+          {!zeilen.length && (
+            <tr className="border-t border-line"><td colSpan={6} className="px-2 py-3 text-center text-muted">Keine Einträge</td></tr>
+          )}
+        </tbody>
+      </table>
+      <div className="border-t border-line p-1.5">
+        <Button className="h-7" disabled={disabled || zeilen.length >= 30} onClick={() => onChange([...zeilen, { lohnart: '', anzahl: null, ansatzMa: null, ansatzKu: null, einheit: '' }])}>
+          Eintrag hinzufügen
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Verleih - Neu / Bearbeiten ---------- */
+
+type Entwurf = Omit<EinsatzFelder, 'kandidatId' | 'kundeId'>;
+const leererEinsatz = (branchId: string, k?: Kunde): Entwurf => ({
+  branchId, ab: heute(), abZeit: '', endeVoraussichtlich: '', kuendigungAm: '', austrittsgrund: '', einsatzAls: '', uvg: '', ktg: '', einsatzdauer: '',
+  kontaktId: null, meldenBei: '', kostenstelleId: null, plz: k?.plz ?? '', arbeitsort: k?.ort ?? '', kanton: k?.kanton ?? '', arbeitszeit: '', beschaeftigungsgrad: 100,
+  gav: k?.gav ?? '', kalkulation: { basislohn: null, tarif: null, saetze: {}, quellen: {} }, spesen: [], beraterId: null, beraterAnteil: 100, signatur: 'offen',
+});
+
+export function VerleihNeu() {
+  const [params] = useSearchParams();
+  const id = params.get('einsatz');
+  const e = useQuery({ queryKey: ['einsatz', id], queryFn: () => api<Einsatz>(`/einsatz/${id}`), enabled: !!id });
+  if (id) {
+    if (e.isError) return <WorkArea teile={['Verleih']} ansicht="Einsatz" knoepfe={false}><p role="alert" className="text-danger">{e.error.message}</p></WorkArea>;
+    if (!e.data) return <div className="p-4 text-muted">Laden …</div>;
+    return <EinsatzForm key={e.data.id + e.data.mutiertAm} einsatz={e.data} />;
+  }
+  return <EinsatzForm key="neu" einsatz={null} />;
+}
+
+function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { data: me } = useMe();
+  const darf = can(me, 'kandidat.schreiben') && can(me, 'kunde.schreiben');
+  const kandidat = useDatensatz('kandidat', einsatz ? einsatz.kandidatId : me?.prefs.aktiverKandidatId);
+  const kunde = useDatensatz('kunde', einsatz ? einsatz.kundeId : me?.prefs.aktiverKundeId);
+  const kontakte = useKontakte(kunde.data?.id);
+  const kst = useQuery({ queryKey: ['kostenstellen', kunde.data?.id], queryFn: () => api<{ id: string; bezeichnung: string }[]>(`/kunde/${kunde.data!.id}/kostenstellen`), enabled: !!kunde.data });
+  const filialen = useFilialen();
+  const berufe = useBerufe();
+  const gavs = useQuery({ queryKey: ['gavs'], queryFn: () => api<string[]>('/gavs') });
+  const [f, setF] = useState<Entwurf | null>(einsatz ? { ...einsatz } : null);
+  const [dirty, setDirty] = useState(false);
+  const [dokumente, setDokumente] = useState<EinsatzDokument[]>([...EINSATZ_DOKUMENTE]);
+  const loc = useLocation();
+  const [meldung, setMeldung] = useState<Meldung | null>(() => {
+    const m = (loc.state as { meldung?: Meldung } | null)?.meldung;
+    return m && einsatz ? { ...m, aktion: { label: 'Zur Verleih History', onClick: () => navigate(`/verleih/history?einsatz=${einsatz.id}`) } } : null;
+  });
+  const geladen = useRef(false);
+
+  // Neu: aus aktivem Kunden vorbelegen und Sätze aus dem Regelwerk laden
+  useEffect(() => {
+    if (einsatz || f || !me || (me.prefs.aktiverKundeId && !kunde.data)) return;
+    setF(leererEinsatz(me.filiale.id, kunde.data));
+  }, [einsatz, f, me, kunde.data]);
+  useEffect(() => {
+    if (einsatz || !f || geladen.current) return;
+    geladen.current = true;
+    void ladeSaetze(f.gav, f.ab).then((a) => setF((x) => (x ? { ...x, kalkulation: { ...x.kalkulation, saetze: a.saetze, quellen: a.quellen } } : x)));
+  }, [einsatz, f]);
+
+  const set = <K extends keyof Entwurf>(k: K, v: Entwurf[K]) => {
+    setF((x) => (x ? { ...x, [k]: v } : x));
+    setDirty(true);
+  };
+
+  const speichern = useMutation({
+    mutationFn: async () => {
+      if (einsatz) return { einsatz: await api<Einsatz>(`/einsatz/${einsatz.id}`, { method: 'PATCH', body: { stand: einsatz.mutiertAm, felder: f } }), dokumente: 0, hinweise: [] as string[] };
+      return api<{ einsatz: Einsatz; dokumente: number; hinweise: string[] }>('/einsaetze', { method: 'POST', body: { ...f, kandidatId: kandidat.data!.id, kundeId: kunde.data!.id, dokumente } });
+    },
+    onSuccess: (r) => {
+      setDirty(false);
+      void qc.invalidateQueries({ queryKey: ['einsaetze'] });
+      void qc.invalidateQueries({ queryKey: ['dokumente'] });
+      void qc.invalidateQueries({ queryKey: ['kandidat'] });
+      void qc.invalidateQueries({ queryKey: ['kunde'] });
+      qc.setQueryData(['einsatz', r.einsatz.id], r.einsatz);
+      const text = einsatz ? 'Einsatz gespeichert.' : `Einsatz ${r.einsatz.nr} erfasst, ${r.dokumente} Dokument(e) erstellt, Aktivität geschrieben.`;
+      const m: Meldung = { art: r.hinweise.length ? 'fehler' : 'ok', text: [text, ...r.hinweise].join(' '), aktion: { label: 'Zur Verleih History', onClick: () => navigate(`/verleih/history?einsatz=${r.einsatz.id}`) } };
+      if (einsatz) setMeldung(m);
+      else navigate(`/verleih/neu?einsatz=${r.einsatz.id}`, { replace: true, state: { meldung: { art: m.art, text: m.text } } });
+    },
+    onError: (err) => setMeldung({ art: 'fehler', text: err.message }),
+  });
+
+  const [mindest, setMindest] = useState<string | null>(null);
+  const gavMindestlohn = async () => {
+    if (!f) return;
+    if (!f.gav) return setMindest('Bitte zuerst die GAV-Unterstellung angeben.');
+    const a = await ladeSaetze(f.gav, f.ab);
+    if (!a.mindestlohn) return setMindest(`Für «${f.gav}» ist kein Mindestlohn im Regelwerk hinterlegt. Bitte unter Systemverwaltung → Regelwerk mit Quelle erfassen.`);
+    const tief = (f.kalkulation.basislohn ?? 0) < a.mindestlohn.wert;
+    setMindest(`Mindestlohn ${f.gav}: CHF ${chf(a.mindestlohn.wert)} pro Std. (Quelle: ${a.mindestlohn.quelle || 'Regelwerk'}).${tief ? ' Der Basislohn liegt darunter.' : ' Der Basislohn erfüllt ihn.'}`);
+  };
+
+  const k = kandidat.data;
+  const ku = kunde.data;
+  const teile = einsatz ? ['Verleih', `Einsatz ${einsatz.nr}`, einsatz.kandidat] : ['Verleih'];
+  const fehltBezug = !einsatz && (!me?.prefs.aktiverKandidatId || !me?.prefs.aktiverKundeId);
+
+  if (fehltBezug)
+    return (
+      <WorkArea teile={teile} ansicht="Verleih - Neu" knoepfe={false}>
+        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">
+          Bitte links einen Kandidaten (MitarbeiterIn) und einen Kunden (Einsatzbetrieb) wählen. Das Formular wird damit vorbelegt.
+        </p>
+      </WorkArea>
+    );
+  if (!f || !k || !ku) return <div className="p-4 text-muted">Laden …</div>;
+
+  return (
+    <WorkArea
+      teile={teile}
+      ansicht={einsatz ? 'Einsatz bearbeiten' : 'Verleih - Neu'}
+      meldung={meldung}
+      aktionen={{ neu: einsatz ? () => navigate('/verleih/neu') : undefined, speichern: darf ? () => speichern.mutate() : undefined, dirty: dirty || !einsatz, busy: speichern.isPending }}
+    >
+      <form onSubmit={(ev) => { ev.preventDefault(); speichern.mutate(); }}>
+        <fieldset disabled={!darf} className="contents">
+          <Block titel="Vertrag">
+            <Raster>
+              <Auswahl label="Vertrag auf Filiale" value={f.branchId} leer={null} onChange={(v) => set('branchId', v)} optionen={(filialen.data ?? []).map((b) => [b.id, b.name] as const)} />
+              <Wert label="Einsatzbetrieb">{kundeName(ku)}</Wert>
+              <Wert label="MitarbeiterIn">
+                {kandName(k)}
+                {k.bewilligung && <span className="ml-2 text-muted">Bewilligung {k.bewilligung}{k.bewilligungBis ? ` bis ${fmtDatum(k.bewilligungBis)}` : ''}</span>}
+              </Wert>
+            </Raster>
+            {k.bewilligungBis && k.bewilligungBis < (f.endeVoraussichtlich || f.ab) && (
+              <p role="alert" className="mt-2 text-[13px] text-danger">Die Bewilligung läuft vor dem Einsatzende ab ({fmtDatum(k.bewilligungBis)}).</p>
+            )}
+          </Block>
+
+          <Block titel="Einsatz">
+            <Raster spalten={4}>
+              <Datum label="Einsatz ab" value={f.ab} onChange={(v) => set('ab', v)} />
+              <Text label="Zeit" value={f.abZeit} onChange={(v) => set('abZeit', v)} placeholder="07:00" maxLength={5} />
+              <Datum label="Voraussichtliches Ende" value={f.endeVoraussichtlich} onChange={(v) => set('endeVoraussichtlich', v)} />
+              <Auswahl label="Einsatzdauer" value={f.einsatzdauer} onChange={(v) => set('einsatzdauer', v as Entwurf['einsatzdauer'])} optionen={EINSATZ_DAUER} />
+              <Datum label="Kündigungsdatum" value={f.kuendigungAm} onChange={(v) => set('kuendigungAm', v)} />
+              <Text label="Austrittsgrund" value={f.austrittsgrund} onChange={(v) => set('austrittsgrund', v)} className="sm:col-span-2" />
+              <div>
+                <Text label="Einsatz als" value={f.einsatzAls} onChange={(v) => set('einsatzAls', v)} maxLength={120} liste="einsatz-berufe" />
+                <datalist id="einsatz-berufe">{(berufe.data ?? []).map((b) => <option key={b} value={b} />)}</datalist>
+              </div>
+              <Text label="UVG" value={f.uvg} onChange={(v) => set('uvg', v)} maxLength={60} hinweis="Versicherer / Code" />
+              <Text label="KTG" value={f.ktg} onChange={(v) => set('ktg', v)} maxLength={60} hinweis="Versicherer / Code" />
+              <Auswahl
+                label="Zuständige Person"
+                value={f.kontaktId ?? ''}
+                onChange={(v) => set('kontaktId', v || null)}
+                optionen={(kontakte.data ?? []).map((c) => [c.id, `${c.nachname} ${c.vorname}`.trim()] as const)}
+              />
+              <Text label="Melden bei" value={f.meldenBei} onChange={(v) => set('meldenBei', v)} />
+              <Auswahl label="Kostenstelle" value={f.kostenstelleId ?? ''} onChange={(v) => set('kostenstelleId', v || null)} optionen={(kst.data ?? []).map((c) => [c.id, c.bezeichnung] as const)} />
+              <Text label="PLZ" value={f.plz} onChange={(v) => set('plz', v)} maxLength={10} inputMode="numeric" />
+              <Text label="Arbeitsort" value={f.arbeitsort} onChange={(v) => set('arbeitsort', v)} maxLength={100} />
+              <Auswahl label="Kanton" value={f.kanton} onChange={(v) => set('kanton', v as Entwurf['kanton'])} optionen={KANTONE} />
+              <Text label="Arbeitszeit" value={f.arbeitszeit} onChange={(v) => set('arbeitszeit', v)} />
+              <Zahl label="Beschäftigungsgrad" einheit="%" min={1} max={100} value={f.beschaeftigungsgrad} onChange={(v) => set('beschaeftigungsgrad', v)} />
+            </Raster>
+          </Block>
+
+          <Block titel="GAV-Unterstellung">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-64 flex-1">
+                <Text label="GAV" value={f.gav} onChange={(v) => { set('gav', v); setMindest(null); }} maxLength={120} liste="einsatz-gavs" hinweis="Leer = kein GAV. GAV-Sätze kommen nur aus dem Regelwerk." />
+                <datalist id="einsatz-gavs">{(gavs.data ?? []).map((g) => <option key={g} value={g} />)}</datalist>
+              </div>
+              <Button onClick={() => void gavMindestlohn()}>GAV-Mindestlohn</Button>
+              <Button
+                onClick={() =>
+                  void ladeSaetze(f.gav, f.ab).then((a) => {
+                    set('kalkulation', { ...f.kalkulation, saetze: a.saetze, quellen: a.quellen });
+                    setMindest(`Sätze aus dem Regelwerk geladen (Stand ${fmtDatum(f.ab)}${f.gav ? `, GAV ${f.gav}` : ''}).`);
+                  })
+                }
+              >
+                Sätze aus Regelwerk laden
+              </Button>
+            </div>
+            {mindest && <p role="status" className="mt-2 text-[13px]">{mindest}</p>}
+          </Block>
+
+          <Block titel="Lohn-Kalkulation">
+            <KalkulationTabelle k={f.kalkulation} setK={(x) => set('kalkulation', x)} disabled={!darf} />
+          </Block>
+
+          <Block titel="Spesen / weitere Lohnarten">
+            <SpesenTabelle zeilen={f.spesen} onChange={(z) => set('spesen', z)} disabled={!darf} />
+          </Block>
+
+          <Block titel="BeraterIn">
+            <Raster spalten={4}>
+              <Berater value={f.beraterId} onChange={(v) => set('beraterId', v)} />
+              <Zahl label="Anteil" einheit="%" min={0} max={100} dezimal value={f.beraterAnteil} onChange={(v) => set('beraterAnteil', v)} />
+              {einsatz && <Auswahl label="Signatur" value={f.signatur} leer={null} onChange={(v) => set('signatur', v as Entwurf['signatur'])} optionen={SIGNATUR_STATUS} />}
+            </Raster>
+          </Block>
+
+          {!einsatz ? (
+            <Block titel="Dokumente">
+              <div className="flex flex-wrap gap-4">
+                {EINSATZ_DOKUMENTE.map((d) => (
+                  <JaNein key={d} label={d} value={dokumente.includes(d)} onChange={(v) => setDokumente((x) => (v ? [...x, d] : x.filter((y) => y !== d)))} />
+                ))}
+              </div>
+              <p className="mt-1 text-[12px] text-muted">Speichern erstellt den Einsatz und die gewählten Dokumente als PDF aus den Vorlagen.</p>
+            </Block>
+          ) : (
+            <div className="grid gap-2.5 px-1 sm:grid-cols-3">
+              <ErfassungMutation d={einsatz} />
+            </div>
+          )}
+        </fieldset>
+      </form>
+    </WorkArea>
+  );
+}
+
+/* ---------- Verleih History ---------- */
+
+type Bezug = 'kandidat' | 'kunde' | 'alle';
+
+export function VerleihHistory() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const { data: me } = useMe();
+  const darf = can(me, 'kandidat.schreiben');
+  const [bezug, setBezug] = useState<Bezug>(me?.prefs.aktiverKandidatId ? 'kandidat' : 'alle');
+  const filter = bezug === 'kandidat' ? `kandidat=${me?.prefs.aktiverKandidatId ?? ''}` : bezug === 'kunde' ? `kunde=${me?.prefs.aktiverKundeId ?? ''}` : '';
+  const aktivFehlt = (bezug === 'kandidat' && !me?.prefs.aktiverKandidatId) || (bezug === 'kunde' && !me?.prefs.aktiverKundeId);
+  const q = useQuery({ queryKey: ['einsaetze', filter], queryFn: () => api<EinsatzZeile[]>(`/einsaetze?${filter}`), enabled: !aktivFehlt });
+  const gewaehlt = params.get('einsatz');
+  const [druck, setDruck] = useState<EinsatzZeile | null>(null);
+  const [meldung, setMeldung] = useState<Meldung | null>(null);
+  const upload = useRef<HTMLInputElement>(null);
+  const [uploadFuer, setUploadFuer] = useState<EinsatzZeile | null>(null);
+
+  const waehlen = (id: string) => setParams((p) => { p.set('einsatz', id); return p; }, { replace: true });
+  const neuLaden = () => {
+    void qc.invalidateQueries({ queryKey: ['einsaetze'] });
+    void qc.invalidateQueries({ queryKey: ['dokumente'] });
+  };
+  const loeschen = useMutation({
+    mutationFn: (z: EinsatzZeile) => api(`/einsatz/${z.id}`, { method: 'DELETE' }),
+    onSuccess: () => { neuLaden(); setMeldung({ art: 'ok', text: 'Einsatz gelöscht.' }); },
+    onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
+  });
+  const hochladen = useMutation({
+    mutationFn: ({ z, datei }: { z: EinsatzZeile; datei: File }) => zusatzHochladen(z.id, datei),
+    onSuccess: (d) => { neuLaden(); setMeldung({ art: 'ok', text: `Zusatzdokument «${d.name}» gespeichert.` }); },
+    onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
+  });
+
+  const keineSchnittstelle = 'Keine Schnittstelle angebunden. Den Signaturstatus bitte unter «Bearbeiten» setzen.';
+  const spalten: Spalte<EinsatzZeile>[] = [
+    { key: 'von', label: 'Von', wert: (r) => r.von, anzeige: (r) => <span className="whitespace-nowrap tabular-nums">{fmtDatum(r.von)}</span> },
+    { key: 'bis', label: 'Bis', wert: (r) => r.bis, anzeige: (r) => <span className="whitespace-nowrap tabular-nums">{fmtDatum(r.bis) || 'offen'}</span> },
+    {
+      key: 'vertrag', label: 'Vertrag', wert: (r) => r.nr,
+      anzeige: (r) => (
+        <button type="button" className="text-accent underline-offset-2 hover:underline tabular-nums" onClick={() => waehlen(r.id)}>
+          {r.nr} · {r.einsatzAls}
+        </button>
+      ),
+    },
+    { key: 'name', label: 'Name', wert: (r) => r.name, anzeige: (r) => <NameLink art="kandidat" b={{ id: r.kandidatId, name: r.name }} /> },
+    { key: 'firma', label: 'Einsatzbetrieb', wert: (r) => r.firma, anzeige: (r) => <NameLink art="kunde" b={{ id: r.kundeId, name: r.firma }} /> },
+    { key: 'signatur', label: 'Signatur', wert: (r) => r.signatur },
+    { key: 'std', label: 'Std.', wert: (r) => r.stundenMa, rechts: true, anzeige: (r) => r.stundenMa.toFixed(2) },
+  ];
+  const aktionen = (r: EinsatzZeile) => (
+    <span className="flex">
+      <IconButton label="Unterschrift anfordern" title={keineSchnittstelle} disabled>
+        <FileSignature size={15} />
+      </IconButton>
+      <IconButton label={`Zusatzdokument hochladen zu Einsatz ${r.nr}`} disabled={!darf || hochladen.isPending} onClick={() => { setUploadFuer(r); upload.current?.click(); }}>
+        <Upload size={15} />
+      </IconButton>
+      <IconButton label={`Einsatz ${r.nr} bearbeiten`} onClick={() => navigate(`/verleih/neu?einsatz=${r.id}`)}>
+        <Pencil size={15} />
+      </IconButton>
+      <IconButton label={`Einsatz ${r.nr} drucken`} onClick={() => setDruck(r)}>
+        <Printer size={15} />
+      </IconButton>
+      <IconButton label={`Einsatz ${r.nr} löschen`} disabled={!darf || loeschen.isPending} onClick={() => window.confirm(`Einsatz ${r.nr} (${r.name}) löschen? Dokumente zum Einsatz werden mitgelöscht.`) && loeschen.mutate(r)}>
+        <Trash2 size={15} />
+      </IconButton>
+      <IconButton label="Rapport Scan" title="Keine Scan-Schnittstelle angebunden. Rapport als Zusatzdokument hochladen und Stunden unten erfassen." disabled>
+        <ScanLine size={15} />
+      </IconButton>
+    </span>
+  );
+
+  return (
+    <WorkArea teile={['Verleih']} ansicht="Verleih History" knoepfe={false} meldung={meldung}>
+      <div className="mb-2 flex flex-wrap items-center gap-3">
+        <Radios name="verleih-bezug" label="Einsätze von" wert={bezug} onChange={setBezug} optionen={[['kandidat', 'Aktiver Kandidat'], ['kunde', 'Aktiver Kunde'], ['alle', 'Alle']] as const} />
+        <Button className="ml-auto" disabled={!darf} onClick={() => navigate('/verleih/neu')}>Neuer Einsatz</Button>
+      </div>
+      {aktivFehlt ? (
+        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen {bezug === 'kandidat' ? 'Kandidaten' : 'Kunden'} wählen.</p>
+      ) : (
+        <DataTable titel="Einsätze" zeilen={q.data ?? []} spalten={spalten} aktionen={aktionen} laedt={q.isLoading} startSort={{ key: 'von', ab: true }} leer="Keine Einsätze" zeileAktiv={(r) => r.id === gewaehlt} />
+      )}
+      <input
+        ref={upload}
+        type="file"
+        accept="application/pdf,image/jpeg,image/png"
+        className="hidden"
+        onChange={(e) => {
+          const datei = e.target.files?.[0];
+          if (datei && uploadFuer) hochladen.mutate({ z: uploadFuer, datei });
+          e.target.value = '';
+        }}
+      />
+      {gewaehlt && <EinsatzDetail key={gewaehlt} id={gewaehlt} darf={darf} />}
+      <DruckDialog einsatz={druck} onClose={() => setDruck(null)} />
+    </WorkArea>
+  );
+}
+
+function EinsatzDetail({ id, darf }: { id: string; darf: boolean }) {
+  const qc = useQueryClient();
+  const r = useQuery({ queryKey: ['rapporte', id], queryFn: () => api<Rapport[]>(`/einsatz/${id}/rapporte`) });
+  const docs = useDokumente({ einsatz: id });
+  const [neu, setNeu] = useState({ datum: heute(), kommission: '', stundenMa: '', stundenKu: '' });
+  const [fehler, setFehler] = useState<string | null>(null);
+  const neuLaden = () => {
+    void qc.invalidateQueries({ queryKey: ['rapporte', id] });
+    void qc.invalidateQueries({ queryKey: ['einsaetze'] });
+  };
+  const erfassen = useMutation({
+    mutationFn: () => api(`/einsatz/${id}/rapporte`, { method: 'POST', body: { datum: neu.datum, kommission: neu.kommission, stundenMa: zahl(neu.stundenMa) ?? 0, stundenKu: zahl(neu.stundenKu) } }),
+    onSuccess: () => { setNeu({ ...neu, kommission: '', stundenMa: '', stundenKu: '' }); setFehler(null); neuLaden(); },
+    onError: (e) => setFehler(e.message),
+  });
+  const loeschen = useMutation({ mutationFn: (rid: string) => api(`/rapport/${rid}`, { method: 'DELETE' }), onSuccess: neuLaden });
+  const spalten: Spalte<Rapport>[] = [
+    { key: 'datum', label: 'Datum', wert: (x) => x.datum, anzeige: (x) => <span className="tabular-nums">{fmtDatum(x.datum)}</span> },
+    { key: 'kommission', label: 'Kommission', wert: (x) => x.kommission, className: 'w-full' },
+    { key: 'ma', label: 'Std. MA', wert: (x) => x.stundenMa, rechts: true, anzeige: (x) => x.stundenMa.toFixed(2) },
+    { key: 'ku', label: 'Std. KU', wert: (x) => x.stundenKu, rechts: true, anzeige: (x) => x.stundenKu.toFixed(2) },
+    { key: 'visum', label: 'Visum', wert: (x) => x.erfasstVisum },
+  ];
+  return (
+    <div className="mt-3 grid gap-x-3 lg:grid-cols-[3fr_2fr]">
+      <Block titel="Rapporte">
+        <DataTable
+          titel="Rapporte"
+          zeilen={r.data ?? []}
+          spalten={spalten}
+          laedt={r.isLoading}
+          startSort={{ key: 'datum', ab: true }}
+          leer="Keine Rapporte"
+          aktionen={(x) => (
+            <IconButton label={`Rapport ${fmtDatum(x.datum)} löschen`} disabled={!darf} onClick={() => window.confirm('Rapport löschen?') && loeschen.mutate(x.id)}>
+              <Trash2 size={15} />
+            </IconButton>
+          )}
+        />
+        {darf && (
+          <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); erfassen.mutate(); }}>
+            <Datum label="Woche ab" value={neu.datum} onChange={(v) => setNeu({ ...neu, datum: v })} />
+            <Text label="Kommission" value={neu.kommission} onChange={(v) => setNeu({ ...neu, kommission: v })} className="min-w-40 flex-1" />
+            <Text label="Std. MA" value={neu.stundenMa} onChange={(v) => setNeu({ ...neu, stundenMa: v })} inputMode="numeric" className="w-24" />
+            <Text label="Std. KU" value={neu.stundenKu} onChange={(v) => setNeu({ ...neu, stundenKu: v })} inputMode="numeric" className="w-24" hinweis="leer = wie MA" />
+            <Button type="submit" variant="primary" disabled={erfassen.isPending || !neu.stundenMa}>Rapport erfassen</Button>
+          </form>
+        )}
+        {fehler && <p role="alert" className="mt-1 text-[13px] text-danger">{fehler}</p>}
+      </Block>
+      <Block titel="Dokumente zum Einsatz">
+        <DokumentKurzliste zeilen={docs.data ?? []} laedt={docs.isLoading} />
+      </Block>
+    </div>
+  );
+}
+
+export function DokumentKurzliste({ zeilen, laedt }: { zeilen: { id: string; datum: string; typ: string; name: string }[]; laedt?: boolean }) {
+  if (laedt) return <p className="text-muted">Laden …</p>;
+  if (!zeilen.length) return <p className="py-3 text-center text-[13px] text-muted">Keine Dokumente</p>;
+  return (
+    <ul className="divide-y divide-line text-[13px]">
+      {zeilen.map((d) => (
+        <li key={d.id} className="flex items-center gap-2 py-1.5">
+          <span className="whitespace-nowrap text-muted tabular-nums">{fmtDatum(d.datum)}</span>
+          <span className="text-muted">{d.typ}</span>
+          <button type="button" className="min-w-0 flex-1 truncate text-left text-accent underline-offset-2 hover:underline" onClick={() => dokumentOeffnen(d.id)}>
+            {d.name}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DruckDialog({ einsatz, onClose }: { einsatz: EinsatzZeile | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const docs = useDokumente({ einsatz: einsatz?.id }, !!einsatz);
+  const [wahl, setWahl] = useState<EinsatzDokument[]>([]);
+  const [info, setInfo] = useState<string | null>(null);
+  const erstellen = useMutation({
+    mutationFn: () => api<{ dokumente: number; hinweise: string[] }>(`/einsatz/${einsatz!.id}/vertraege`, { method: 'POST', body: { dokumente: wahl } }),
+    onSuccess: (r) => {
+      setInfo([`${r.dokumente} Dokument(e) erstellt.`, ...r.hinweise].join(' '));
+      setWahl([]);
+      void qc.invalidateQueries({ queryKey: ['dokumente'] });
+      void qc.invalidateQueries({ queryKey: ['einsaetze'] });
+    },
+    onError: (e) => setInfo(e.message),
+  });
+  return (
+    <Dialog open={!!einsatz} onClose={() => { setInfo(null); onClose(); }} title={einsatz ? `Einsatz ${einsatz.nr} drucken` : ''} wide>
+      <p className="mb-2 text-[13px] text-muted">Dokument anklicken öffnet das PDF zum Drucken.</p>
+      <DokumentKurzliste zeilen={docs.data ?? []} laedt={docs.isLoading} />
+      <div className="mt-3 border-t border-line pt-3">
+        <p className="mb-1 text-[12px] font-semibold text-muted">Neu erstellen</p>
+        <div className="flex flex-wrap gap-4">
+          {EINSATZ_DOKUMENTE.map((d) => (
+            <JaNein key={d} label={d} value={wahl.includes(d)} onChange={(v) => setWahl((x) => (v ? [...x, d] : x.filter((y) => y !== d)))} />
+          ))}
+        </div>
+        <Button className="mt-2" variant="primary" disabled={!wahl.length || erstellen.isPending} onClick={() => erstellen.mutate()}>Erstellen</Button>
+        {info && <p role="status" className="mt-2 text-[13px]">{info}</p>}
+      </div>
+    </Dialog>
+  );
+}
+
+/* ---------- Vorschuss (nur Backoffice) ---------- */
+
+export function VorschussAnsicht() {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const kid = me?.prefs.aktiverKandidatId;
+  const kandidat = useDatensatz('kandidat', kid);
+  const darf = can(me, 'lohn.schreiben');
+  const q = useQuery({ queryKey: ['vorschuesse', kid], queryFn: () => api<Vorschuss[]>(`/vorschuesse?kandidat=${kid}`), enabled: !!kid && can(me, 'lohn.lesen') });
+  const einsaetze = useQuery({ queryKey: ['einsaetze', `kandidat=${kid}`], queryFn: () => api<EinsatzZeile[]>(`/einsaetze?kandidat=${kid}`), enabled: !!kid });
+  const leer = { datum: heute(), einsatzId: '', guthaben: '', auszahlung: '', art: VORSCHUSS_ARTEN[0] as (typeof VORSCHUSS_ARTEN)[number], spesen: '', bank: true, bemerkung: '' };
+  const [f, setF] = useState(leer);
+  const [meldung, setMeldung] = useState<Meldung | null>(null);
+  const erfassen = useMutation({
+    mutationFn: () =>
+      api<Vorschuss>('/vorschuesse', {
+        method: 'POST',
+        body: { kandidatId: kid, einsatzId: f.einsatzId || null, datum: f.datum, guthaben: zahl(f.guthaben), auszahlung: zahl(f.auszahlung) ?? 0, art: f.art, spesen: zahl(f.spesen), bank: f.bank, bemerkung: f.bemerkung },
+      }),
+    onSuccess: (v) => { setF(leer); setMeldung({ art: 'ok', text: `Vorschuss ${v.nr} erfasst.` }); void qc.invalidateQueries({ queryKey: ['vorschuesse'] }); },
+    onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
+  });
+  const loeschen = useMutation({ mutationFn: (id: string) => api(`/vorschuss/${id}`, { method: 'DELETE' }), onSuccess: () => void qc.invalidateQueries({ queryKey: ['vorschuesse'] }) });
+
+  const teile = kandidat.data ? [kandidat.data.nr, kandName(kandidat.data)] : ['Verleih'];
+  if (!can(me, 'lohn.lesen'))
+    return (
+      <WorkArea teile={teile} ansicht="Vorschuss" knoepfe={false}>
+        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Vorschüsse sind Lohndaten und nur für das Backoffice sichtbar.</p>
+      </WorkArea>
+    );
+  if (!kid)
+    return (
+      <WorkArea teile={teile} ansicht="Vorschuss" knoepfe={false}>
+        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen Kandidaten wählen.</p>
+      </WorkArea>
+    );
+  const spalten: Spalte<Vorschuss>[] = [
+    { key: 'datum', label: 'Datum', wert: (v) => v.datum, anzeige: (v) => <span className="tabular-nums">{fmtDatum(v.datum)}</span> },
+    { key: 'guthaben', label: 'Guthaben', wert: (v) => v.guthaben ?? 0, rechts: true, anzeige: (v) => chf(v.guthaben) },
+    { key: 'auszahlung', label: 'Auszahlung CHF', wert: (v) => v.auszahlung, rechts: true, anzeige: (v) => chf(v.auszahlung) },
+    { key: 'art', label: 'Art', wert: (v) => v.art },
+    { key: 'visum', label: 'Visum', wert: (v) => v.erfasstVisum },
+    { key: 'erfasst', label: 'Erfassungsdatum', wert: (v) => v.erfasstAm, anzeige: (v) => <span className="whitespace-nowrap tabular-nums">{fmtDatumZeit(v.erfasstAm)}</span> },
+    { key: 'spesen', label: 'Spesen', wert: (v) => v.spesen ?? 0, rechts: true, anzeige: (v) => chf(v.spesen) },
+    { key: 'bank', label: 'Bank', wert: (v) => (v.bank ? 'Ja' : 'Nein') },
+  ];
+  return (
+    <WorkArea teile={teile} ansicht="Vorschuss" knoepfe={false} meldung={meldung}>
+      <DataTable
+        titel="Vorschüsse"
+        zeilen={q.data ?? []}
+        spalten={spalten}
+        laedt={q.isLoading}
+        startSort={{ key: 'datum', ab: true }}
+        leer="Keine Vorschüsse"
+        aktionen={(v) => (
+          <IconButton label={`Vorschuss ${v.nr} löschen`} disabled={!darf} onClick={() => window.confirm('Vorschuss löschen?') && loeschen.mutate(v.id)}>
+            <Trash2 size={15} />
+          </IconButton>
+        )}
+      />
+      {darf && (
+        <Block titel="Vorschuss erfassen" className="mt-3">
+          <form onSubmit={(e) => { e.preventDefault(); erfassen.mutate(); }}>
+            <Raster spalten={4}>
+              <Datum label="Datum" value={f.datum} onChange={(v) => setF({ ...f, datum: v })} />
+              <Auswahl label="Einsatz" value={f.einsatzId} onChange={(v) => setF({ ...f, einsatzId: v })} optionen={(einsaetze.data ?? []).map((e) => [e.id, `${e.nr} · ${e.firma}`] as const)} />
+              <Text label="Guthaben (CHF)" value={f.guthaben} onChange={(v) => setF({ ...f, guthaben: v })} inputMode="numeric" hinweis="laut Lohnbuchhaltung" />
+              <Text label="Auszahlung (CHF)" value={f.auszahlung} onChange={(v) => setF({ ...f, auszahlung: v })} inputMode="numeric" />
+              <Auswahl label="Art" value={f.art} leer={null} onChange={(v) => setF({ ...f, art: v as typeof f.art })} optionen={VORSCHUSS_ARTEN} />
+              <Text label="Spesen (CHF)" value={f.spesen} onChange={(v) => setF({ ...f, spesen: v })} inputMode="numeric" />
+              <JaNein label="Auszahlung per Bank" value={f.bank} onChange={(v) => setF({ ...f, bank: v })} />
+              <Mehrzeilig label="Bemerkung" value={f.bemerkung} onChange={(v) => setF({ ...f, bemerkung: v })} zeilen={2} maxLength={500} className="sm:col-span-2 lg:col-span-4" />
+            </Raster>
+            {zahl(f.guthaben) !== null && zahl(f.auszahlung) !== null && zahl(f.auszahlung)! > zahl(f.guthaben)! && (
+              <p role="alert" className="mt-2 text-[13px] text-danger">Die Auszahlung ist höher als das Guthaben.</p>
+            )}
+            <Button type="submit" variant="primary" className="mt-3" disabled={erfassen.isPending || !zahl(f.auszahlung)}>Vorschuss erfassen</Button>
+          </form>
+        </Block>
+      )}
+    </WorkArea>
+  );
+}
+
+/* ---------- Startseite «Verleih»: laufende Einsätze ---------- */
+
+export function StartVerleih() {
+  const q = useQuery({ queryKey: ['einsaetze', 'laufend=1'], queryFn: () => api<EinsatzZeile[]>('/einsaetze?laufend=1') });
+  const navigate = useNavigate();
+  const spalten: Spalte<EinsatzZeile>[] = [
+    {
+      key: 'nr', label: 'Nummer', wert: (r) => r.nr, rechts: true,
+      anzeige: (r) => <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => navigate(`/verleih/history?einsatz=${r.id}`)}>{r.nr}</button>,
+    },
+    { key: 'firma', label: 'Firma', wert: (r) => r.firma, anzeige: (r) => <NameLink art="kunde" b={{ id: r.kundeId, name: r.firma }} /> },
+    { key: 'name', label: 'Name', wert: (r) => r.name, anzeige: (r) => <NameLink art="kandidat" b={{ id: r.kandidatId, name: r.name }} /> },
+    { key: 'gav', label: 'GAV', wert: (r) => r.gav, className: 'max-w-40 truncate' },
+    { key: 'von', label: 'Von', wert: (r) => r.von, anzeige: (r) => <span className="whitespace-nowrap tabular-nums">{fmtDatum(r.von)}</span> },
+    { key: 'bis', label: 'Bis', wert: (r) => r.bis, anzeige: (r) => <span className="whitespace-nowrap tabular-nums">{fmtDatum(r.bis)}</span> },
+    { key: 'lohn', label: 'Lohn', wert: (r) => r.lohn ?? 0, rechts: true, anzeige: (r) => chf(r.lohn) },
+    { key: 'tarif', label: 'Tarif', wert: (r) => r.tarif ?? 0, rechts: true, anzeige: (r) => chf(r.tarif) },
+    { key: 'marge', label: 'Marge', wert: (r) => r.marge ?? 0, rechts: true, anzeige: (r) => <span className={cn(r.marge !== null && r.marge < 0 && 'text-danger')}>{chf(r.marge)}</span> },
+    { key: 'fkt', label: 'Fkt', wert: (r) => r.faktor ?? 0, rechts: true, anzeige: (r) => (r.faktor === null ? '' : r.faktor.toFixed(3)) },
+    { key: 'sma', label: 'Std.Ma', wert: (r) => r.stundenMa, rechts: true, anzeige: (r) => r.stundenMa.toFixed(2) },
+    { key: 'sku', label: 'Std.Ku', wert: (r) => r.stundenKu, rechts: true, anzeige: (r) => r.stundenKu.toFixed(2) },
+    { key: 'bw', label: 'Bw', wert: (r) => r.bewilligung },
+    { key: 'vis', label: 'Vis', wert: (r) => r.visum },
+    {
+      key: 'ech', label: 'Ech', wert: (r) => r.bewilligungBis,
+      anzeige: (r) => <span className={cn('whitespace-nowrap tabular-nums', r.bewilligungBis && r.bewilligungBis < (r.bis || '9999') && 'font-semibold text-danger')} title="Ablauf der Bewilligung">{fmtDatum(r.bewilligungBis)}</span>,
+    },
+  ];
+  return (
+    <>
+      <DataTable titel="Laufende Einsätze" zeilen={q.data ?? []} spalten={spalten} laedt={q.isLoading} startSort={{ key: 'von', ab: true }} leer="Keine laufenden Einsätze" />
+      {q.isError && <p role="alert" className="mt-2 text-danger">{q.error.message}</p>}
+    </>
+  );
+}

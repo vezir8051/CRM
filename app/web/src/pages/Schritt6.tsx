@@ -122,8 +122,10 @@ export function DatenfreigabeBackoffice() {
   const zeilen = alle
     .filter((z) => (!filiale || z.branchId === filiale) && (!kandidat || z.kandidatId === kandidat) && (!kunde || z.kundeId === kunde))
     .map((z) => ({ ...z, id: z.rapportId }));
-  const gewaehlt = zeilen.filter((z) => auswahl.has(z.id));
-  const alleGewaehlt = zeilen.length > 0 && gewaehlt.length === zeilen.length;
+  // Rapporte mit Lohnsperre (Kandidat › Lohnparameter) lassen sich nicht wählen
+  const waehlbar = zeilen.filter((z) => !z.lohnsperre);
+  const gewaehlt = waehlbar.filter((z) => auswahl.has(z.id));
+  const alleGewaehlt = waehlbar.length > 0 && gewaehlt.length === waehlbar.length;
 
   const freigeben = useMutation({
     mutationFn: () => api<FreigabeErgebnis>('/datenfreigabe', { method: 'POST', body: { rapportIds: gewaehlt.map((z) => z.id) } }),
@@ -141,11 +143,11 @@ export function DatenfreigabeBackoffice() {
   const spalten: Spalte<(typeof zeilen)[number]>[] = [
     {
       key: 'wahl', label: '', wert: (r) => (auswahl.has(r.id) ? 1 : 0), className: 'w-8',
-      anzeige: (r) => <input type="checkbox" className="accent-[var(--accent)]" aria-label={`Rapport ${r.nr} vom ${fmtDatum(r.datum)} wählen`} checked={auswahl.has(r.id)} onChange={() => umschalten(r.id)} />,
+      anzeige: (r) => <input type="checkbox" className="accent-[var(--accent)]" aria-label={`Rapport ${r.nr} vom ${fmtDatum(r.datum)} wählen`} checked={auswahl.has(r.id) && !r.lohnsperre} disabled={r.lohnsperre} title={r.lohnsperre ? 'Lohnsperre: keine Freigabe' : undefined} onChange={() => umschalten(r.id)} />,
     },
     { key: 'nr', label: 'Nummer', wert: (r) => r.nr, anzeige: (r) => <span className="tabular-nums">{r.nr}</span> },
     { key: 'datum', label: 'Datum', wert: (r) => r.datum, anzeige: (r) => <span className="whitespace-nowrap tabular-nums">{fmtDatum(r.datum)}</span> },
-    { key: 'ma', label: 'Mitarbeiter', wert: (r) => r.mitarbeiter, anzeige: (r) => <NameLink art="kandidat" b={{ id: r.kandidatId, name: r.mitarbeiter }} /> },
+    { key: 'ma', label: 'Mitarbeiter', wert: (r) => r.mitarbeiter, anzeige: (r) => <><NameLink art="kandidat" b={{ id: r.kandidatId, name: r.mitarbeiter }} />{r.lohnsperre && <span className="ml-2 rounded-full bg-warn-bg px-1.5 text-[11px] text-warn-fg">Lohnsperre</span>}</> },
     { key: 'stdMa', label: 'Stunden', wert: (r) => r.stundenMa, rechts: true, anzeige: (r) => <Betrag x={r.stundenMa} /> },
     { key: 'kunde', label: 'Kunde', wert: (r) => r.kunde, anzeige: (r) => <NameLink art="kunde" b={{ id: r.kundeId, name: r.kunde }} /> },
     { key: 'stdKu', label: 'Stunden', wert: (r) => r.stundenKu, rechts: true, anzeige: (r) => <Betrag x={r.stundenKu} /> },
@@ -167,8 +169,8 @@ export function DatenfreigabeBackoffice() {
           </div>
           <div className="mb-2 flex flex-wrap items-center gap-3 text-[13px]">
             <label className="flex items-center gap-1.5">
-              <input type="checkbox" className="accent-[var(--accent)]" checked={alleGewaehlt} disabled={zeilen.length === 0} onChange={() => setAuswahl(alleGewaehlt ? new Set() : new Set(zeilen.map((z) => z.id)))} />
-              Alle {zeilen.length} Rapporte wählen
+              <input type="checkbox" className="accent-[var(--accent)]" checked={alleGewaehlt} disabled={waehlbar.length === 0} onChange={() => setAuswahl(alleGewaehlt ? new Set() : new Set(waehlbar.map((z) => z.id)))} />
+              Alle {waehlbar.length} Rapporte wählen
             </label>
             <span className="text-muted">
               {gewaehlt.length} gewählt{gewaehlt.length > 0 && <>, Netto <span className="tabular-nums">CHF {chf(summe)}</span></>}

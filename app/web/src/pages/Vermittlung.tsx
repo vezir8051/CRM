@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { useDatensatz, useKontakte } from '@/lib/daten';
 import { fmtDatum, heute } from '@/lib/format';
 import { useVerlassenWarnen } from '@/lib/entwurf';
+import { useTeilDaten } from '@/lib/teil';
 import { can, useMe } from '@/lib/session';
 import { chf, useBezugFilter, useDokumente, useFilialen, zahl } from '@/lib/schritt5';
 import { Button, Dialog, IconButton } from '@/components/ui';
@@ -132,6 +133,8 @@ function FestForm({ fest, meldung, setMeldung }: { fest: Festvermittlung | null;
   const kunde = useDatensatz('kunde', fest ? fest.kundeId : me?.prefs.aktiverKundeId);
   const kontakte = useKontakte(kunde.data?.id);
   const filialen = useFilialen();
+  // Kunde › Konditionen «Vermittlung sperren»: keine neue Festvermittlung
+  const gesperrt = useTeilDaten('kunde', kunde.data?.id, 'konditionen', !fest)?.vermittlungGesperrt === true && !fest;
   const [f, setF] = useState<Entwurf | null>(fest ? { ...fest } : null);
   const [dirty, setDirty] = useState(false);
   useVerlassenWarnen(dirty);
@@ -192,7 +195,7 @@ function FestForm({ fest, meldung, setMeldung }: { fest: Festvermittlung | null;
       teile={teile}
       ansicht={fest ? 'Festvermittlung bearbeiten' : 'Festvermittlung - Neu'}
       meldung={meldung}
-      aktionen={{ neu: fest ? () => navigate('/vermittlung/neu') : undefined, speichern: darf ? () => speichern.mutate() : undefined, dirty: dirty || !fest, busy: speichern.isPending }}
+      aktionen={{ neu: fest ? () => navigate('/vermittlung/neu') : undefined, speichern: darf && !gesperrt ? () => speichern.mutate() : undefined, dirty: dirty || !fest, busy: speichern.isPending }}
     >
       <form onSubmit={(e) => { e.preventDefault(); speichern.mutate(); }}>
         <fieldset disabled={!darf} className="contents">
@@ -204,6 +207,7 @@ function FestForm({ fest, meldung, setMeldung }: { fest: Festvermittlung | null;
               <Wert label="Kandidat">{`${k.nachname} ${k.vorname}`}</Wert>
             </Raster>
             {!fest && <p className="mt-2 text-[12px] text-muted">Andere Firma oder anderer Kandidat: links in der Liste anklicken, die Angaben werden übernommen.</p>}
+            {gesperrt && <p role="alert" className="mt-2 text-[13px] text-danger">Dieser Kunde ist für die Vermittlung gesperrt (Kunde › Konditionen). Eine neue Festvermittlung kann nicht gespeichert werden.</p>}
           </Block>
           <Block titel="Adressierung">
             <Raster spalten={3}>

@@ -8,7 +8,7 @@ import {
   type Benutzer, type HistoryZeile, type Kandidat, type KandidatBeruf, type KandidatVorschau, type KontaktZeile, type Kunde, type KundeVorschau,
 } from '@crm/shared';
 import { authDb, withCtx, type Tx } from '../db/client';
-import { activity, appUser, auditLog, branch, candidate, candidateBeruf, candidateFoto, contact, counter, customer, membership, tenant } from '../db/schema';
+import { activity, appUser, auditLog, branch, candidate, candidateBeruf, candidateFoto, candidateTeil, contact, counter, customer, customerTeil, membership, tenant } from '../db/schema';
 import type { Auth } from '../auth/session';
 import { auditNew, ctxOf, heute, IdParam, need, Problem } from '../http';
 import { entschluesseln, verschluesseln } from '../krypto';
@@ -37,6 +37,14 @@ export async function loeschen(tx: Tx, a: Auth, tabelle: PgTable & { id: PgColum
   if (!r.length) throw new Problem(404, `${name} nicht gefunden`);
   await protokoll(tx, a, 'loeschen', getTableName(tabelle), id);
   return { ok: true };
+}
+
+/** Sperre aus einer Unteransicht lesen: Kunde › Konditionen (Verleih, Vermittlung), Kandidat › Lohnparameter (Lohn, Vorschuss) */
+export async function gesperrt(tx: Tx, art: 'kunde' | 'kandidat', id: string, feld: 'verleihGesperrt' | 'vermittlungGesperrt' | 'lohnsperre' | 'vorschusssperre') {
+  const [t] = art === 'kunde'
+    ? await tx.select({ d: customerTeil.daten }).from(customerTeil).where(and(eq(customerTeil.customerId, id), eq(customerTeil.teil, 'konditionen')))
+    : await tx.select({ d: candidateTeil.daten }).from(candidateTeil).where(and(eq(candidateTeil.candidateId, id), eq(candidateTeil.teil, 'lohnparameter')));
+  return t?.d[feld] === true;
 }
 
 /** Löschkonzept: Standardfrist ab heute, wenn der Mandant eine Frist in Monaten festgelegt hat (sonst leer) */

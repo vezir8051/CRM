@@ -643,7 +643,7 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
           'word/document.xml': strToU8(
             `<w:document ${W}><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Guten Tag {{kandi</w:t></w:r><w:proofErr w:type="x"/><w:r><w:t>dat.vor</w:t></w:r><w:r><w:t xml:space="preserve">name}} {{ Kandidat.Nachname }}!</w:t></w:r></w:p><w:p><w:r><w:t>{{gibt.esnicht}} A &amp; B</w:t></w:r></w:p></w:body></w:document>`,
           ),
-          'word/header1.xml': strToU8(`<w:hdr ${W}><w:p><w:r><w:t>{{filiale.name}}</w:t></w:r></w:p></w:hdr>`),
+          'word/header1.xml': strToU8(`<w:hdr ${W}><w:p><w:r><w:t>{{filiale.name}} | {{firma.name}}</w:t></w:r></w:p></w:hdr>`),
           'word/media/logo.png': logo,
           ...extra,
         }),
@@ -669,7 +669,7 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
     const text = docxText(datei.rawPayload);
     expect(text).toMatch(/Guten Tag Eva <&> \S+!/);
     expect(text).toContain('{{gibt.esnicht}} A & B');
-    expect(text).toMatch(/^(Zürich|Bern)/);
+    expect(text).toMatch(/^(Zürich|Bern) \| Muster Personal AG \(Test\)/);
     const teile = unzipSync(datei.rawPayload);
     expect(Buffer.from(teile['word/media/logo.png']!)).toEqual(logo);
     expect(strFromU8(teile['word/document.xml']!)).toContain('<w:b/>');
@@ -760,6 +760,38 @@ describe('Schritt 6: Datenfreigabe, Statistik, Mahnwesen', () => {
     await db.end();
     expect(lp.rows[0].n).toBe(2);
     expect(fp.rows[0].n).toBe(2);
+  });
+
+  it('Sperren blockieren: Verleih und Vermittlung (Kunde), Vorschuss und Lohn (Kandidat)', async () => {
+    const sme = (await login('sme@example.com')).cookie;
+    const z = ((await get(sme, '/api/datenfreigabe')).json() as FreigabeZeile[]).find((x) => !x.lohnsperre)!;
+    const setze = async (art: 'kunde' | 'kandidat', id: string, teil: string, felder: Record<string, boolean>) => {
+      const t = (await get(sme, `/api/${art}/${id}/teil/${teil}`)).json() as { audit: { mutiertAm: string } | null };
+      expect((await app.inject({ method: 'PATCH', url: `/api/${art}/${id}/teil/${teil}`, headers: { ...H, cookie: sme }, payload: { stand: t.audit?.mutiertAm ?? null, felder } })).statusCode).toBe(200);
+    };
+    const einsatz = { branchId: z.branchId, kandidatId: z.kandidatId, kundeId: z.kundeId, ab: '2027-01-04', einsatzAls: 'Sperre (Test)', kalkulation: { basislohn: 30, tarif: 52, saetze: {}, quellen: {} } };
+    const fest = { branchId: z.branchId, datum: '2027-01-04', kundeId: z.kundeId, kandidatId: z.kandidatId, stellenantrittAls: 'Sperre (Test)', honorar: [{ anzahl: 12, ansatz: 5000, prozent: 10 }] };
+    const vorschuss = { kandidatId: z.kandidatId, datum: '2027-01-04', auszahlung: 100, art: 'Lohnvorschuss' };
+
+    await setze('kunde', z.kundeId, 'konditionen', { verleihGesperrt: true, vermittlungGesperrt: true });
+    const e = await post(sme, '/api/einsaetze', einsatz);
+    expect(e.statusCode).toBe(409);
+    expect(e.json().title).toContain('Verleih gesperrt');
+    expect((await post(sme, '/api/festvermittlungen', fest)).statusCode).toBe(409);
+    await setze('kunde', z.kundeId, 'konditionen', { verleihGesperrt: false, vermittlungGesperrt: false });
+    expect((await post(sme, '/api/einsaetze', einsatz)).statusCode).toBe(200);
+    expect((await post(sme, '/api/festvermittlungen', fest)).statusCode).toBe(200);
+
+    await setze('kandidat', z.kandidatId, 'lohnparameter', { vorschusssperre: true, lohnsperre: true });
+    expect((await post(sme, '/api/vorschuesse', vorschuss)).statusCode).toBe(409);
+    const offen = (await get(sme, '/api/datenfreigabe')).json() as FreigabeZeile[];
+    expect(offen.filter((x) => x.kandidatId === z.kandidatId).every((x) => x.lohnsperre)).toBe(true);
+    const f = await post(sme, '/api/datenfreigabe', { rapportIds: [z.rapportId] });
+    expect(f.statusCode).toBe(409);
+    expect(f.json().title).toBe('Lohnsperre');
+    await setze('kandidat', z.kandidatId, 'lohnparameter', { vorschusssperre: false, lohnsperre: false });
+    expect((await post(sme, '/api/vorschuesse', vorschuss)).statusCode).toBe(200);
+    expect((await post(sme, '/api/datenfreigabe', { rapportIds: [z.rapportId] })).statusCode).toBe(200);
   });
 
   it('Statistik: Liste pro Bereich, Auswertung, Export PDF/Excel/Word mit Protokoll', async () => {

@@ -27,6 +27,8 @@ export interface FreigabeZeile {
   diff: number;
   /** Fakturabetrag netto exkl. MwSt. = Std. KU × Tarif (leer, wenn kein Tarif) */
   netto: number | null;
+  /** Kandidat › Lohnparameter «Lohnsperre»: der Rapport kann nicht freigegeben werden */
+  lohnsperre: boolean;
 }
 
 export const FreigabeInput = z.strictObject({ rapportIds: z.array(z.uuid()).min(1, 'Bitte mindestens einen Rapport wählen').max(500) });

@@ -134,6 +134,13 @@
       "when": 1797894114127,
       "tag": "0018_pruefung_rechte",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797897075625,
+      "tag": "0019_firma_platzhalter",
+      "breakpoints": true
     }
   ]
 }

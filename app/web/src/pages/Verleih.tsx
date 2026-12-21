@@ -12,6 +12,7 @@ import { api } from '@/lib/api';
 import { kandName, kundeName, useDatensatz, useKontakte } from '@/lib/daten';
 import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { useVerlassenWarnen } from '@/lib/entwurf';
+import { useTeilDaten } from '@/lib/teil';
 import { can, useMe, useSetPrefs } from '@/lib/session';
 import { chf, dokumentOeffnen, useBezugFilter, useDokumente, useFilialen, zahl, zusatzHochladen } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
@@ -260,6 +261,8 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
   const filialen = useFilialen();
   const berufe = useBerufe();
   const gavs = useQuery({ queryKey: ['gavs'], queryFn: () => api<string[]>('/gavs') });
+  // Kunde › Konditionen «Verleih sperren»: kein neuer Einsatz
+  const gesperrt = useTeilDaten('kunde', kunde.data?.id, 'konditionen', !einsatz)?.verleihGesperrt === true && !einsatz;
   // «Neu» aus einem Einsatz: dessen Angaben als Vorlage (Folgeeinsatz), ohne Kündigung und Signatur
   const ort = useLocation();
   const vorlage = einsatz ? null : ((ort.state as { vorlage?: Einsatz } | null)?.vorlage ?? null);
@@ -396,7 +399,7 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
       aktionen={{
         // MitarbeiterIn und Einsatzbetrieb des Einsatzes werden aktiv, die Angaben gehen ins neue Formular
         neu: einsatz ? () => void setPrefs.mutateAsync({ aktiverKandidatId: einsatz.kandidatId, aktiverKundeId: einsatz.kundeId }).then(() => navigate('/verleih/neu', { state: { vorlage: einsatz } })) : undefined,
-        speichern: darf ? () => speichern.mutate() : undefined,
+        speichern: darf && !gesperrt ? () => speichern.mutate() : undefined,
         dirty: dirty || !einsatz,
         busy: speichern.isPending,
       }}
@@ -413,6 +416,7 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
               </Wert>
             </Raster>
             {!einsatz && <p className="mt-2 text-[12px] text-muted">Andere Firma oder MitarbeiterIn: links in der Liste anklicken, die Angaben werden übernommen.</p>}
+            {gesperrt && <p role="alert" className="mt-2 text-[13px] text-danger">Dieser Kunde ist für den Verleih gesperrt (Kunde › Konditionen). Ein neuer Einsatz kann nicht gespeichert werden.</p>}
             {k.bewilligungBis && k.bewilligungBis < (f.endeVoraussichtlich || f.ab) && (
               <p role="alert" className="mt-2 text-[13px] text-danger">Die Bewilligung läuft vor dem Einsatzende ab ({fmtDatum(k.bewilligungBis)}).</p>
             )}
@@ -772,6 +776,8 @@ export function VorschussAnsicht() {
   const einziger = einsaetze.data?.length === 1 ? einsaetze.data[0]!.id : '';
   useEffect(() => setF((x) => ({ ...x, einsatzId: einziger })), [kid, einziger]);
   const [meldung, setMeldung] = useState<Meldung | null>(null);
+  // Kandidat › Lohnparameter «Vorschusssperre»: kein neuer Vorschuss
+  const sperre = useTeilDaten('kandidat', kid, 'lohnparameter', can(me, 'lohn.lesen'))?.vorschusssperre === true;
   const erfassen = useMutation({
     mutationFn: () =>
       api<Vorschuss>('/vorschuesse', {
@@ -837,7 +843,8 @@ export function VorschussAnsicht() {
             {zahl(f.guthaben) !== null && zahl(f.auszahlung) !== null && zahl(f.auszahlung)! > zahl(f.guthaben)! && (
               <p role="alert" className="mt-2 text-[13px] text-danger">Die Auszahlung ist höher als das Guthaben.</p>
             )}
-            <Button type="submit" variant="primary" className="mt-3" disabled={erfassen.isPending || !zahl(f.auszahlung)}>Vorschuss erfassen</Button>
+            {sperre && <p role="alert" className="mt-2 text-[13px] text-danger">Vorschusssperre gesetzt (Kandidat › Lohnparameter). Ein neuer Vorschuss kann nicht erfasst werden.</p>}
+            <Button type="submit" variant="primary" className="mt-3" disabled={erfassen.isPending || sperre || !zahl(f.auszahlung)}>Vorschuss erfassen</Button>
           </form>
         </Block>
       )}

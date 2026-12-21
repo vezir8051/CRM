@@ -27,6 +27,7 @@ async function freigabeZeilen(tx: Tx, wo: SQL | undefined) {
       nachname: candidate.nachname, vorname: candidate.vorname, stundenMa: rapport.stundenMa, kundeId: customer.id, kunde: customer.firma,
       stundenKu: rapport.stundenKu, kalkulation: einsatz.kalkulation, einsatzId: einsatz.id, einsatzAls: einsatz.einsatzAls,
       test: sql<boolean>`${candidate.isTest} OR ${customer.isTest}`,
+      lohnsperre: sql<boolean>`coalesce((SELECT (t.daten->>'lohnsperre')::boolean FROM candidate_teil t WHERE t.candidate_id = ${candidate.id} AND t.teil = 'lohnparameter'), false)`,
     })
     .from(rapport)
     .innerJoin(einsatz, eq(einsatz.id, rapport.einsatzId))
@@ -40,7 +41,7 @@ async function freigabeZeilen(tx: Tx, wo: SQL | undefined) {
     const zeile: FreigabeZeile = {
       rapportId: r.rapportId, nr: r.nr, datum: r.datum, branchId: r.branchId, filiale: r.filiale, kandidatId: r.kandidatId,
       mitarbeiter: `${r.nachname} ${r.vorname}`.trim(), stundenMa: r.stundenMa, kundeId: r.kundeId, kunde: r.kunde, stundenKu: r.stundenKu,
-      diff: r2(r.stundenMa - r.stundenKu), netto: tarif === null ? null : r2(r.stundenKu * tarif),
+      diff: r2(r.stundenMa - r.stundenKu), netto: tarif === null ? null : r2(r.stundenKu * tarif), lohnsperre: r.lohnsperre,
     };
     return { zeile, kalkulation: r.kalkulation as Kalkulation, einsatzId: r.einsatzId, einsatzAls: r.einsatzAls, test: r.test };
   });
@@ -58,6 +59,8 @@ async function freigeben(tx: Tx, a: Auth, ids: string[]): Promise<FreigabeErgebn
   const rows = await freigabeZeilen(tx, inArray(rapport.id, eindeutig));
   if (rows.length !== eindeutig.length)
     throw new Problem(409, 'Rapporte nicht mehr offen', 'Einige Rapporte sind schon freigegeben oder nicht sichtbar. Bitte die Liste neu laden.');
+  const sperre = [...new Set(rows.filter((r) => r.zeile.lohnsperre).map((r) => r.zeile.mitarbeiter))];
+  if (sperre.length) throw new Problem(409, 'Lohnsperre', `Keine Freigabe an den Lohn für: ${sperre.join(', ')}. Bitte diese Rapporte abwählen oder die Sperre unter Kandidat › Lohnparameter aufheben.`);
   const ergebnis: FreigabeErgebnis = { freigaben: [], rapporte: 0, lohnpositionen: 0, fakturapositionen: 0 };
   const proFiliale = new Map<string, typeof rows>();
   for (const r of rows) proFiliale.set(r.zeile.branchId, [...(proFiliale.get(r.zeile.branchId) ?? []), r]);

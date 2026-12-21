@@ -371,19 +371,19 @@ export type VorlageFuer = (typeof VORLAGE_FUER)[number];
 export const VORLAGE_TYPEN = [...EINSATZ_DOKUMENTE, ...FEST_DOKUMENTE, 'Brief', 'Bestätigung', 'Sonstiges'] as const;
 export const VORLAGE_SPRACHEN = ['Deutsch', 'Französisch', 'Italienisch', 'Englisch'] as const;
 
-/** Platzhalter pro Bezug: {{schluessel}} im Vorlagentext */
+/** Platzhalter pro Bezug: {{schluessel}} im Vorlagentext. firma.name = Name der eigenen Firma (Mandant) */
 export const PLATZHALTER: Record<VorlageFuer, string[]> = {
-  kandidat: ['heute', 'kandidat.anrede', 'kandidat.vorname', 'kandidat.nachname', 'kandidat.adresse', 'kandidat.plzort', 'berater.name', 'filiale.name'],
-  kunde: ['heute', 'kunde.firma', 'kunde.adresse', 'kunde.plzort', 'berater.name', 'filiale.name'],
-  kontakt: ['heute', 'kontakt.anrede', 'kontakt.vorname', 'kontakt.nachname', 'kunde.firma', 'kunde.adresse', 'kunde.plzort', 'berater.name', 'filiale.name'],
+  kandidat: ['heute', 'kandidat.anrede', 'kandidat.vorname', 'kandidat.nachname', 'kandidat.adresse', 'kandidat.plzort', 'berater.name', 'filiale.name', 'firma.name'],
+  kunde: ['heute', 'kunde.firma', 'kunde.adresse', 'kunde.plzort', 'berater.name', 'filiale.name', 'firma.name'],
+  kontakt: ['heute', 'kontakt.anrede', 'kontakt.vorname', 'kontakt.nachname', 'kunde.firma', 'kunde.adresse', 'kunde.plzort', 'berater.name', 'filiale.name', 'firma.name'],
   einsatz: [
     'heute', 'kandidat.anrede', 'kandidat.vorname', 'kandidat.nachname', 'kandidat.adresse', 'kandidat.plzort', 'kunde.firma', 'kunde.adresse', 'kunde.plzort',
     'einsatz.nr', 'einsatz.ab', 'einsatz.ende', 'einsatz.als', 'einsatz.arbeitsort', 'einsatz.arbeitszeit', 'einsatz.gav', 'einsatz.basislohn', 'einsatz.ferien',
-    'einsatz.feiertag', 'einsatz.dreizehnter', 'einsatz.bruttolohn', 'einsatz.tarif', 'einsatz.meldenBei', 'kontakt.name', 'berater.name', 'filiale.name',
+    'einsatz.feiertag', 'einsatz.dreizehnter', 'einsatz.bruttolohn', 'einsatz.tarif', 'einsatz.meldenBei', 'kontakt.name', 'berater.name', 'filiale.name', 'firma.name',
   ],
   festvermittlung: [
     'heute', 'kandidat.vorname', 'kandidat.nachname', 'kunde.firma', 'kunde.adresse', 'fest.fakturaadresse', 'fest.nr', 'fest.stellenantritt', 'fest.als',
-    'fest.jahresgehalt', 'fest.honorar', 'fest.zusatzkosten', 'fest.total', 'fest.garantie', 'berater.name', 'filiale.name',
+    'fest.jahresgehalt', 'fest.honorar', 'fest.zusatzkosten', 'fest.total', 'fest.garantie', 'berater.name', 'filiale.name', 'firma.name',
   ],
 };
 

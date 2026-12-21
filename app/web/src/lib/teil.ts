@@ -9,6 +9,11 @@ import { geaenderteFelder, pruefe, speicherFehler, useEntwurf } from './entwurf'
 
 export type Daten = Record<string, unknown>;
 
+/** Angaben einer Unteransicht nur lesen, z.B. für eine Sperre (gleicher Zwischenspeicher wie die Ansicht selbst) */
+export function useTeilDaten(art: 'kandidat' | 'kunde', id: string | null | undefined, teil: string, aktiv = true) {
+  return useQuery({ queryKey: ['teil', art, id, teil], queryFn: () => api<Teil>(`/${art}/${id}/teil/${teil}`), enabled: aktiv && !!id, retry: false }).data?.daten;
+}
+
 export function useTeil(art: 'kandidat' | 'kunde', id: string, teil: string) {
   const qc = useQueryClient();
   const key = ['teil', art, id, teil];

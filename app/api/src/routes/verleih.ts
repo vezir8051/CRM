@@ -14,7 +14,7 @@ import { withCtx, type Tx } from '../db/client';
 import { appUser, branch, candidate, contact, customer, einsatz, festvermittlung, kostenstelle, rapport, regelwert, vorlage, vorschuss } from '../db/schema';
 import { auditNew, ctxOf, heute, IdParam, need, needEines, Problem, pruefeStand } from '../http';
 import { aktivitaet, dokumentAusVorlage } from './dokumente';
-import { audit, loeschen, nextNr, protokoll, pruefeBerater } from './stammdaten';
+import { audit, gesperrt, loeschen, nextNr, protokoll, pruefeBerater } from './stammdaten';
 
 const name = (n: string | null, v: string | null) => `${n ?? ''} ${v ?? ''}`.trim();
 
@@ -315,6 +315,7 @@ export async function verleihRoutes(app: FastifyInstance) {
       const [k] = await tx.select({ id: customer.id, test: customer.isTest }).from(customer).where(eq(customer.id, f.kundeId));
       if (!c) throw new Problem(404, 'MitarbeiterIn nicht gefunden');
       if (!k) throw new Problem(404, 'Einsatzbetrieb nicht gefunden');
+      if (await gesperrt(tx, 'kunde', f.kundeId, 'verleihGesperrt')) throw new Problem(409, 'Kunde für den Verleih gesperrt', 'Ein neuer Einsatz ist nicht möglich. Die Sperre steht unter Kunde › Konditionen.');
       await bezuegePruefen(tx, a, f.kundeId, f);
       const nr = await nextNr(tx, a.tenantId, 'einsatz');
       const werte: typeof einsatz.$inferInsert = {
@@ -432,6 +433,7 @@ export async function verleihRoutes(app: FastifyInstance) {
     return withCtx(ctxOf(a), async (tx) => {
       const [c] = await tx.select({ b: candidate.branchId }).from(candidate).where(eq(candidate.id, f.kandidatId));
       if (!c) throw new Problem(404, 'Kandidat nicht gefunden');
+      if (await gesperrt(tx, 'kandidat', f.kandidatId, 'vorschusssperre')) throw new Problem(409, 'Vorschusssperre', 'Für diesen Kandidaten ist kein Vorschuss möglich. Die Sperre steht unter Kandidat › Lohnparameter.');
       if (f.einsatzId) {
         const [e] = await tx.select({ c: einsatz.candidateId }).from(einsatz).where(eq(einsatz.id, f.einsatzId));
         if (e?.c !== f.kandidatId) throw new Problem(400, 'Ungültige Eingabe', 'Der Einsatz gehört nicht zu diesem Kandidaten.');
@@ -480,6 +482,7 @@ export async function verleihRoutes(app: FastifyInstance) {
       const [k] = await tx.select({ test: customer.isTest }).from(customer).where(eq(customer.id, f.kundeId));
       if (!c) throw new Problem(404, 'Kandidat nicht gefunden');
       if (!k) throw new Problem(404, 'Kunde nicht gefunden');
+      if (await gesperrt(tx, 'kunde', f.kundeId, 'vermittlungGesperrt')) throw new Problem(409, 'Kunde für die Vermittlung gesperrt', 'Eine neue Festvermittlung ist nicht möglich. Die Sperre steht unter Kunde › Konditionen.');
       await bezuegePruefen(tx, a, f.kundeId, f);
       const nr = await nextNr(tx, a.tenantId, 'festvermittlung');
       const [r] = await tx

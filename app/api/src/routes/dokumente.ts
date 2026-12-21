@@ -8,7 +8,7 @@ import {
 } from '@crm/shared';
 import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
-import { activity, appUser, branch, candidate, contact, customer, dokument, einsatz, festvermittlung, vorlage } from '../db/schema';
+import { activity, appUser, branch, candidate, contact, customer, dokument, einsatz, festvermittlung, tenant, vorlage } from '../db/schema';
 import { auditNew, ctxOf, dateiname, heute, IdParam, need, Problem, pruefeStand } from '../http';
 import { chf, datumCh, fuellen, textPdf } from '../pdf';
 import { DOCX, docxFuellen, docxText } from '../word';
@@ -70,7 +70,8 @@ interface Bezug {
 
 /** Werte und Bezüge für einen Datensatz; RLS stellt sicher, dass er sichtbar ist */
 async function bezugLaden(tx: Tx, a: Auth, fuer: VorlageFuer, id: string): Promise<Bezug> {
-  const basis = { heute: datumCh(heute()), 'berater.name': a.name };
+  const [firma] = await tx.select({ n: tenant.name }).from(tenant).where(eq(tenant.id, a.tenantId));
+  const basis = { heute: datumCh(heute()), 'berater.name': a.name, 'firma.name': firma?.n ?? '' };
   const nf = () => new Problem(404, 'Datensatz nicht gefunden', 'Er existiert nicht oder gehört zu einer anderen Filiale.');
   if (fuer === 'kandidat') {
     const [c] = await tx.select().from(candidate).where(eq(candidate.id, id));

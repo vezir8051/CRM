@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
+import { gavAbgleichen } from './gav';
 
 const url = process.env.DATABASE_URL_OWNER;
 if (!url) throw new Error('DATABASE_URL_OWNER fehlt (.env)');
@@ -23,5 +24,6 @@ if (rows[0].n === 0) {
   );
   console.log(`PLZ-Koordinaten geladen: ${zeilen.length}`);
 }
+await gavAbgleichen(pool);
 await pool.end();
 console.log('Migrationen ausgeführt');

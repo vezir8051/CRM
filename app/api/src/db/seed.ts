@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { hashPassword } from '../auth/password';
 import { ausduennen } from './demoKlein';
+import { gavAbgleichen } from './gav';
 import * as s from './schema';
 
 // Seed leert alle Tabellen und legt erfundene Personen an. Mit NODE_ENV=production nur, wenn SEED_ERLAUBT=ja (nur Staging).
@@ -255,7 +256,7 @@ const einsatzDaten = custs.slice(0, 14).map((c, i) => {
     endeVoraussichtlich: vorbei ? montag(1) : i % 3 === 0 ? '' : iso(new Date(Date.now() + (30 + i * 7) * 86400000)),
     einsatzAls: BERUFE[i % BERUFE.length]!, einsatzdauer: i % 3 === 0 ? 'unbefristet' : 'befristet', contactId: kons.find((k) => k.customerId === c.id)?.id ?? null,
     meldenBei: 'Empfang (Test)', plz: zh0 ? '8001' : '3001', arbeitsort: zh0 ? 'Zürich' : 'Bern', kanton: zh0 ? 'ZH' : 'BE', arbeitszeit: 'Mo-Fr 07:00-16:30',
-    beschaeftigungsgrad: 100, kalkulation: { basislohn: basis, tarif: Math.round(basis * (1.55 + (i % 4) * 0.05) * 100) / 100, saetze: SAETZE, quellen: QUELLEN },
+    beschaeftigungsgrad: 100, kalkulation: { basislohn: basis, tarif: Math.round(basis * (1.55 + (i % 4) * 0.05) * 100) / 100, saetze: SAETZE, quellen: QUELLEN, kumuliert: false },
     spesen: i % 2 ? [{ lohnart: 'Verpflegung', anzahl: 1, ansatzMa: 15, ansatzKu: 15, einheit: 'Tag' }] : [],
     beraterId: zh0 ? vha.id : lbr.id, beraterAnteil: 100, signatur: (['offen', 'angefordert', 'unterschrieben'] as const)[i % 3]!, isTest: true,
     ...auditBy(zh0 ? 'VHA' : 'LBR', 56 + i * 7),
@@ -342,5 +343,6 @@ await pool.query(`UPDATE candidate SET loeschen_ab = current_date - (nr % 40) WH
   UNION (SELECT candidate_id FROM einsatz WHERE tenant_id = $1 ORDER BY nr LIMIT 2))`, [tenantId]);
 
 console.log(`Testdaten: ${kandidaten.length} Kandidaten, ${firmen.length} Kunden, ${kontakte.length} Kontakte, 4 Benutzer (vha, lbr, sme, adm @example.com)`);
+await gavAbgleichen(pool);
 if (process.env.DEMO_KLEIN === 'ja') await ausduennen(pool);
 await pool.end();

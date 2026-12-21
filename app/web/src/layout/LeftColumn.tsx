@@ -1,6 +1,6 @@
 /* Linke Spalte (Abschnitt 3.1): Logo, Reiter, Suchfeld, gespeicherte Suchen, Liste, Anzahl mit Status-Punkt */
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, X } from 'lucide-react';
 import type { Kriterien, Liste, ListEntry, SavedSearch } from '@crm/shared';
@@ -72,7 +72,17 @@ export function LeftColumn({ liste, setListe, onPick }: { liste: Liste; setListe
 
   const aktivId = liste === 'kandidaten' ? me?.prefs.aktiverKandidatId : liste === 'kunden' ? me?.prefs.aktiverKundeId : params.get('kontakt');
 
+  // Neuer Einsatz, neue Festvermittlung: der Klick übernimmt den Datensatz ins Formular. Kunden History: Firma wechseln, Ansicht bleibt.
+  const { pathname } = useLocation();
+  const bleiben =
+    (pathname === '/verleih/neu' && !params.get('einsatz')) || (pathname === '/vermittlung/neu' && !params.get('fest')) || (pathname === '/kunde/history' && liste === 'kunden');
+
   const pick = (r: ListEntry) => {
+    if (bleiben) {
+      setPrefs.mutate(liste === 'kandidaten' ? { aktiverKandidatId: r.id } : { aktiverKundeId: liste === 'kunden' ? r.id : r.customerId! });
+      onPick?.();
+      return;
+    }
     if (liste === 'kandidaten') {
       setPrefs.mutate({ aktiverKandidatId: r.id });
       navigate('/kandidat/profil');

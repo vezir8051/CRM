@@ -4,8 +4,8 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileSignature, Pencil, Printer, ScanLine, Trash2, Upload } from 'lucide-react';
 import {
-  EINSATZ_DAUER, EINSATZ_DOKUMENTE, kalkulieren, KANTONE, SIGNATUR_STATUS, VORSCHUSS_ARTEN,
-  type Einsatz, type EinsatzDokument, type EinsatzFelder, type EinsatzZeile, type KalkSatz, type Kalkulation, type Kandidat, type Kunde, type Rapport,
+  alter, EINSATZ_DAUER, EINSATZ_DOKUMENTE, KALK_SAETZE, kalkulieren, KANTONE, SIGNATUR_STATUS, VORSCHUSS_ARTEN,
+  type AktuelleSaetze, type Einsatz, type EinsatzDokument, type EinsatzFelder, type EinsatzZeile, type KalkSatz, type Kalkulation, type Kandidat, type Kunde, type Rapport,
   type Spesenzeile, type Vorschuss,
 } from '@crm/shared';
 import { api } from '@/lib/api';
@@ -28,8 +28,8 @@ const zahlZelle = (x: number | null | undefined) => <span className="whitespace-
 
 /* ---------- Lohn-Kalkulation ---------- */
 
-type Aktuell = { saetze: Partial<Record<KalkSatz, number>>; quellen: Partial<Record<KalkSatz, string>>; mindestlohn: { wert: number; quelle: string } | null };
-const ladeSaetze = (gav: string, tag: string) => api<Aktuell>(`/regelwerte/aktuell?${new URLSearchParams({ gav, ...(tag ? { tag } : {}) })}`);
+const ladeSaetze = (gav: string, tag: string, alterJahre: number | null) =>
+  api<AktuelleSaetze>(`/regelwerte/aktuell?${new URLSearchParams({ gav, ...(tag ? { tag } : {}), ...(alterJahre !== null && alterJahre >= 0 ? { alter: String(alterJahre) } : {}) })}`);
 
 /** Eingaben pro Zeile: welche Sätze die Zeile bilden */
 const ZEILEN_SAETZE: Record<string, [KalkSatz, string][]> = {
@@ -158,7 +158,10 @@ export function KalkulationTabelle({ k, setK, disabled }: { k: Kalkulation; setK
         </table>
       </div>
       <p className="mt-1.5 text-[12px] text-muted">
-        Ferien, Feiertag und 13. Monat in % vom Basislohn. Sozialabzüge (Arbeitgeberanteil) und Gemeinkosten in % vom Bruttolohn. Marge = Tarif − Selbstkosten.
+        {k.kumuliert
+          ? 'Rechenweg GAV: Feiertag in % vom Basislohn, Ferien in % von Basislohn + Feiertag, 13. Monat in % von Basislohn + Feiertag + Ferien.'
+          : 'Ferien, Feiertag und 13. Monat in % vom Basislohn.'}{' '}
+        Sozialabzüge (Arbeitgeberanteil) und Gemeinkosten in % vom Bruttolohn. Marge = Tarif − Selbstkosten.
         Fehlende Sätze zählen als 0, bis sie im Regelwerk oder hier erfasst sind.
       </p>
     </div>
@@ -218,7 +221,7 @@ type Entwurf = Omit<EinsatzFelder, 'kandidatId' | 'kundeId'>;
 const leererEinsatz = (branchId: string, k?: Kunde): Entwurf => ({
   branchId, ab: heute(), abZeit: '', endeVoraussichtlich: '', kuendigungAm: '', austrittsgrund: '', einsatzAls: '', uvg: '', ktg: '', einsatzdauer: '',
   kontaktId: null, meldenBei: '', kostenstelleId: null, plz: k?.plz ?? '', arbeitsort: k?.ort ?? '', kanton: k?.kanton ?? '', arbeitszeit: '', beschaeftigungsgrad: 100,
-  gav: k?.gav ?? '', kalkulation: { basislohn: null, tarif: null, saetze: {}, quellen: {} }, spesen: [], beraterId: null, beraterAnteil: 100, signatur: 'offen',
+  gav: k?.gav ?? '', lohnklasse: '', kalkulation: { basislohn: null, tarif: null, saetze: {}, quellen: {}, kumuliert: false }, spesen: [], beraterId: null, beraterAnteil: 100, signatur: 'offen',
 });
 
 export function VerleihNeu() {
@@ -253,18 +256,43 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
     const m = (loc.state as { meldung?: Meldung } | null)?.meldung;
     return m && einsatz ? { ...m, aktion: { label: 'Zur Verleih History', onClick: () => navigate(`/verleih/history?einsatz=${einsatz.id}`) } } : null;
   });
-  const geladen = useRef(false);
+  const geladenFuer = useRef('');
+  const kundeImFormular = useRef('');
 
-  // Neu: aus aktivem Kunden vorbelegen und Sätze aus dem Regelwerk laden
+  /** Sätze aus dem Regelwerk ins Formular; eigene Eingaben bei SUVA, KTG usw. bleiben */
+  const saetzeLaden = async (gav: string, tag: string, k: Kandidat | undefined) => {
+    const a = await ladeSaetze(gav, tag, k?.geburtsdatum ? alter(k.geburtsdatum, new Date(`${tag}T12:00:00`)) : null);
+    setF((x) => {
+      if (!x || x.gav !== gav) return x;
+      const saetze = { ...a.saetze };
+      const quellen = { ...a.quellen };
+      for (const s of KALK_SAETZE) {
+        if (!['ferien', 'feiertag', 'dreizehnter'].includes(s) && x.kalkulation.quellen[s] === 'manuell') {
+          saetze[s] = x.kalkulation.saetze[s] ?? undefined;
+          quellen[s] = 'manuell';
+        }
+      }
+      return { ...x, kalkulation: { ...x.kalkulation, saetze, quellen, kumuliert: a.kumuliert } };
+    });
+  };
+
+  // Neu: aus aktivem Kunden vorbelegen. Klick links auf eine andere Firma übernimmt deren Angaben.
   useEffect(() => {
-    if (einsatz || f || !me || (me.prefs.aktiverKundeId && !kunde.data)) return;
-    setF(leererEinsatz(me.filiale.id, kunde.data));
-  }, [einsatz, f, me, kunde.data]);
+    const ku = kunde.data;
+    if (einsatz || !me || !ku || kundeImFormular.current === ku.id) return;
+    kundeImFormular.current = ku.id;
+    geladenFuer.current = '';
+    const leer = leererEinsatz(me.filiale.id, ku);
+    const { plz, arbeitsort, kanton, gav } = leer;
+    setF((x) => (x ? { ...x, plz, arbeitsort, kanton, gav, lohnklasse: '', kontaktId: null, kostenstelleId: null, meldenBei: '' } : leer));
+  }, [einsatz, me, kunde.data]);
+  // Sätze laden: am Anfang und wenn links Firma oder MitarbeiterIn wechselt (Ferien hängen vom Alter ab)
   useEffect(() => {
-    if (einsatz || !f || geladen.current) return;
-    geladen.current = true;
-    void ladeSaetze(f.gav, f.ab).then((a) => setF((x) => (x ? { ...x, kalkulation: { ...x.kalkulation, saetze: a.saetze, quellen: a.quellen } } : x)));
-  }, [einsatz, f]);
+    const ka = kandidat.data;
+    if (einsatz || !f || !ka || geladenFuer.current === ka.id) return;
+    geladenFuer.current = ka.id;
+    void saetzeLaden(f.gav, f.ab, ka);
+  }, [einsatz, f, kandidat.data]);
 
   const set = <K extends keyof Entwurf>(k: K, v: Entwurf[K]) => {
     setF((x) => (x ? { ...x, [k]: v } : x));
@@ -292,13 +320,39 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
   });
 
   const [mindest, setMindest] = useState<string | null>(null);
-  const gavMindestlohn = async () => {
+  const geb = kandidat.data?.geburtsdatum;
+  const alterAb = geb && f ? alter(geb, new Date(`${f.ab}T12:00:00`)) : null;
+  // Mindestlöhne (Lohnklassen) zum gewählten GAV
+  const gavSaetze = useQuery({ queryKey: ['gav-saetze', f?.gav, f?.ab, alterAb], queryFn: () => ladeSaetze(f!.gav, f!.ab, alterAb), enabled: !!f?.gav && !!f.ab });
+  const klassen = (f?.gav && gavSaetze.data?.mindestloehne) || [];
+  const klasse = klassen.find((x) => x.stufe === f?.lohnklasse);
+
+  /** GAV wählen: Ferien, Feiertag und 13. Monat sofort aus dem Regelwerk; eigene Eingaben bei den übrigen Sätzen bleiben */
+  const gavWaehlen = async (gav: string) => {
     if (!f) return;
-    if (!f.gav) return setMindest('Bitte zuerst die GAV-Unterstellung angeben.');
-    const a = await ladeSaetze(f.gav, f.ab);
-    if (!a.mindestlohn) return setMindest(`Für «${f.gav}» ist kein Mindestlohn im Regelwerk hinterlegt. Bitte unter Systemverwaltung → Regelwerk mit Quelle erfassen.`);
-    const tief = (f.kalkulation.basislohn ?? 0) < a.mindestlohn.wert;
-    setMindest(`Mindestlohn ${f.gav}: CHF ${chf(a.mindestlohn.wert)} pro Std. (Quelle: ${a.mindestlohn.quelle || 'Regelwerk'}).${tief ? ' Der Basislohn liegt darunter.' : ' Der Basislohn erfüllt ihn.'}`);
+    set('gav', gav);
+    set('lohnklasse', '');
+    setMindest(null);
+    try {
+      await saetzeLaden(gav, f.ab, kandidat.data);
+    } catch (err) {
+      setMeldung({ art: 'fehler', text: (err as Error).message });
+    }
+  };
+  const klasseWaehlen = (stufe: string) => {
+    if (!f) return;
+    set('lohnklasse', stufe);
+    setMindest(null);
+    const l = klassen.find((x) => x.stufe === stufe);
+    if (l && !f.kalkulation.basislohn) set('kalkulation', { ...f.kalkulation, basislohn: l.wert });
+  };
+  const gavMindestlohn = () => {
+    if (!f) return;
+    if (!f.gav) return setMindest('Bitte zuerst den GAV wählen.');
+    if (!klassen.length) return setMindest(`Für «${f.gav}» ist kein Mindestlohn im Regelwerk hinterlegt. Bitte unter Systemverwaltung → Regelwerk mit Quelle erfassen.`);
+    if (!klasse) return setMindest('Bitte zuerst die Lohnklasse wählen.');
+    set('kalkulation', { ...f.kalkulation, basislohn: klasse.wert });
+    setMindest(`Basislohn auf den Mindestlohn CHF ${chf(klasse.wert)} gesetzt. Quelle: ${klasse.quelle}`);
   };
 
   const k = kandidat.data;
@@ -334,6 +388,7 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
                 {k.bewilligung && <span className="ml-2 text-muted">Bewilligung {k.bewilligung}{k.bewilligungBis ? ` bis ${fmtDatum(k.bewilligungBis)}` : ''}</span>}
               </Wert>
             </Raster>
+            {!einsatz && <p className="mt-2 text-[12px] text-muted">Andere Firma oder MitarbeiterIn: links in der Liste anklicken, die Angaben werden übernommen.</p>}
             {k.bewilligungBis && k.bewilligungBis < (f.endeVoraussichtlich || f.ab) && (
               <p role="alert" className="mt-2 text-[13px] text-danger">Die Bewilligung läuft vor dem Einsatzende ab ({fmtDatum(k.bewilligungBis)}).</p>
             )}
@@ -380,22 +435,53 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
 
           <Block titel="GAV-Unterstellung">
             <div className="flex flex-wrap items-end gap-3">
-              <div className="min-w-64 flex-1">
-                <Text label="GAV" value={f.gav} onChange={(v) => { set('gav', v); setMindest(null); }} maxLength={120} liste="einsatz-gavs" hinweis="Leer = kein GAV. GAV-Sätze kommen nur aus dem Regelwerk." />
-                <datalist id="einsatz-gavs">{(gavs.data ?? []).map((g) => <option key={g} value={g} />)}</datalist>
-              </div>
-              <Button onClick={() => void gavMindestlohn()}>GAV-Mindestlohn</Button>
+              <Auswahl
+                label="GAV"
+                className="min-w-64 flex-1"
+                value={f.gav}
+                leer="Kein GAV"
+                onChange={(v) => void gavWaehlen(v)}
+                optionen={[...(gavs.data ?? []), ...(f.gav && gavs.data && !gavs.data.includes(f.gav) ? [[f.gav, `${f.gav} (nicht im Regelwerk)`] as const] : [])]}
+              />
+              <Auswahl
+                label="Lohnklasse"
+                className="min-w-64 flex-1"
+                value={f.lohnklasse}
+                leer={klassen.length ? 'Bitte wählen' : f.gav ? 'Kein Mindestlohn im Regelwerk' : '–'}
+                disabled={!darf || !klassen.length}
+                onChange={klasseWaehlen}
+                optionen={[...klassen.map((x) => [x.stufe, `${x.stufe}: CHF ${chf(x.wert)}`] as const), ...(f.lohnklasse && gavSaetze.data && !klasse ? [[f.lohnklasse, `${f.lohnklasse} (nicht mehr gültig)`] as const] : [])]}
+              />
+              <Button onClick={gavMindestlohn}>GAV-Mindestlohn</Button>
               <Button
                 onClick={() =>
-                  void ladeSaetze(f.gav, f.ab).then((a) => {
-                    set('kalkulation', { ...f.kalkulation, saetze: a.saetze, quellen: a.quellen });
-                    setMindest(`Sätze aus dem Regelwerk geladen (Stand ${fmtDatum(f.ab)}${f.gav ? `, GAV ${f.gav}` : ''}).`);
+                  void ladeSaetze(f.gav, f.ab, alterAb).then((a) => {
+                    set('kalkulation', { ...f.kalkulation, saetze: a.saetze, quellen: a.quellen, kumuliert: a.kumuliert });
+                    setMindest(`Sätze aus dem Regelwerk geladen (Stand ${fmtDatum(f.ab)}${f.gav ? `, ${f.gav}` : ''}).`);
                   })
                 }
               >
                 Sätze aus Regelwerk laden
               </Button>
             </div>
+            {f.gav && (
+              <dl className="mt-2 grid gap-x-4 gap-y-0.5 text-[13px] sm:grid-cols-[auto_auto_1fr]">
+                {([['feiertag', 'Feiertag'], ['ferien', 'Ferien'], ['dreizehnter', '13. Monat']] as const).map(([s, l]) => {
+                  const v = f.kalkulation.saetze[s];
+                  return (
+                    <div key={s} className="contents">
+                      <dt className="text-muted">{l}</dt>
+                      <dd className="tabular-nums">{v === null || v === undefined ? 'fehlt' : `${v} %`}</dd>
+                      <dd className="text-[12px] text-muted max-sm:mb-1">{f.kalkulation.quellen[s] ?? 'Im GAV-Text ohne Prozentsatz oder noch nicht erfasst. Bitte prüfen und unten eintragen.'}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            )}
+            {klasse && f.kalkulation.basislohn !== null && f.kalkulation.basislohn < klasse.wert && (
+              <p role="alert" className="mt-2 text-[13px] text-danger">Basislohn CHF {chf(f.kalkulation.basislohn)} liegt unter dem Mindestlohn CHF {chf(klasse.wert)}.</p>
+            )}
+            {f.gav && !alterAb && <p className="mt-2 text-[12px] text-muted">Geburtsdatum fehlt: Ferien nach Alter (jung oder ab 50) bitte prüfen.</p>}
             {mindest && <p role="status" className="mt-2 text-[13px]">{mindest}</p>}
           </Block>
 

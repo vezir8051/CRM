@@ -432,6 +432,11 @@ export const regelwert = pgTable('regelwert', {
   tenantId: tenantId(),
   schluessel: text('schluessel').notNull(),
   gav: t('gav'),
+  /** Lohnklasse beim Mindestlohn, z. B. «Gelernte, Hochlohngebiet» */
+  stufe: t('stufe'),
+  /** Nur für dieses Alter (Ferien); leer = alle */
+  alterVon: integer('alter_von'),
+  alterBis: integer('alter_bis'),
   wert: numeric('wert', { precision: 12, scale: 4, mode: 'number' }),
   quelle: t('quelle'),
   gueltigAb: d('gueltig_ab').notNull(),
@@ -467,6 +472,7 @@ export const einsatz = pgTable('einsatz', {
   arbeitszeit: t('arbeitszeit'),
   beschaeftigungsgrad: integer('beschaeftigungsgrad'),
   gav: t('gav'),
+  lohnklasse: t('lohnklasse'),
   kalkulation: jsonb('kalkulation').$type<Kalkulation>().notNull(),
   spesen: jsonb('spesen').$type<Spesenzeile[]>().notNull().default([]),
   beraterId: uuid('berater_id').references(() => appUser.id),

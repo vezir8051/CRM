@@ -32,22 +32,26 @@ export function IconButton({ label, className, ...rest }: ButtonHTMLAttributes<H
   );
 }
 
-export function Dialog({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+/** frei = nicht modal: der Rest der Seite (z. B. die Liste links) bleibt bedienbar */
+export function Dialog({ open, onClose, title, children, footer, wide, frei }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean; frei?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      if (frei) d.show();
+      else d.showModal();
+    }
     if (!open && d.open) d.close();
-  }, [open]);
+  }, [open, frei]);
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className={cn('m-auto w-[calc(100%-32px)] rounded-ui border border-line bg-surface p-0 text-fg shadow-xl backdrop:bg-black/40', wide ? 'max-w-2xl' : 'max-w-md')}
+      className={cn('m-auto w-[calc(100%-32px)] rounded-ui border border-line bg-surface p-0 text-fg shadow-xl backdrop:bg-black/40', wide ? 'max-w-2xl' : 'max-w-md', frei && 'fixed inset-0 z-40 h-fit')}
     >
       {open && (
         <div className="flex max-h-[85vh] flex-col">

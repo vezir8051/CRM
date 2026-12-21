@@ -13,7 +13,7 @@ import { can, useMe } from '@/lib/session';
 import { dokumentOeffnen, heute, useDokumente, zahl } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
-import { Auswahl, Datum, Mehrzeilig, Raster, Text } from '@/components/form';
+import { Auswahl, Datum, Mehrzeilig, Raster, Text, Zahl } from '@/components/form';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
 import { Radios } from './StartSchritt4';
@@ -258,7 +258,7 @@ export function VorlagenAnsicht() {
 /* ---------- Regelwerk (Systemverwaltung) ---------- */
 
 type RegelEntwurf = Omit<RegelwertFelder, 'wert'> & { wert: string };
-const leereRegel = (): RegelEntwurf => ({ schluessel: 'suva', gav: '', wert: '', quelle: '', gueltigAb: heute(), gueltigBis: '', bemerkung: '' });
+const leereRegel = (): RegelEntwurf => ({ schluessel: 'suva', gav: '', stufe: '', alterVon: null, alterBis: null, wert: '', quelle: '', gueltigAb: heute(), gueltigBis: '', bemerkung: '' });
 
 export function RegelwerkAnsicht() {
   const qc = useQueryClient();
@@ -281,6 +281,10 @@ export function RegelwerkAnsicht() {
   const spalten: Spalte<Regelwert>[] = [
     { key: 'schluessel', label: 'Position', wert: (r) => regelLabel(r.schluessel) },
     { key: 'gav', label: 'GAV', wert: (r) => r.gav || 'allgemein' },
+    {
+      key: 'stufe', label: 'Lohnklasse / Alter', className: 'max-w-72',
+      wert: (r) => [r.stufe, r.alterVon !== null && r.alterBis !== null ? `${r.alterVon} bis ${r.alterBis} Jahre` : r.alterVon !== null ? `ab ${r.alterVon} Jahren` : r.alterBis !== null ? `bis ${r.alterBis} Jahre` : ''].filter(Boolean).join(', '),
+    },
     {
       key: 'wert', label: 'Wert', wert: (r) => r.wert ?? -1, rechts: true,
       anzeige: (r) => (r.wert === null ? <span className="rounded-full bg-warn-bg px-1.5 text-[11px] text-warn-fg">nicht erfasst</span> : <span className="tabular-nums">{r.wert} {r.schluessel === 'mindestlohn' ? 'CHF' : '%'}</span>),
@@ -335,6 +339,9 @@ export function RegelwerkAnsicht() {
               <Auswahl label="Position" value={ef.schluessel} leer={null} onChange={(v) => setE({ schluessel: v as RegelEntwurf['schluessel'] })} optionen={REGEL_SCHLUESSEL.map(([k, l, h]) => [k, `${l} (${h})`] as const)} />
               <Text label="GAV" value={ef.gav} onChange={(v) => setE({ gav: v })} maxLength={120} hinweis={ef.schluessel === 'mindestlohn' ? 'Pflicht beim Mindestlohn' : 'leer = allgemein'} />
               <Text label={ef.schluessel === 'mindestlohn' ? 'Wert (CHF pro Std.)' : 'Wert (%)'} value={ef.wert} onChange={(v) => setE({ wert: v })} inputMode="numeric" hinweis="leer = noch nicht erfasst" />
+              {ef.schluessel === 'mindestlohn' && <Text label="Lohnklasse" value={ef.stufe} onChange={(v) => setE({ stufe: v })} maxLength={150} />}
+              {ef.schluessel === 'ferien' && <Zahl label="Alter von" max={120} value={ef.alterVon} onChange={(v) => setE({ alterVon: v })} />}
+              {ef.schluessel === 'ferien' && <Zahl label="Alter bis" max={120} value={ef.alterBis} onChange={(v) => setE({ alterBis: v })} />}
               <Datum label="Gültig ab" value={ef.gueltigAb} onChange={(v) => setE({ gueltigAb: v })} />
               <Datum label="Gültig bis" value={ef.gueltigBis} onChange={(v) => setE({ gueltigBis: v })} />
               <Text label="Quelle" value={ef.quelle} onChange={(v) => setE({ quelle: v })} maxLength={300} fehler={ef.wert && !ef.quelle.trim() ? 'Bitte Quelle angeben (Gesetz, GAV, Vertrag)' : undefined} />

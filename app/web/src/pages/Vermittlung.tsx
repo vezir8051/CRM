@@ -1,5 +1,5 @@
 /* Festvermittlung (Abschnitt 9): Neu/Bearbeiten mit Honorar, History, Startseite «Vermittlung» */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Printer, Trash2 } from 'lucide-react';
@@ -133,9 +133,15 @@ function FestForm({ fest }: { fest: Festvermittlung | null }) {
   const loc = useLocation();
   const [meldung, setMeldung] = useState<Meldung | null>((loc.state as { meldung?: Meldung } | null)?.meldung ?? null);
 
+  // Neu: aus aktivem Kunden vorbelegen. Klick links auf eine andere Firma übernimmt deren Adressen.
+  const kundeImFormular = useRef('');
   useEffect(() => {
-    if (!fest && !f && me && kunde.data) setF(leer(me.filiale.id, kunde.data));
-  }, [fest, f, me, kunde.data]);
+    const ku = kunde.data;
+    if (fest || !me || !ku || kundeImFormular.current === ku.id) return;
+    kundeImFormular.current = ku.id;
+    const neu = leer(me.filiale.id, ku);
+    setF((x) => (x ? { ...x, firma: neu.firma, adresse: neu.adresse, fakturaadresse: neu.fakturaadresse, kontaktId: null } : neu));
+  }, [fest, me, kunde.data]);
   const set = <K extends keyof Entwurf>(k: K, v: Entwurf[K]) => {
     setF((x) => (x ? { ...x, [k]: v } : x));
     setDirty(true);
@@ -186,6 +192,7 @@ function FestForm({ fest }: { fest: Festvermittlung | null }) {
               <Auswahl label="Art" value={f.art} leer={null} onChange={(v) => set('art', v as Entwurf['art'])} optionen={FEST_ARTEN} />
               <Wert label="Kandidat">{`${k.nachname} ${k.vorname}`}</Wert>
             </Raster>
+            {!fest && <p className="mt-2 text-[12px] text-muted">Andere Firma oder anderer Kandidat: links in der Liste anklicken, die Angaben werden übernommen.</p>}
           </Block>
           <Block titel="Adressierung">
             <Raster spalten={3}>

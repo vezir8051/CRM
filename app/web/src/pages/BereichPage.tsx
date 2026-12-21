@@ -1,4 +1,5 @@
 /* Ansichten der Menüpunkte. Kandidat und Kunde arbeiten mit dem aktiven Datensatz (oder «Neu»). */
+import { useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import type { Kandidat, Kopf, Kunde } from '@crm/shared';
@@ -9,6 +10,7 @@ import { useT } from '@/lib/i18n';
 import { useBearbeitung } from '@/lib/bearbeitung';
 import { useVorschau } from '@/lib/daten';
 import { Platzhalter, WorkArea, type Aktionen } from '@/components/WorkArea';
+import { AktivitaetDialog } from '@/layout/AktivitaetDialog';
 import { HistoryAnsicht } from '@/components/HistoryAnsicht';
 import { KandidatStammdatenForm } from './kandidat/Stammdaten';
 import { KandidatProfilForm } from './kandidat/Profil';
@@ -37,6 +39,7 @@ export function BereichPage() {
   const { haupt, unter: u } = findMenu(bereich, unter);
   if (!haupt) return <Navigate to="/" replace />;
   if (!u) return <Navigate to={`/${haupt.key}/${haupt.start}`} replace />;
+  if (haupt.key === 'kunde' && u.key === 'history') return <KundenHistory haupt={haupt} u={u} />;
   if (haupt.bezug) return <DatensatzAnsicht key={`${haupt.key}/${u.key}`} haupt={haupt} u={u} />;
   if (haupt.key === 'bewerbung') return u.key === 'bewerbung' ? <BewerbungAssistent /> : <BewerbungenHistory />;
   if (haupt.key === 'verleih') return u.key === 'neu' ? <VerleihNeu /> : u.key === 'vorschuss' ? <VorschussAnsicht /> : <VerleihHistory />;
@@ -55,7 +58,24 @@ export function BereichPage() {
 
 const BEARBEITBAR = { kandidat: ['stammdaten', 'profil'], kunde: ['stammdaten'] } as const;
 
-function DatensatzAnsicht({ haupt, u }: { haupt: Hauptpunkt; u: Unterpunkt }) {
+/** «Neu» erfasst hier einen Eintrag zur gewählten Firma, nicht eine neue Firma */
+function KundenHistory({ haupt, u }: { haupt: Hauptpunkt; u: Unterpunkt }) {
+  const { data: me } = useMe();
+  const [neu, setNeu] = useState(0);
+  const [offen, setOffen] = useState(false);
+  const oeffnen = () => {
+    setNeu((n) => n + 1);
+    setOffen(true);
+  };
+  return (
+    <>
+      <DatensatzAnsicht haupt={haupt} u={u} neu={can(me, 'aktivitaet.schreiben') ? oeffnen : undefined} />
+      <AktivitaetDialog key={neu} open={offen} onClose={() => setOffen(false)} nurKunde />
+    </>
+  );
+}
+
+function DatensatzAnsicht({ haupt, u, neu: neuEigen }: { haupt: Hauptpunkt; u: Unterpunkt; neu?: () => void }) {
   const t = useT();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -65,7 +85,7 @@ function DatensatzAnsicht({ haupt, u }: { haupt: Hauptpunkt; u: Unterpunkt }) {
   const neu = params.get('neu') === '1' && u.key === 'stammdaten' && darfSchreiben;
   const aktivId = art === 'kandidat' ? me?.prefs.aktiverKandidatId : me?.prefs.aktiverKundeId;
   const kopf = useQuery({ queryKey: ['kopf', art, aktivId], queryFn: () => api<Kopf>(`/${art}/${aktivId}/kopf`), enabled: !!aktivId && !neu, retry: false });
-  const neuAktion = darfSchreiben ? () => navigate(`/${art}/stammdaten?neu=1`) : undefined;
+  const neuAktion = neuEigen ? neuEigen : darfSchreiben ? () => navigate(`/${art}/stammdaten?neu=1`) : undefined;
   const wort = art === 'kandidat' ? 'Kandidaten' : 'Kunden';
 
   if (neu) return <Bearbeiten art={art} id={null} neu ansicht={u} teile={[t('Neu')]} />;

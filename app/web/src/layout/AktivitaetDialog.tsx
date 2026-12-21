@@ -12,7 +12,8 @@ const jetzt = () => {
   return d.toISOString().slice(0, 16);
 };
 
-export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** nurKunde: aus der Kunden History, Firma per Klick in der Liste links wechselbar */
+export function AktivitaetDialog({ open, onClose, nurKunde }: { open: boolean; onClose: () => void; nurKunde?: boolean }) {
   const { data: me } = useMe();
   const kid = me?.prefs.aktiverKandidatId ?? null;
   const cid = me?.prefs.aktiverKundeId ?? null;
@@ -25,9 +26,12 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
   });
   const vakanzen = useQuery({ queryKey: ['vakanzen', cid], queryFn: () => api<VakanzZeile[]>(`/kunde/${cid}/vakanzen`), enabled: open && !!cid });
   const [vakanz, setVakanz] = useState('');
-  useEffect(() => setVakanz(''), [cid]);
+  useEffect(() => {
+    setVakanz('');
+    setKontakt('');
+  }, [cid]);
   const [art, setArt] = useState<(typeof AKTIVITAETS_ARTEN)[number]>('Telefon');
-  const [mitKand, setMitKand] = useState(true);
+  const [mitKand, setMitKand] = useState(!nurKunde);
   const [mitKunde, setMitKunde] = useState(true);
   const [kontakt, setKontakt] = useState('');
   const [datum, setDatum] = useState(jetzt);
@@ -60,6 +64,7 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
       onClose={onClose}
       title="Neue Aktivität"
       wide
+      frei={nurKunde}
       footer={
         ok ? (
           <Button variant="primary" onClick={onClose}>
@@ -83,6 +88,7 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
         <>
           <fieldset className="mb-3">
             <legend className="mb-1 text-[12px] font-semibold text-muted">Bezug</legend>
+            {nurKunde && <p className="mb-1 text-[12px] text-muted">Andere Firma: links in der Liste anklicken.</p>}
             {!kid && !cid && <p className="text-muted">Zuerst links einen Kandidaten oder Kunden wählen.</p>}
             {kand.data && (
               <label className="flex items-center gap-2 py-0.5">

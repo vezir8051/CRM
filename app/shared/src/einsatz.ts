@@ -31,6 +31,11 @@ export const RegelwertFelder = z.strictObject({
   schluessel: z.enum(REGEL_KEYS),
   /** leer = gilt allgemein; sonst nur für diesen GAV (geht vor) */
   gav: txt(120),
+  /** Lohnklasse beim Mindestlohn */
+  stufe: txt(150),
+  /** Nur für dieses Alter (Ferien), beide Grenzen inbegriffen */
+  alterVon: z.number().int().min(0).max(120).nullable().default(null),
+  alterBis: z.number().int().min(0).max(120).nullable().default(null),
   /** Prozent (bei «mindestlohn» CHF pro Std.); leer = noch nicht erfasst */
   wert: z.number().min(0).max(100_000).nullable().default(null),
   quelle: txt(300),
@@ -49,13 +54,23 @@ export interface Regelwert extends RegelwertFelder, Audit {
 export const KALK_SAETZE = ['ferien', 'feiertag', 'dreizehnter', 'suva', 'ktg', 'bvg', 'ahv', 'alv', 'fak', 'gemeinkosten'] as const;
 export type KalkSatz = (typeof KALK_SAETZE)[number];
 
+/** Antwort «gültige Sätze» für einen GAV an einem Tag */
+export interface AktuelleSaetze {
+  saetze: Partial<Record<KalkSatz, number>>;
+  quellen: Partial<Record<KalkSatz, string>>;
+  kumuliert: boolean;
+  mindestloehne: { stufe: string; wert: number; quelle: string }[];
+}
+
 export const Kalkulation = z.strictObject({
   basislohn: betrag,
   tarif: betrag,
   /** Sätze in Prozent, beim Erfassen aus dem Regelwerk übernommen und pro Einsatz anpassbar */
   saetze: z.partialRecord(z.enum(KALK_SAETZE), z.number().min(0).max(100).nullable()).default({}),
   /** Herkunft der Sätze (Quelle aus dem Regelwerk oder «manuell») */
-  quellen: z.partialRecord(z.enum(KALK_SAETZE), z.string().max(300)).default({}),
+  quellen: z.partialRecord(z.enum(KALK_SAETZE), z.string().max(500)).default({}),
+  /** true = Rechenweg des GAV: Feiertag auf Basislohn, Ferien auf Basislohn + Feiertag, 13. Monat auf alle drei */
+  kumuliert: z.boolean().default(false),
 });
 export type Kalkulation = z.infer<typeof Kalkulation>;
 
@@ -89,6 +104,7 @@ const r3 = (x: number) => Math.round(x * 1000) / 1000;
 /**
  * Lohn-Kalkulation pro Stunde.
  * Ferien, Feiertag, 13. Monat = Satz × Basislohn. Bruttolohn = Summe.
+ * Mit GAV («kumuliert») bauen sie aufeinander auf, wie im Berechnungsmodul GAV Personalverleih, Anhang 2.
  * Sozialabzüge (Arbeitgeberanteil) und Gemeinkosten = Satz × Bruttolohn.
  * Selbstkosten = Bruttolohn + Sozialabzüge + Gemeinkosten. Marge = Tarif − Selbstkosten.
  * Ein fehlender Satz zählt als 0 und wird als «fehlt» gemeldet.
@@ -107,9 +123,12 @@ export function kalkulieren(k: Kalkulation): KalkErgebnis {
   const fkt = (x: number) => (b > 0 ? r3(x / b) : null);
   const zeilen: KalkZeile[] = [{ key: 'basislohn', label: 'Basislohn', satz: null, ma: r2(b), ku: null, fkt: fkt(b) }];
   let brutto = b;
+  const feiertag = r2((b * (k.saetze.feiertag ?? 0)) / 100);
+  const ferien = r2(((b + feiertag) * (k.saetze.ferien ?? 0)) / 100);
+  const basis = k.kumuliert ? { feiertag: b, ferien: b + feiertag, dreizehnter: b + feiertag + ferien } : { feiertag: b, ferien: b, dreizehnter: b };
   for (const key of ['ferien', 'feiertag', 'dreizehnter'] as const) {
     const satz = s(key);
-    const ma = r2(b * (satz ?? 0) / 100);
+    const ma = r2((basis[key] * (satz ?? 0)) / 100);
     brutto += ma;
     zeilen.push({ key, label: regelLabel(key), satz, ma, ku: null, fkt: fkt(ma), fehlt: satz === null });
   }
@@ -182,7 +201,9 @@ export const EinsatzFelder = z.strictObject({
   arbeitszeit: txt(200),
   beschaeftigungsgrad: z.number().int().min(1).max(100).nullable().default(null),
   gav: txt(120),
-  kalkulation: Kalkulation.default({ basislohn: null, tarif: null, saetze: {}, quellen: {} }),
+  /** Lohnklasse im GAV (Stufe des Mindestlohns) */
+  lohnklasse: txt(150),
+  kalkulation: Kalkulation.default({ basislohn: null, tarif: null, saetze: {}, quellen: {}, kumuliert: false }),
   spesen: z.array(Spesenzeile).max(30).default([]),
   beraterId: z.uuid().nullable().default(null),
   beraterAnteil: prozent,

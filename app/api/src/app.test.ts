@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { ahvEingabe, isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile, type DatenschutzEinstellungen, type LoeschZeile, type ProtokollZeile, KandidatFelder, LohnparameterFelder, LOHN_TEILE } from '@crm/shared';
+import { type AktuelleSaetze, ahvEingabe, isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile, type DatenschutzEinstellungen, type LoeschZeile, type ProtokollZeile, KandidatFelder, LohnparameterFelder, LOHN_TEILE } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -504,7 +504,7 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
 
   it('Kalkulation: fehlende Sätze zählen 0 und werden gemeldet', async () => {
     const { kalkulieren } = await import('@crm/shared');
-    const k = kalkulieren({ basislohn: 30, tarif: 50, saetze: { ferien: 8.33, ahv: 5.3, alv: 1.1 }, quellen: {} });
+    const k = kalkulieren({ basislohn: 30, tarif: 50, saetze: { ferien: 8.33, ahv: 5.3, alv: 1.1 }, quellen: {}, kumuliert: false });
     expect(k.brutto).toBe(32.5);
     expect(k.selbstkosten).toBe(34.58);
     expect(k.marge).toBe(15.42);
@@ -516,10 +516,12 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
   it('Regelwerk: nur amtliche Sätze gesetzt, Rest leer; ändern nur Backoffice/Admin; GAV geht vor', async () => {
     const vha = (await login('vha@example.com')).cookie;
     const sme = (await login('sme@example.com')).cookie;
-    const r = (await get(vha, '/api/regelwerte')).json() as { schluessel: string; wert: number | null; quelle: string; id: string; mutiertAm: string }[];
-    const gesetzt = r.filter((x) => x.wert !== null).map((x) => x.schluessel).sort();
+    const r = (await get(vha, '/api/regelwerte')).json() as { schluessel: string; gav: string; wert: number | null; quelle: string; id: string; mutiertAm: string }[];
+    const allgemein = r.filter((x) => !x.gav && x.wert !== null);
+    const gesetzt = allgemein.map((x) => x.schluessel).sort();
     expect(gesetzt).toEqual(['ahv', 'alv', 'ferien']);
-    expect(r.filter((x) => x.wert !== null).every((x) => x.quelle.includes('Fedlex'))).toBe(true);
+    expect(allgemein.every((x) => x.quelle.includes('Fedlex'))).toBe(true);
+    expect(r.filter((x) => x.gav && x.wert !== null).every((x) => /BRB|BBl/.test(x.quelle))).toBe(true);
     expect((await send(vha, 'POST', '/api/regelwerte', { schluessel: 'suva', wert: 2, gueltigAb: '2026-01-01' })).statusCode).toBe(403);
     const neu = await send(sme, 'POST', '/api/regelwerte', { schluessel: 'feiertag', gav: 'Test-GAV', wert: 3.2, quelle: 'Test', gueltigAb: '2026-01-01' });
     expect(neu.statusCode).toBe(200);
@@ -527,13 +529,39 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
     const mitGav = (await get(vha, '/api/regelwerte/aktuell?gav=Test-GAV')).json();
     expect(mitGav.saetze.feiertag).toBe(3.2);
     expect(mitGav.saetze.ahv).toBe(5.3);
-    expect(mitGav.mindestlohn.wert).toBe(25);
+    expect(mitGav.mindestloehne).toEqual([{ stufe: '', wert: 25, quelle: 'Test' }]);
+    // Fehlt der Feriensatz im GAV, nicht auf das gesetzliche Minimum ausweichen
+    expect(mitGav.saetze.ferien).toBeUndefined();
     const ohne = (await get(vha, '/api/regelwerte/aktuell')).json();
     expect(ohne.saetze.feiertag).toBeUndefined();
-    expect(ohne.mindestlohn).toBeNull();
-    expect((await get(vha, '/api/gavs')).json()).toEqual(['Test-GAV']);
+    expect(ohne.mindestloehne).toEqual([]);
+    expect((await get(vha, '/api/gavs')).json()).toContain('Test-GAV');
     const id = neu.json().id;
     expect((await send(sme, 'DELETE', `/api/regelwert/${id}`)).statusCode).toBe(200);
+  });
+
+  it('GAV: Sätze nach GAV und Alter, Rechenweg wie amtliche Tabelle', async () => {
+    const { kalkulieren } = await import('@crm/shared');
+    const vha = (await login('vha@example.com')).cookie;
+    const saetze = async (gav: string, alter?: number, tag = '2026-12-21') =>
+      (await get(vha, `/api/regelwerte/aktuell?${new URLSearchParams({ gav, tag, ...(alter === undefined ? {} : { alter: String(alter) }) })}`)).json() as AktuelleSaetze;
+    const gavs = (await get(vha, '/api/gavs')).json() as string[];
+    expect(gavs[0]).toBe('GAV Personalverleih');
+    expect(gavs.length).toBeGreaterThanOrEqual(17);
+    // GAV Personalverleih, Anhang 2, Tabelle 2026 (BBl 2025 3547): Basislohn, Alter, Bruttolohn pro Std.
+    for (const [stufe, alter, brutto] of [['Ungelernte', 30, 25.7], ['Ungelernte, Genf', 30, 27.49], ['Ungelernte', 19, 26.24], ['Gelernte', 30, 31.32], ['Gelernte, Tessin', 50, 29.71], ['Angelernte, Hochlohngebiet', 55, 30.05]] as const) {
+      const a = await saetze('GAV Personalverleih', alter);
+      const basislohn = a.mindestloehne.find((x) => x.stufe === stufe)!.wert;
+      expect(Math.abs(kalkulieren({ basislohn, tarif: null, saetze: a.saetze, quellen: {}, kumuliert: a.kumuliert }).brutto - brutto)).toBeLessThanOrEqual(0.0101);
+    }
+    expect((await saetze('Bauhauptgewerbe (LMV)', 30)).saetze).toMatchObject({ ferien: 10.6, dreizehnter: 8.3 });
+    expect((await saetze('Bauhauptgewerbe (LMV)', 50)).saetze.ferien).toBe(13);
+    expect((await saetze('Bauhauptgewerbe (LMV)', 30)).saetze.feiertag).toBeUndefined();
+    expect((await saetze('Gebäudetechnikbranche', 56)).saetze.ferien).toBe(12.07);
+    // Elektro: neue Löhne ab 2027
+    const stufe = 'Montage-Elektriker EFZ, nach Abschluss EFZ';
+    expect((await saetze('Elektrobranche', 30)).mindestloehne.find((x) => x.stufe === stufe)!.wert).toBe(24.72);
+    expect((await saetze('Elektrobranche', 30, '2027-01-01')).mindestloehne.find((x) => x.stufe === stufe)!.wert).toBe(25.29);
   });
 
   it('Einsatz: erfassen mit Aktivität und Verträgen (PDF), Rapporte, Filiale, Löschen nur ohne Rapporte', async () => {

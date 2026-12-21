@@ -6,7 +6,7 @@ import { z } from 'zod';
 import {
   EinsaetzeFilter, EinsatzAendern, EinsatzNeu, FestAendern, FestNeu, honorarRechnen, kalkulieren, KALK_SAETZE, RapportFelder, RegelwertAendern,
   RegelwertFelder, VorschussFelder,
-  type Einsatz, type EinsatzFelder, type EinsatzZeile, type FestFelder, type Festvermittlung, type FestZeile, type KalkSatz, type Rapport, type Regelwert,
+  type AktuelleSaetze, type Einsatz, type EinsatzFelder, type EinsatzZeile, type FestFelder, type Festvermittlung, type FestZeile, type KalkSatz, type Rapport, type Regelwert,
   type Vorschuss,
 } from '@crm/shared';
 import { withCtx, type Tx } from '../db/client';
@@ -27,33 +27,41 @@ function needEines(req: FastifyRequest, ...rechte: Parameters<typeof need>[1][])
 /* ---------- Regelwerk ---------- */
 
 const toRegelwert = (r: typeof regelwert.$inferSelect): Regelwert => ({
-  id: r.id, schluessel: r.schluessel as Regelwert['schluessel'], gav: r.gav, wert: r.wert, quelle: r.quelle, gueltigAb: r.gueltigAb,
+  id: r.id, schluessel: r.schluessel as Regelwert['schluessel'], gav: r.gav, stufe: r.stufe, alterVon: r.alterVon, alterBis: r.alterBis, wert: r.wert, quelle: r.quelle, gueltigAb: r.gueltigAb,
   gueltigBis: r.gueltigBis ?? '', bemerkung: r.bemerkung, ...audit(r),
 });
 
+const VOM_GAV: readonly string[] = ['ferien', 'feiertag', 'dreizehnter'];
+
 /** Gültige Sätze an einem Tag; ein GAV-Eintrag geht dem allgemeinen vor */
-export async function saetzeFuer(tx: Tx, gav: string, tag: string) {
+export async function saetzeFuer(tx: Tx, gav: string, tag: string, alter: number | null = null): Promise<AktuelleSaetze> {
   const rows = await tx
     .select()
     .from(regelwert)
     .where(and(lte(regelwert.gueltigAb, tag), or(isNull(regelwert.gueltigBis), gte(regelwert.gueltigBis, tag)), gav ? inArray(regelwert.gav, ['', gav]) : eq(regelwert.gav, '')))
     .orderBy(desc(regelwert.gueltigAb));
-  const saetze: Partial<Record<KalkSatz, number | null>> = {};
-  const quellen: Partial<Record<KalkSatz, string>> = {};
-  let mindestlohn: { wert: number; quelle: string } | null = null;
+  const saetze: AktuelleSaetze['saetze'] = {};
+  const quellen: AktuelleSaetze['quellen'] = {};
+  const loehne = new Map<string, AktuelleSaetze['mindestloehne'][number]>();
+  const mitAlter = (r: (typeof rows)[number]) => r.alterVon !== null || r.alterBis !== null;
+  const passt = (r: (typeof rows)[number]) => !mitAlter(r) || (alter !== null && alter >= (r.alterVon ?? 0) && alter <= (r.alterBis ?? 999));
+  // Reihenfolge: GAV vor allgemein, Altersregel vor Standard, neueste zuerst
   for (const spez of [true, false]) {
-    for (const r of rows.filter((x) => (x.gav !== '') === spez)) {
+    for (const r of rows.filter((x) => (x.gav !== '') === spez && passt(x)).sort((x, y) => Number(mitAlter(y)) - Number(mitAlter(x)))) {
+      if (r.wert === null) continue;
       if (r.schluessel === 'mindestlohn') {
-        if (spez && !mindestlohn && r.wert !== null) mindestlohn = { wert: r.wert, quelle: r.quelle };
+        if (spez && !loehne.has(r.stufe)) loehne.set(r.stufe, { stufe: r.stufe, wert: r.wert, quelle: r.quelle });
         continue;
       }
       const k = r.schluessel as KalkSatz;
-      if (!(KALK_SAETZE as readonly string[]).includes(k) || k in saetze || r.wert === null) continue;
+      if (!(KALK_SAETZE as readonly string[]).includes(k) || k in saetze) continue;
+      // Fehlt der Satz im GAV, nicht auf das gesetzliche Minimum ausweichen: es könnte zu tief sein
+      if (gav && !spez && VOM_GAV.includes(k)) continue;
       saetze[k] = r.wert;
       quellen[k] = r.quelle ? `${r.quelle}${spez ? ` (GAV ${r.gav})` : ''}` : spez ? `GAV ${r.gav}` : 'Regelwerk';
     }
   }
-  return { saetze, quellen, mindestlohn };
+  return { saetze, quellen, kumuliert: gav !== '', mindestloehne: [...loehne.values()].sort((x, y) => x.stufe.localeCompare(y.stufe, 'de', { numeric: true })) };
 }
 
 /* ---------- Einsatz ---------- */
@@ -75,8 +83,8 @@ async function einsatzLaden(tx: Tx, id: string): Promise<Einsatz> {
     kandidatId: e.candidateId, kandidat: name(r.cn, r.cv), ab: e.ab, abZeit: e.abZeit, endeVoraussichtlich: e.endeVoraussichtlich ?? '',
     kuendigungAm: e.kuendigungAm ?? '', austrittsgrund: e.austrittsgrund, einsatzAls: e.einsatzAls, uvg: e.uvg, ktg: e.ktg,
     einsatzdauer: e.einsatzdauer as Einsatz['einsatzdauer'], kontaktId: e.contactId, meldenBei: e.meldenBei, kostenstelleId: e.kostenstelleId, plz: e.plz,
-    arbeitsort: e.arbeitsort, kanton: e.kanton as Einsatz['kanton'], arbeitszeit: e.arbeitszeit, beschaeftigungsgrad: e.beschaeftigungsgrad, gav: e.gav,
-    kalkulation: e.kalkulation, spesen: e.spesen, beraterId: e.beraterId, berater: r.berater ?? '', beraterAnteil: e.beraterAnteil,
+    arbeitsort: e.arbeitsort, kanton: e.kanton as Einsatz['kanton'], arbeitszeit: e.arbeitszeit, beschaeftigungsgrad: e.beschaeftigungsgrad, gav: e.gav, lohnklasse: e.lohnklasse,
+    kalkulation: { ...e.kalkulation, kumuliert: e.kalkulation.kumuliert ?? false }, spesen: e.spesen, beraterId: e.beraterId, berater: r.berater ?? '', beraterAnteil: e.beraterAnteil,
     signatur: e.signatur as Einsatz['signatur'], stunden: s?.s ?? 0, ...audit(e),
   };
 }
@@ -226,14 +234,15 @@ export async function verleihRoutes(app: FastifyInstance) {
   );
 
   app.get('/api/regelwerte/aktuell', async (req) => {
-    const q = z.object({ gav: z.string().trim().max(120).default(''), tag: z.iso.date().optional() }).parse(req.query);
-    return withCtx(ctxOf(req.auth), (tx) => saetzeFuer(tx, q.gav, q.tag ?? heute()));
+    const q = z.object({ gav: z.string().trim().max(120).default(''), tag: z.iso.date().optional(), alter: z.coerce.number().int().min(0).max(120).optional() }).parse(req.query);
+    return withCtx(ctxOf(req.auth), (tx) => saetzeFuer(tx, q.gav, q.tag ?? heute(), q.alter ?? null));
   });
 
   app.get('/api/gavs', async (req): Promise<string[]> =>
     withCtx(ctxOf(req.auth), async (tx) => {
-      const r = await tx.selectDistinct({ gav: regelwert.gav }).from(regelwert).where(sql`${regelwert.gav} <> ''`).orderBy(regelwert.gav);
-      return r.map((x) => x.gav);
+      const r = await tx.selectDistinct({ gav: regelwert.gav }).from(regelwert).where(sql`${regelwert.gav} <> ''`);
+      // GAV Personalverleih zuerst: er gilt, wenn kein Branchen-GAV gilt
+      return r.map((x) => x.gav).sort((x, y) => Number(y === 'GAV Personalverleih') - Number(x === 'GAV Personalverleih') || x.localeCompare(y, 'de'));
     }),
   );
 

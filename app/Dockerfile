@@ -31,6 +31,8 @@ COPY api/data api/data
 COPY api/tsconfig.json api/
 COPY --from=build /app/web/dist web/dist
 COPY docker-start.sh ./
+# Windows-Zeilenenden (CRLF) entfernen, sonst bricht sh ab
+RUN sed -i 's/\r$//' docker-start.sh
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

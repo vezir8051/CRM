@@ -3,8 +3,8 @@
 services:
   geheimnisse:
     image: rapport-crm:demo
+    build: .
     user: root
-    pull_policy: never   # Image entsteht beim Build des Dienstes app
     volumes: [geheimnisse:/s, ./demo/geheimnisse.cjs:/geheimnisse.cjs:ro]
     entrypoint: ["node", "/geheimnisse.cjs"]
 
@@ -12,7 +12,8 @@ services:
     image: postgres:16
     depends_on: { geheimnisse: { condition: service_completed_successfully } }
     environment: { POSTGRES_PASSWORD_FILE: /s/pg_super }
-    volumes: [geheimnisse:/s:ro, daten:/var/lib/postgresql/data, ./demo/rollen.sh:/docker-entrypoint-initdb.d/rollen.sh:ro]
+    volumes: [geheimnisse:/s:ro, daten:/var/lib/postgresql/data]
+    entrypoint: ["sh", "-c", "cp /s/rollen.sh /docker-entrypoint-initdb.d/ && exec docker-entrypoint.sh postgres"]
     healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres", "-d", "crm"], interval: 3s, retries: 20 }
 
   app:

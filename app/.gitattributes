@@ -1,0 +1,4 @@
+# Skripte laufen im Linux-Container: immer LF, auch bei Checkout unter Windows
+*.sh  text eol=lf
+*.cjs text eol=lf
+Dockerfile text eol=lf

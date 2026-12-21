@@ -1,0 +1,111 @@
+/* Testdaten (nur erfunden, als Test markiert). Läuft als Eigentümer-Rolle. Leert vorher alle Tabellen. */
+import { drizzle } from 'drizzle-orm/node-postgres';
+import pg from 'pg';
+import { hashPassword } from '../auth/password';
+import * as s from './schema';
+
+const url = process.env.DATABASE_URL_OWNER;
+const pw = process.env.SEED_PASSWORD;
+if (!url) throw new Error('DATABASE_URL_OWNER fehlt (.env)');
+if (!pw || pw.length < 10) throw new Error('SEED_PASSWORD (mind. 10 Zeichen) fehlt in .env');
+
+const pool = new pg.Pool({ connectionString: url });
+const db = drizzle(pool, { schema: s });
+
+// Deterministischer Zufall, damit die Testdaten bei jedem Lauf gleich sind
+let seed = 42;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+const pick = <T>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;
+
+const NACHNAMEN = ['Ammann', 'Bachmann', 'Baumann', 'Berger', 'Bieri', 'Bühler', 'Egli', 'Fischer', 'Frei', 'Gerber', 'Graf', 'Hofer', 'Huber', 'Kaufmann', 'Keller', 'Koch', 'Kunz', 'Lüthi', 'Marti', 'Meier', 'Moser', 'Müller', 'Roth', 'Schmid', 'Schneider', 'Steiner', 'Suter', 'Weber', 'Widmer', 'Wyss', 'Zbinden', 'Zürcher', 'Bernasconi', 'Rossi', 'Ferrari', 'Rochat', 'Favre', 'Kovačević', 'Krasniqi', 'Silva', 'Pereira', 'Yilmaz', 'Muster'];
+const VORNAMEN_M = ['Adrian', 'Beat', 'Daniel', 'David', 'Fabian', 'Lukas', 'Luca', 'Marco', 'Max', 'Nico', 'Pascal', 'Reto', 'Simon', 'Stefan', 'Thomas', 'Urs', 'Arben', 'João'];
+const VORNAMEN_F = ['Andrea', 'Anna', 'Corinne', 'Elena', 'Jasmin', 'Julia', 'Laura', 'Lea', 'Melanie', 'Nina', 'Sandra', 'Sarah', 'Selina', 'Vanessa', 'Leonora', 'Ana'];
+const ORTE_ZH: [string, string][] = [['8001', 'Zürich'], ['8400', 'Winterthur'], ['8600', 'Dübendorf'], ['8800', 'Thalwil'], ['8640', 'Rapperswil'], ['8302', 'Kloten'], ['8953', 'Dietikon']];
+const ORTE_BE: [string, string][] = [['3001', 'Bern'], ['3600', 'Thun'], ['2502', 'Biel/Bienne'], ['3400', 'Burgdorf'], ['3027', 'Bern'], ['4900', 'Langenthal']];
+const FIRMA_A = ['Aare', 'Alpen', 'Emme', 'Jura', 'Limmat', 'Linth', 'Reuss', 'Rhein', 'Seeland', 'Thur'];
+const FIRMA_B = ['Bau', 'Elektro', 'Gastro', 'Holz', 'Logistik', 'Montage', 'Technik', 'Reinigung'];
+const FUNKTIONEN = [['HR-Leiter/in', 'HR'], ['Rekrutierung', 'HR'], ['Geschäftsführer/in', 'Geschäftsleitung'], ['Bauführer/in', 'Bau'], ['Werkstattchef/in', 'Produktion'], ['Lohnbuchhaltung', 'Finanzen']] as const;
+
+const tel = (i: number) => `000 000 ${String(10 + (i % 90)).padStart(2, '0')} ${String(i % 100).padStart(2, '0')}`;
+const mail = (v: string, n: string) => `${v}.${n}`.toLowerCase().normalize('NFD').replace(/[^a-z.]/g, '') + '@example.com';
+
+await pool.query('TRUNCATE tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, customer, contact, activity, saved_search CASCADE');
+
+const [t] = await db.insert(s.tenant).values({ name: 'Muster Personal AG (Test)', hotline: '000 000 00 00', supportMail: 'support@example.com', isTest: true }).returning();
+const tenantId = t!.id;
+const [zh, be] = await db.insert(s.branch).values([{ tenantId, name: 'Zürich', kuerzel: 'ZH' }, { tenantId, name: 'Bern', kuerzel: 'BE' }]).returning();
+
+const hash = await hashPassword(pw);
+const users = await db.insert(s.appUser).values([
+  { email: 'vha@example.com', name: 'Vera Hartmann (Test)', visum: 'VHA', passwordHash: hash },
+  { email: 'lbr@example.com', name: 'Luca Brunner (Test)', visum: 'LBR', passwordHash: hash },
+  { email: 'sme@example.com', name: 'Sandra Meier (Test)', visum: 'SME', passwordHash: hash },
+  { email: 'adm@example.com', name: 'Admin (Test)', visum: 'ADM', passwordHash: hash },
+]).returning();
+const [vha, lbr, sme, adm] = users as [typeof users[0], typeof users[0], typeof users[0], typeof users[0]];
+await db.insert(s.membership).values([
+  { tenantId, userId: vha.id, roles: ['berater'], homeBranchId: zh!.id, branchIds: [zh!.id] },
+  { tenantId, userId: lbr.id, roles: ['berater'], homeBranchId: be!.id, branchIds: [be!.id] },
+  { tenantId, userId: sme.id, roles: ['backoffice'], homeBranchId: zh!.id, branchIds: [] },
+  { tenantId, userId: adm.id, roles: ['admin', 'backoffice'], homeBranchId: zh!.id, branchIds: [] },
+]);
+
+const auditBy = (visum: string, tage: number) => {
+  const d = new Date(Date.now() - tage * 86400000);
+  return { erfasstAm: d, erfasstVisum: visum, mutiertAm: d, mutiertVisum: visum };
+};
+
+const kandidaten = Array.from({ length: 160 }, (_, i) => {
+  const zuerich = i % 3 !== 0;
+  const w = rnd() < 0.45;
+  const vorname = i === 0 ? 'Max' : pick(w ? VORNAMEN_F : VORNAMEN_M);
+  const nachname = i === 0 ? 'Muster' : pick(NACHNAMEN);
+  const [plz, ort] = pick(zuerich ? ORTE_ZH : ORTE_BE);
+  const berater = zuerich ? vha : lbr;
+  return {
+    tenantId, branchId: (zuerich ? zh : be)!.id, nr: 7001 + i, anrede: w ? 'Frau' : 'Herr', nachname, vorname, plz, ort,
+    telefon: tel(i), email: mail(vorname, nachname), status: rnd() < 0.85 ? 'aktiv' : 'inaktiv', beraterId: berater.id, isTest: true,
+    ...auditBy(berater.visum, Math.floor(rnd() * 400)),
+  };
+});
+const cands = await db.insert(s.candidate).values(kandidaten).returning({ id: s.candidate.id, branchId: s.candidate.branchId });
+
+const firmen = Array.from({ length: 36 }, (_, i) => {
+  const zuerich = i % 3 !== 0;
+  const [plz, ort] = pick(zuerich ? ORTE_ZH : ORTE_BE);
+  const berater = zuerich ? vha : lbr;
+  return {
+    tenantId, branchId: (zuerich ? zh : be)!.id, nr: 70000101 + i, firma: `${FIRMA_A[i % FIRMA_A.length]} ${FIRMA_B[(i * 3) % FIRMA_B.length]} Muster AG`,
+    plz, ort, telefon: tel(200 + i), email: `info${i + 1}@example.com`, status: rnd() < 0.9 ? 'aktiv' : 'inaktiv', beraterId: berater.id, isTest: true,
+    ...auditBy(berater.visum, Math.floor(rnd() * 800)),
+  };
+});
+const custs = await db.insert(s.customer).values(firmen).returning({ id: s.customer.id, branchId: s.customer.branchId });
+
+let kontaktNr = 1;
+const kontakte = custs.flatMap((c, i) =>
+  Array.from({ length: 1 + (i % 4) }, () => {
+    const w = rnd() < 0.5;
+    const vorname = pick(w ? VORNAMEN_F : VORNAMEN_M);
+    const nachname = pick(NACHNAMEN);
+    const [funktion, abteilung] = pick(FUNKTIONEN);
+    return { tenantId, customerId: c.id, nr: kontaktNr++, anrede: w ? 'Frau' : 'Herr', nachname, vorname, funktion, abteilung, telefon: tel(500 + kontaktNr), email: mail(vorname, nachname), isTest: true, ...auditBy('VHA', 100) };
+  }),
+);
+await db.insert(s.contact).values(kontakte);
+
+await db.insert(s.activity).values(
+  cands.slice(0, 20).map((c, i) => ({
+    tenantId, branchId: c.branchId, candidateId: c.id, art: pick(['Telefon', 'E-Mail', 'Sonstiges'] as const), datum: new Date(Date.now() - i * 3600000 * 7),
+    kurzinfo: 'Testeintrag: Verfügbarkeit besprochen', ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
+  })),
+);
+
+await db.insert(s.counter).values([
+  { tenantId, art: 'kandidat', wert: 7000 + kandidaten.length },
+  { tenantId, art: 'kunde', wert: 70000100 + firmen.length },
+  { tenantId, art: 'kontakt', wert: kontaktNr - 1 },
+]);
+
+console.log(`Testdaten: ${kandidaten.length} Kandidaten, ${firmen.length} Kunden, ${kontakte.length} Kontakte, 4 Benutzer (vha, lbr, sme, adm @example.com)`);
+await pool.end();

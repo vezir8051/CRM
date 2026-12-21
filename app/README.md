@@ -1,0 +1,35 @@
+# Rapport CRM (Schritt 1: Grundgerüst)
+
+Web-App für Personalvermittlung und Personalverleih (Schweiz). React + TypeScript, Fastify, PostgreSQL.
+Alle Daten sind erfundene Testdaten und als Test markiert.
+
+## Aufbau
+
+- `shared/` Rechte, Eingabeschemas (zod), Antworttypen
+- `api/` Fastify, Drizzle, Migrationen in `api/drizzle/`, Seed mit Testdaten
+- `web/` React, Vite, Tailwind
+
+## Lokal starten
+
+1. PostgreSQL 16 oder neuer. Rollen und Datenbank anlegen (Passwörter selbst wählen):
+   ```sql
+   CREATE ROLE crm_owner LOGIN PASSWORD '…';
+   CREATE ROLE crm_app LOGIN PASSWORD '…' NOBYPASSRLS;
+   CREATE DATABASE crm OWNER crm_owner;
+   ```
+2. `.env.example` nach `.env` kopieren und Werte eintragen.
+3. `npm install`, dann `npm run db:migrate` und `npm run db:seed`.
+4. `npm run dev` (API auf 127.0.0.1:3001, Web auf http://localhost:5180).
+
+Testbenutzer (Passwort = `SEED_PASSWORD`): `vha@example.com` (Berater Zürich), `lbr@example.com` (Berater Bern),
+`sme@example.com` (Backoffice, alle Filialen), `adm@example.com` (Admin).
+
+## Sicherheit
+
+- Mandant und Filiale über Row Level Security (`app.tenant_id`, `app.branch_ids` pro Transaktion)
+- Sitzung als httpOnly-Cookie, in der DB nur als SHA-256; Sperre nach 5 Fehlversuchen in 15 Minuten
+- Erfassungs- und Mutationsdatum mit Visum auf allen Stammdaten
+
+## Prüfen
+
+`npm run typecheck`, `npm test` (braucht laufende Datenbank; setzt die Testdaten neu).

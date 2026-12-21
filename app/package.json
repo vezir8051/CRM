@@ -1,0 +1,14 @@
+{
+  "name": "crm-app",
+  "private": true,
+  "type": "module",
+  "workspaces": ["shared", "api", "web"],
+  "scripts": {
+    "dev": "npm run dev -w api & npm run dev -w web",
+    "db:migrate": "npm run migrate -w api",
+    "db:seed": "npm run seed -w api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build -w web"
+  }
+}

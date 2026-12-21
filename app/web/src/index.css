@@ -1,0 +1,90 @@
+@import 'tailwindcss';
+
+/* Design-DNA «Rapportblock statt Cockpit»: warme Grautöne, ein Akzent (Petrol), Linien statt Schatten */
+@custom-variant dark (&:where([data-theme='dunkel'], [data-theme='dunkel'] *));
+
+:root {
+  --bg: oklch(0.975 0.004 80);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.955 0.005 80);
+  --bar: oklch(0.93 0.006 80);
+  --line: oklch(0.88 0.007 80);
+  --fg: oklch(0.24 0.01 80);
+  --muted: oklch(0.47 0.012 80);
+  --accent: oklch(0.47 0.085 195);
+  --accent-hover: oklch(0.41 0.085 195);
+  --accent-fg: oklch(0.99 0 0);
+  --accent-soft: oklch(0.94 0.03 195);
+  --ok: oklch(0.6 0.14 150);
+  --danger: oklch(0.53 0.17 27);
+  --warn-bg: oklch(0.95 0.05 85);
+  --warn-fg: oklch(0.4 0.08 70);
+  --radius: 4px;
+}
+[data-theme='dunkel'] {
+  --bg: oklch(0.2 0.006 80);
+  --surface: oklch(0.24 0.006 80);
+  --surface-2: oklch(0.28 0.007 80);
+  --bar: oklch(0.3 0.008 80);
+  --line: oklch(0.36 0.008 80);
+  --fg: oklch(0.93 0.005 80);
+  --muted: oklch(0.72 0.01 80);
+  --accent: oklch(0.7 0.09 195);
+  --accent-hover: oklch(0.76 0.09 195);
+  --accent-fg: oklch(0.2 0.02 195);
+  --accent-soft: oklch(0.32 0.04 195);
+  --ok: oklch(0.72 0.15 150);
+  --danger: oklch(0.7 0.16 27);
+  --warn-bg: oklch(0.33 0.05 80);
+  --warn-fg: oklch(0.9 0.06 85);
+}
+/* Klassisch: graue Balken, kantiger, dichter */
+[data-design='klassisch'] {
+  --radius: 2px;
+  --surface-2: var(--bar);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-bar: var(--bar);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-danger: var(--danger);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-fg: var(--warn-fg);
+  --radius-ui: var(--radius);
+  --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+html {
+  font-size: 14px;
+}
+body {
+  @apply bg-bg font-sans text-fg antialiased;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
+.input {
+  @apply h-8 w-full rounded-ui border border-line bg-surface px-2.5 text-[13px] text-fg outline-none focus:border-accent;
+}

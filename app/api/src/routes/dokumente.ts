@@ -1,24 +1,28 @@
 /* Schritt 5: Korrespondenz. Vorlagen (Platzhalter), Dokumente erstellen (PDF), Dokumentablage, Zusatzdokumente.
    Jedes erstellte Dokument schreibt eine Aktivität (Abschnitt 8). */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { and, desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, type SQL } from 'drizzle-orm';
 import {
-  DokumentErstellen, DokumenteFilter, kalkulieren, honorarRechnen, UPLOAD_MAX, UPLOAD_TYPEN, VorlageAendern, VorlageFelder,
+  DokumentErstellen, DokumenteFilter, kalkulieren, honorarRechnen, UPLOAD_MAX, UPLOAD_TYPEN, VorlageAendern, vorlageErraten, VorlageFelder,
   type DokumentZeile, type Vorlage, type VorlageFuer,
 } from '@crm/shared';
 import { withCtx, type Tx } from '../db/client';
 import { activity, appUser, branch, candidate, contact, customer, dokument, einsatz, festvermittlung, vorlage } from '../db/schema';
 import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
 import { chf, datumCh, fuellen, textPdf } from '../pdf';
+import { DOCX, docxFuellen, docxText } from '../word';
 import { audit, nextNr, protokoll } from './stammdaten';
 
 type Auth = FastifyRequest['auth'];
 const veraltet = () => new Problem(409, 'Datensatz wurde inzwischen geändert', 'Bitte neu laden und die Änderung wiederholen.');
 const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 
-const toVorlage = (r: typeof vorlage.$inferSelect): Vorlage => ({
+// Ohne die Word-Datei selbst: die Liste bleibt klein
+const { datei: _datei, ...VORLAGE_SPALTEN } = getTableColumns(vorlage);
+
+const toVorlage = (r: Omit<typeof vorlage.$inferSelect, 'datei'>): Vorlage => ({
   id: r.id, name: r.name, typ: r.typ as Vorlage['typ'], fuer: r.fuer as Vorlage['fuer'], sprache: r.sprache as Vorlage['sprache'], inhalt: r.inhalt,
-  isTest: r.isTest, ...audit(r),
+  isTest: r.isTest, dateiname: r.dateiname, ...audit(r),
 });
 
 /* ---------- Platzhalter-Werte ---------- */
@@ -149,13 +153,16 @@ async function bezugLaden(tx: Tx, a: Auth, fuer: VorlageFuer, id: string): Promi
 export async function dokumentAusVorlage(tx: Tx, a: Auth, v: typeof vorlage.$inferSelect, id: string) {
   const b = await bezugLaden(tx, a, v.fuer as VorlageFuer, id);
   const test = b.test || v.isTest;
-  const daten = await textPdf({ titel: v.name, text: fuellen(v.inhalt, b.werte), fuss: `${b.werte['filiale.name'] ?? ''} · ${b.werte.heute}`, test });
-  const name = `${v.typ} ${b.name}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+  const daten = v.datei
+    ? docxFuellen(v.datei, b.werte)
+    : await textPdf({ titel: v.name, text: fuellen(v.inhalt, b.werte), fuss: `${b.werte['filiale.name'] ?? ''} · ${b.werte.heute}`, test });
+  // Word-Dokumente haben keinen Test-Vermerk im Text: darum im Dateinamen
+  const name = (v.datei ? `${test ? 'TEST ' : ''}${v.name} ${b.name}.docx` : `${v.typ} ${b.name}.pdf`).replace(/[\\/:*?"<>|]/g, '_');
   const [d] = await tx
     .insert(dokument)
     .values({
       tenantId: a.tenantId, branchId: b.branchId, candidateId: b.candidateId, customerId: b.customerId, contactId: b.contactId, einsatzId: b.einsatzId,
-      festvermittlungId: b.festvermittlungId, vorlageId: v.id, typ: v.typ, name, mime: 'application/pdf', groesse: daten.length, daten, isTest: test, ...auditNew(a),
+      festvermittlungId: b.festvermittlungId, vorlageId: v.id, typ: v.typ, name, mime: v.datei ? DOCX : 'application/pdf', groesse: daten.length, daten, isTest: test, ...auditNew(a),
     })
     .returning({ id: dokument.id });
   await aktivitaet(tx, a, b, 'Dokument', `Dokument erstellt: ${v.typ}`, name);
@@ -195,12 +202,58 @@ export async function dokumentZeilen(tx: Tx, wo: SQL | undefined): Promise<Dokum
 export async function dokumenteRoutes(app: FastifyInstance) {
   // Zusatzdokumente kommen als rohe Daten (PDF, JPEG, PNG)
   app.addContentTypeParser('application/pdf', { parseAs: 'buffer', bodyLimit: UPLOAD_MAX }, (_req, body, done) => done(null, body));
+  app.addContentTypeParser(DOCX, { parseAs: 'buffer', bodyLimit: UPLOAD_MAX }, (_req, body, done) => done(null, body));
+
+  /** Word-Datei aus der Anfrage: geprüft, mit ausgelesenem Text */
+  const wordDatei = (req: FastifyRequest) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Problem(415, 'Nur Word-Dateien (.docx)');
+    let roh = 'Vorlage.docx';
+    try {
+      roh = decodeURIComponent(String(req.headers['x-dateiname'] ?? roh));
+    } catch {
+      // ungültig kodierter Name: Standardname
+    }
+    return { datei: req.body, dateiname: roh.replace(/[\\/:*?"<>|\x00-\x1F]/g, '_').slice(0, 150), inhalt: docxText(req.body) };
+  };
 
   /* ---------- Vorlagen ---------- */
 
   app.get('/api/vorlagen', async (req): Promise<Vorlage[]> => {
     need(req, 'kandidat.lesen');
-    return withCtx(ctxOf(req.auth), async (tx) => (await tx.select().from(vorlage).orderBy(vorlage.name)).map(toVorlage));
+    return withCtx(ctxOf(req.auth), async (tx) => (await tx.select(VORLAGE_SPALTEN).from(vorlage).orderBy(vorlage.name)).map(toVorlage));
+  });
+
+  /** Word-Vorlage hochladen: Name, Typ und Bezug werden vorgeschlagen */
+  app.post('/api/vorlagen/datei', async (req): Promise<Vorlage> => {
+    need(req, 'kunde.schreiben');
+    const w = wordDatei(req);
+    const a = req.auth;
+    return withCtx(ctxOf(a), async (tx) => {
+      const [r] = await tx.insert(vorlage).values({ ...vorlageErraten(w.dateiname, w.inhalt), sprache: 'Deutsch', ...w, tenantId: a.tenantId, ...auditNew(a) }).returning();
+      await protokoll(tx, a, 'erfassen', 'vorlage', r!.id);
+      return toVorlage(r!);
+    });
+  });
+
+  app.put('/api/vorlage/:id/datei', async (req): Promise<Vorlage> => {
+    need(req, 'kunde.schreiben');
+    const { id } = IdParam.parse(req.params);
+    const w = wordDatei(req);
+    const a = req.auth;
+    return withCtx(ctxOf(a), async (tx) => {
+      const [r] = await tx.update(vorlage).set({ ...w, isTest: false, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(vorlage.id, id)).returning();
+      if (!r) throw new Problem(404, 'Vorlage nicht gefunden');
+      await protokoll(tx, a, 'aendern', 'vorlage', id, ['datei']);
+      return toVorlage(r);
+    });
+  });
+
+  app.get('/api/vorlage/:id/datei', async (req, reply) => {
+    need(req, 'kandidat.lesen');
+    const { id } = IdParam.parse(req.params);
+    const v = await withCtx(ctxOf(req.auth), async (tx) => (await tx.select({ n: vorlage.dateiname, d: vorlage.datei }).from(vorlage).where(eq(vorlage.id, id)))[0]);
+    if (!v?.d) throw new Problem(404, 'Keine Word-Datei');
+    return reply.header('content-type', DOCX).header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(v.n)}`).send(v.d);
   });
 
   app.post('/api/vorlagen', async (req): Promise<Vorlage> => {
@@ -220,10 +273,12 @@ export async function dokumenteRoutes(app: FastifyInstance) {
     const { stand, felder } = VorlageAendern.parse(req.body);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
-      const [alt] = await tx.select({ m: vorlage.mutiertAm }).from(vorlage).where(eq(vorlage.id, id)).for('update');
+      const [alt] = await tx.select({ m: vorlage.mutiertAm, inhalt: vorlage.inhalt }).from(vorlage).where(eq(vorlage.id, id)).for('update');
       if (!alt) throw new Problem(404, 'Vorlage nicht gefunden');
       if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
-      const [r] = await tx.update(vorlage).set({ ...felder, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(vorlage.id, id)).returning();
+      // Neuer Text ersetzt eine Word-Datei
+      const ohneWord = felder.inhalt !== undefined && felder.inhalt !== alt.inhalt ? { datei: null, dateiname: '' } : {};
+      const [r] = await tx.update(vorlage).set({ ...felder, ...ohneWord, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(vorlage.id, id)).returning();
       await protokoll(tx, a, 'aendern', 'vorlage', id, Object.keys(felder));
       return toVorlage(r!);
     });
@@ -238,7 +293,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
       if (!v) throw new Problem(404, 'Vorlage nicht gefunden');
       const [r] = await tx
         .insert(vorlage)
-        .values({ tenantId: a.tenantId, name: `${v.name} (Kopie)`.slice(0, 120), typ: v.typ, fuer: v.fuer, sprache: v.sprache, inhalt: v.inhalt, isTest: v.isTest, ...auditNew(a) })
+        .values({ tenantId: a.tenantId, name: `${v.name} (Kopie)`.slice(0, 120), typ: v.typ, fuer: v.fuer, sprache: v.sprache, inhalt: v.inhalt, datei: v.datei, dateiname: v.dateiname, isTest: v.isTest, ...auditNew(a) })
         .returning();
       await protokoll(tx, a, 'erfassen', 'vorlage', r!.id, ['kopie']);
       return toVorlage(r!);

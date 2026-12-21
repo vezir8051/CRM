@@ -1,6 +1,6 @@
 /* Hilfen für Verleih, Vermittlung und Korrespondenz (Schritt 5) */
 import { useQuery } from '@tanstack/react-query';
-import type { DokumentZeile } from '@crm/shared';
+import type { DokumentZeile, Vorlage } from '@crm/shared';
 import { api, ApiError } from './api';
 
 export const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
@@ -19,19 +19,25 @@ export function useDokumente(filter: { kandidat?: string | null; kunde?: string 
 export const dokumentOeffnen = (id: string) => window.open(`/api/dokument/${id}/datei`, '_blank', 'noopener');
 
 /** Zusatzdokument (PDF, JPEG, PNG bis 5 MB) zum Einsatz hochladen */
-export async function zusatzHochladen(einsatzId: string, datei: File) {
+export const zusatzHochladen = (einsatzId: string, datei: File) => hochladen<DokumentZeile>(`/einsatz/${einsatzId}/dokumente`, 'POST', datei, datei.type || 'application/octet-stream');
+
+/** Word-Vorlage neu hochladen oder die Datei einer bestehenden Vorlage ersetzen */
+export const vorlageHochladen = (datei: File, id?: string) =>
+  hochladen<Vorlage>(id ? `/vorlage/${id}/datei` : '/vorlagen/datei', id ? 'PUT' : 'POST', datei, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+async function hochladen<T>(pfad: string, method: 'POST' | 'PUT', datei: File, typ: string): Promise<T> {
   if (datei.size > 5 * 1024 * 1024) throw new ApiError(413, 'Datei zu gross: höchstens 5 MB.');
-  const res = await fetch(`/api/einsatz/${einsatzId}/dokumente`, {
-    method: 'POST',
+  const res = await fetch(`/api${pfad}`, {
+    method,
     credentials: 'same-origin',
-    headers: { 'x-requested-with': 'crm', 'content-type': datei.type || 'application/octet-stream', 'x-dateiname': encodeURIComponent(datei.name) },
+    headers: { 'x-requested-with': 'crm', 'content-type': typ, 'x-dateiname': encodeURIComponent(datei.name) },
     body: datei,
   });
   if (!res.ok) {
     const p = (await res.json().catch(() => ({}))) as { title?: string; detail?: string };
     throw new ApiError(res.status, [p.title, p.detail].filter(Boolean).join(': ') || `Fehler ${res.status}`);
   }
-  return res.json() as Promise<DokumentZeile>;
+  return res.json() as Promise<T>;
 }
 
 /** Zahl aus Eingabefeld (leer = null) */

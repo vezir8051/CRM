@@ -508,7 +508,7 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
                   <JaNein key={d} label={d} value={dokumente.includes(d)} onChange={(v) => setDokumente((x) => (v ? [...x, d] : x.filter((y) => y !== d)))} />
                 ))}
               </div>
-              <p className="mt-1 text-[12px] text-muted">Speichern erstellt den Einsatz und die gewählten Dokumente als PDF aus den Vorlagen.</p>
+              <p className="mt-1 text-[12px] text-muted">Speichern erstellt den Einsatz und die gewählten Dokumente (Textvorlage: PDF, Word-Vorlage: Word) aus den Vorlagen.</p>
             </Block>
           ) : (
             <div className="grid gap-2.5 px-1 sm:grid-cols-3">

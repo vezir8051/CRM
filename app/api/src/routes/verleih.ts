@@ -147,7 +147,7 @@ async function vertragsDokumente(tx: Tx, a: Auth, fuer: 'einsatz' | 'festvermitt
   const hinweise: string[] = [];
   let n = 0;
   for (const typ of typen) {
-    const [v] = await tx.select().from(vorlage).where(and(eq(vorlage.fuer, fuer), eq(vorlage.typ, typ))).orderBy(asc(vorlage.erfasstAm)).limit(1);
+    const [v] = await tx.select().from(vorlage).where(and(eq(vorlage.fuer, fuer), eq(vorlage.typ, typ))).orderBy(asc(vorlage.isTest), desc(vorlage.erfasstAm)).limit(1);
     if (!v) {
       hinweise.push(`Keine Vorlage «${typ}» vorhanden. Bitte unter Korrespondenz → Vorlagen erfassen.`);
       continue;

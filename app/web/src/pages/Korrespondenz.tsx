@@ -4,13 +4,13 @@ import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Pencil, Replace, Trash2 } from 'lucide-react';
 import {
-  PLATZHALTER, REGEL_SCHLUESSEL, regelLabel, VORLAGE_FUER, VORLAGE_SPRACHEN, VORLAGE_TYPEN,
+  PLATZHALTER, platzhalterIn, REGEL_SCHLUESSEL, regelLabel, vorlageErraten, VORLAGE_FUER, VORLAGE_SPRACHEN, VORLAGE_TYPEN,
   type DokumentZeile, type ListEntry, type Regelwert, type RegelwertFelder, type Vorlage, type VorlageFelder, type VorlageFuer,
 } from '@crm/shared';
 import { api } from '@/lib/api';
 import { fmtDatum, fmtDatumZeit } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
-import { dokumentOeffnen, heute, useDokumente, zahl } from '@/lib/schritt5';
+import { dokumentOeffnen, heute, useDokumente, vorlageHochladen, zahl } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Datum, Mehrzeilig, Raster, Text, Zahl } from '@/components/form';
@@ -95,7 +95,7 @@ export function DokumentErstellen() {
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['dokumente'] });
       void qc.invalidateQueries({ queryKey: ['aktivitaeten'] });
-      setMeldung({ art: 'ok', text: `${r.ids.length} Dokument(e) erstellt und als Aktivität «Dokument» eingetragen.`, aktion: r.ids.length === 1 ? { label: 'PDF öffnen', onClick: () => dokumentOeffnen(r.ids[0]!) } : undefined });
+      setMeldung({ art: 'ok', text: `${r.ids.length} Dokument(e) erstellt und als Aktivität «Dokument» eingetragen.`, aktion: r.ids.length === 1 ? { label: 'Dokument öffnen', onClick: () => dokumentOeffnen(r.ids[0]!) } : undefined });
       setSchritt(1);
     },
     onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
@@ -136,7 +136,7 @@ export function DokumentErstellen() {
         </section>
       ) : (
         <section className="rounded-ui border border-line bg-surface p-3">
-          <p className="mb-2 text-[13px]">{gewaehlt.length} Empfänger ({FUER_LABEL[art]}). Pro Empfänger wird ein PDF erstellt und in der Dokumentenhistory abgelegt.</p>
+          <p className="mb-2 text-[13px]">{gewaehlt.length} Empfänger ({FUER_LABEL[art]}). Pro Empfänger wird ein Dokument erstellt (Word-Vorlage: Word, Textvorlage: PDF) und in der Dokumentenhistory abgelegt.</p>
           <Auswahl label="Vorlage" value={vorlageId} onChange={setVorlageId} optionen={passend.map((v) => [v.id, `${v.name} (${v.sprache})`] as const)} className="max-w-md" />
           {!passend.length && !vorlagen.isLoading && <p className="mt-2 text-[13px] text-muted">Für diese Empfänger gibt es noch keine Vorlage. Bitte unter «Vorlagen erstellen / anpassen» anlegen.</p>}
           <div className="mt-3 flex justify-between">
@@ -177,19 +177,44 @@ export function VorlagenAnsicht() {
   const kopieren = useMutation({ mutationFn: (v: Vorlage) => api<Vorlage>(`/vorlage/${v.id}/kopieren`, { method: 'POST' }), onSuccess: (v) => { neuLaden(); setMeldung({ art: 'ok', text: `Kopie «${v.name}» erstellt.` }); }, onError: fehler });
   const loeschen = useMutation({ mutationFn: (v: Vorlage) => api(`/vorlage/${v.id}`, { method: 'DELETE' }), onSuccess: neuLaden, onError: fehler });
 
-  /** .txt einlesen: neue Vorlage oder Inhalt einer bestehenden ersetzen */
-  const einlesen = async (file: File) => {
-    if (file.size > 200_000) return setMeldung({ art: 'fehler', text: 'Datei zu gross: höchstens 200 KB Text.' });
-    if (!/\.txt$/i.test(file.name)) return setMeldung({ art: 'fehler', text: 'Bitte eine Textdatei (.txt) wählen.' });
-    const inhalt = (await file.text()).slice(0, 50_000);
-    if (ersetzen) {
-      speichern.mutate({ v: ersetzen, f: { inhalt } });
-      setErsetzen(null);
-    } else setEdit({ v: null, f: { ...leereVorlage(), name: file.name.replace(/\.txt$/i, '').slice(0, 120), inhalt } });
+  const bearbeiten = (v: Vorlage) => setEdit({ v, f: { name: v.name, typ: v.typ, fuer: v.fuer, sprache: v.sprache, inhalt: v.inhalt } });
+
+  /** Word (.docx) oder Text (.txt): neue Vorlagen, oder Datei einer bestehenden ersetzen */
+  const einlesen = async (dateien: File[]) => {
+    const ziel = ersetzen;
+    setErsetzen(null);
+    const text = dateien.find((d) => /\.txt$/i.test(d.name));
+    if (text) {
+      if (text.size > 200_000) return setMeldung({ art: 'fehler', text: 'Datei zu gross: höchstens 200 KB Text.' });
+      const inhalt = (await text.text()).slice(0, 50_000);
+      if (ziel) speichern.mutate({ v: ziel, f: { inhalt } });
+      else setEdit({ v: null, f: { ...leereVorlage(), ...vorlageErraten(text.name, inhalt), inhalt } });
+      return;
+    }
+    const fertig: Vorlage[] = [];
+    const probleme: string[] = [];
+    for (const d of ziel ? dateien.slice(0, 1) : dateien) {
+      if (/\.doc$/i.test(d.name)) probleme.push(`${d.name}: altes Word-Format. Bitte in Word als .docx speichern.`);
+      else if (!/\.docx$/i.test(d.name)) probleme.push(`${d.name}: bitte .docx oder .txt wählen.`);
+      else
+        try {
+          fertig.push(await vorlageHochladen(d, ziel?.id));
+        } catch (e) {
+          probleme.push(`${d.name}: ${(e as Error).message}`);
+        }
+    }
+    neuLaden();
+    setMeldung(
+      probleme.length
+        ? { art: 'fehler', text: [fertig.length ? `${fertig.length} hochgeladen.` : '', ...probleme].filter(Boolean).join(' ') }
+        : { art: 'ok', text: fertig.length === 1 ? `Vorlage «${fertig[0]!.name}» hochgeladen. Bitte Typ und «Für» prüfen.` : `${fertig.length} Vorlagen hochgeladen. Bitte bei jeder Typ und «Für» prüfen.` },
+    );
+    if (fertig.length === 1) bearbeiten(fertig[0]!);
   };
 
   const spalten: Spalte<Vorlage>[] = [
     { key: 'name', label: 'Name', wert: (v) => v.name, className: 'w-full', anzeige: (v) => <>{v.name}{v.isTest && <span className="ml-2 rounded-full bg-warn-bg px-1.5 text-[11px] text-warn-fg">Test</span>}</> },
+    { key: 'format', label: 'Format', wert: (v) => (v.dateiname ? 'Word' : 'Text') },
     { key: 'typ', label: 'Dokumenttyp', wert: (v) => v.typ },
     { key: 'fuer', label: 'Für', wert: (v) => FUER_LABEL[v.fuer] },
     { key: 'sprache', label: 'Sprache', wert: (v) => v.sprache },
@@ -210,15 +235,15 @@ export function VorlagenAnsicht() {
         leer="Keine Vorlagen"
         aktionen={(v) => (
           <span className="flex">
-            <IconButton label={`${v.name} editieren`} disabled={!darf} onClick={() => setEdit({ v, f: { name: v.name, typ: v.typ, fuer: v.fuer, sprache: v.sprache, inhalt: v.inhalt } })}><Pencil size={15} /></IconButton>
+            <IconButton label={`${v.name} editieren`} disabled={!darf} onClick={() => bearbeiten(v)}><Pencil size={15} /></IconButton>
             <IconButton label={`${v.name} kopieren`} disabled={!darf} onClick={() => kopieren.mutate(v)}><Copy size={15} /></IconButton>
-            <IconButton label={`${v.name} ersetzen (Textdatei)`} disabled={!darf} onClick={() => { setErsetzen(v); datei.current?.click(); }}><Replace size={15} /></IconButton>
+            <IconButton label={`${v.name} ersetzen (Word oder Text)`} disabled={!darf} onClick={() => { setErsetzen(v); datei.current?.click(); }}><Replace size={15} /></IconButton>
             <IconButton label={`${v.name} löschen`} disabled={!darf} onClick={() => window.confirm(`Vorlage «${v.name}» löschen?`) && loeschen.mutate(v)}><Trash2 size={15} /></IconButton>
           </span>
         )}
       />
-      <p className="mt-2 text-[12px] text-muted">Die Testvorlagen sind Mustertexte ohne Rechtsgültigkeit. Verträge nach AVG müssen von einer Fachperson erstellt werden.</p>
-      <input ref={datei} type="file" accept=".txt,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void einlesen(f); e.target.value = ''; }} />
+      <p className="mt-2 text-[12px] text-muted">Word-Vorlagen (.docx) behalten Layout und Logo und ergeben ein Word-Dokument, Textvorlagen ein PDF. Mehrere Dateien auf einmal sind möglich. Die Testvorlagen sind Mustertexte ohne Rechtsgültigkeit. Verträge nach AVG müssen von einer Fachperson erstellt werden.</p>
+      <input ref={datei} type="file" accept=".docx,.txt" multiple aria-label="Vorlagen wählen" className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) void einlesen(f); e.target.value = ''; }} />
       <Dialog
         open={!!edit}
         onClose={() => setEdit(null)}
@@ -239,6 +264,7 @@ export function VorlagenAnsicht() {
               <Auswahl label="Für" value={edit.f.fuer} leer={null} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, fuer: v as VorlageFuer } })} optionen={VORLAGE_FUER.map((x) => [x, FUER_LABEL[x]] as const)} />
               <Auswahl label="Sprache" value={edit.f.sprache} leer={null} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, sprache: v as VorlageFelder['sprache'] } })} optionen={VORLAGE_SPRACHEN} />
             </Raster>
+            {edit.v?.dateiname ? <WordInfo v={edit.v} fuer={edit.f.fuer} onErsetzen={() => { setErsetzen(edit.v); datei.current?.click(); }} /> : <>
             <Mehrzeilig label="Text" value={edit.f.inhalt} onChange={(v) => setEdit({ ...edit, f: { ...edit.f, inhalt: v } })} zeilen={14} maxLength={50_000} />
             <div className="text-[12px] text-muted">
               Platzhalter (anklicken fügt am Ende ein):{' '}
@@ -248,10 +274,58 @@ export function VorlagenAnsicht() {
                 </button>
               ))}
             </div>
+            </>}
           </div>
         )}
       </Dialog>
     </WorkArea>
+  );
+}
+
+/** Word-Vorlage im Dialog: gefundene und mögliche Platzhalter, Datei holen oder ersetzen */
+function WordInfo({ v, fuer, onErsetzen }: { v: Vorlage; fuer: VorlageFuer; onErsetzen: () => void }) {
+  const [kopiert, setKopiert] = useState('');
+  const moeglich = PLATZHALTER[fuer];
+  const gefunden = platzhalterIn(v.inhalt);
+  const kennt = (p: string) => moeglich.some((m) => m.toLowerCase() === p.toLowerCase());
+  const unbekannt = gefunden.filter((p) => !kennt(p));
+  return (
+    <div className="grid gap-2 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">{v.dateiname}</span>
+        <a className="inline-flex h-8 items-center rounded-ui border border-line bg-surface px-3 font-medium hover:bg-surface-2" href={`/api/vorlage/${v.id}/datei`} download>
+          Word-Datei holen
+        </a>
+        <Button onClick={onErsetzen}>Datei ersetzen</Button>
+      </div>
+      <p>
+        {gefunden.length - unbekannt.length} Platzhalter gefunden.
+        {!gefunden.length && ' Ohne Platzhalter werden keine Stammdaten eingesetzt.'}
+      </p>
+      {unbekannt.length > 0 && (
+        <p role="alert" className="text-danger">
+          Nicht verfügbar für «{FUER_LABEL[fuer]}»: {unbekannt.map((p) => `{{${p}}}`).join(', ')}. Bitte «Für» prüfen oder in Word korrigieren.
+        </p>
+      )}
+      <div className="text-[12px] text-muted">
+        <p className="mb-1">Diese Platzhalter in Word an die gewünschte Stelle schreiben (anklicken kopiert):</p>
+        {moeglich.map((p) => (
+          <button
+            key={p}
+            type="button"
+            className={cn('mr-1.5 mb-1 rounded-ui border border-line px-1.5 font-mono hover:bg-surface-2', gefunden.some((g) => g.toLowerCase() === p.toLowerCase()) && 'bg-accent-soft text-fg')}
+            onClick={() => void navigator.clipboard.writeText(`{{${p}}}`).then(() => setKopiert(p), () => setKopiert(''))}
+          >
+            {`{{${p}}}`}
+          </button>
+        ))}
+        {kopiert && <p role="status">{`{{${kopiert}}}`} kopiert.</p>}
+      </div>
+      <details>
+        <summary className="cursor-pointer text-muted">Text der Vorlage ansehen</summary>
+        <pre className="mt-1 max-h-60 overflow-auto rounded-ui border border-line p-2 font-sans whitespace-pre-wrap">{v.inhalt}</pre>
+      </details>
+    </div>
   );
 }
 

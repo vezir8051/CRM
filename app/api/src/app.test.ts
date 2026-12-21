@@ -606,6 +606,57 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
     expect((await send(vha, 'PATCH', `/api/einsatz/${einsatz.id}`, { stand: alt, felder: { signatur: 'offen' } })).statusCode).toBe(409);
   });
 
+  it('Word-Vorlage: hochladen, Platzhalter über mehrere Textstücke füllen, Layout bleibt', async () => {
+    const { strToU8, strFromU8, unzipSync, zipSync } = await import('fflate');
+    const { DOCX, docxText } = await import('./word');
+    const sme = (await login('sme@example.com')).cookie;
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const logo = Buffer.from([1, 2, 3, 4]);
+    const bauen = (extra: Record<string, Uint8Array> = {}) =>
+      Buffer.from(
+        zipSync({
+          'word/document.xml': strToU8(
+            `<w:document ${W}><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Guten Tag {{kandi</w:t></w:r><w:proofErr w:type="x"/><w:r><w:t>dat.vor</w:t></w:r><w:r><w:t xml:space="preserve">name}} {{ Kandidat.Nachname }}!</w:t></w:r></w:p><w:p><w:r><w:t>{{gibt.esnicht}} A &amp; B</w:t></w:r></w:p></w:body></w:document>`,
+          ),
+          'word/header1.xml': strToU8(`<w:hdr ${W}><w:p><w:r><w:t>{{filiale.name}}</w:t></w:r></w:p></w:hdr>`),
+          'word/media/logo.png': logo,
+          ...extra,
+        }),
+      );
+    const laden = (cookie: string, body: Buffer, method: 'POST' | 'PUT' = 'POST', url = '/api/vorlagen/datei') =>
+      app.inject({ method, url, headers: { ...H, cookie, 'content-type': DOCX, 'x-dateiname': encodeURIComponent('Bestätigung Anstellung.docx') }, body });
+    const r = await laden(sme, bauen());
+    expect(r.statusCode).toBe(200);
+    const v = r.json() as { id: string; name: string; typ: string; fuer: string; dateiname: string; inhalt: string; mutiertAm: string };
+    expect(v).toMatchObject({ name: 'Bestätigung Anstellung', typ: 'Bestätigung', fuer: 'kandidat', dateiname: 'Bestätigung Anstellung.docx' });
+    expect(v.inhalt).toContain('{{kandidat.vorname}}');
+    expect((await laden(sme, Buffer.from('kein word'))).statusCode).toBe(415);
+    expect((await laden(sme, bauen({ 'word/vbaProject.bin': logo }))).statusCode).toBe(415);
+
+    const id = ((await get(sme, '/api/liste/kandidaten')).json() as ListEntry[])[0]!.id;
+    const db = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await db.connect();
+    await db.query("UPDATE candidate SET vorname = 'Eva <&>' WHERE id = $1", [id]);
+    await db.end();
+    const { ids } = (await send(sme, 'POST', '/api/dokumente/erstellen', { vorlageId: v.id, ids: [id] })).json() as { ids: string[] };
+    const datei = await get(sme, `/api/dokument/${ids[0]}/datei`);
+    expect(datei.headers['content-type']).toContain('wordprocessingml');
+    const text = docxText(datei.rawPayload);
+    expect(text).toMatch(/Guten Tag Eva <&> \S+!/);
+    expect(text).toContain('{{gibt.esnicht}} A & B');
+    expect(text).toMatch(/^(Zürich|Bern)/);
+    const teile = unzipSync(datei.rawPayload);
+    expect(Buffer.from(teile['word/media/logo.png']!)).toEqual(logo);
+    expect(strFromU8(teile['word/document.xml']!)).toContain('<w:b/>');
+
+    // Text ändern macht wieder eine Textvorlage, Datei ersetzen eine Word-Vorlage
+    const t = (await send(sme, 'PATCH', `/api/vorlage/${v.id}`, { stand: v.mutiertAm, felder: { inhalt: 'Nur Text' } })).json();
+    expect(t.dateiname).toBe('');
+    expect((await get(sme, `/api/vorlage/${v.id}/datei`)).statusCode).toBe(404);
+    expect((await laden(sme, bauen(), 'PUT', `/api/vorlage/${v.id}/datei`)).json().dateiname).toContain('.docx');
+    expect((await send(sme, 'DELETE', `/api/vorlage/${v.id}`)).statusCode).toBe(200);
+  });
+
   it('Zusatzdokument: Dateikopf geprüft; Dokument erstellen aus Vorlage für mehrere Kandidaten', async () => {
     const vha = (await login('vha@example.com')).cookie;
     const einsaetze = (await get(vha, '/api/einsaetze')).json() as { id: string }[];

@@ -549,7 +549,11 @@ export const vorlage = pgTable('vorlage', {
   typ: text('typ').notNull(),
   fuer: text('fuer').notNull(),
   sprache: text('sprache').notNull(),
+  /** Text der Vorlage; bei einer Word-Vorlage der ausgelesene Text (nur Vorschau) */
   inhalt: t('inhalt'),
+  /** Word-Vorlage (.docx); leer = Textvorlage, ergibt ein PDF */
+  datei: bytea('datei'),
+  dateiname: t('dateiname'),
   isTest: boolean('is_test').notNull().default(false),
   ...audit,
 });

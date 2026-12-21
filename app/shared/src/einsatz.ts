@@ -402,7 +402,23 @@ export type VorlageFelder = z.infer<typeof VorlageFelder>;
 export const VorlageAendern = z.strictObject({ stand: z.iso.datetime({ offset: true }), felder: teilweise(VorlageFelder) });
 export interface Vorlage extends VorlageFelder, Audit {
   id: string;
+  /** Word-Vorlage: Dateiname; leer = Textvorlage */
+  dateiname: string;
   isTest: boolean;
+}
+
+/** Platzhalter in einem Vorlagentext, ohne Wiederholungen */
+export const platzhalterIn = (text: string) => [...new Set([...text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]!))];
+
+/** Dokumenttyp und Bezug aus Dateiname und Platzhaltern vorschlagen (danach änderbar) */
+export function vorlageErraten(dateiname: string, text: string): Pick<VorlageFelder, 'name' | 'typ' | 'fuer'> {
+  const name = dateiname.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim().slice(0, 120) || 'Vorlage';
+  const typ = [...VORLAGE_TYPEN].sort((a, b) => b.length - a.length).find((t) => name.toLowerCase().includes(t.toLowerCase())) ?? 'Sonstiges';
+  const p = platzhalterIn(text);
+  const hat = (x: string) => p.some((k) => k.toLowerCase().startsWith(`${x}.`));
+  const nachTyp = (EINSATZ_DOKUMENTE as readonly string[]).includes(typ) ? 'einsatz' : (FEST_DOKUMENTE as readonly string[]).includes(typ) ? 'festvermittlung' : null;
+  const fuer = nachTyp ?? (hat('einsatz') ? 'einsatz' : hat('fest') ? 'festvermittlung' : hat('kontakt') ? 'kontakt' : hat('kunde') && !hat('kandidat') ? 'kunde' : 'kandidat');
+  return { name, typ, fuer };
 }
 
 export const DokumentErstellen = z.strictObject({

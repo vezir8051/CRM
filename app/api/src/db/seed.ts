@@ -26,10 +26,14 @@ const FIRMA_A = ['Aare', 'Alpen', 'Emme', 'Jura', 'Limmat', 'Linth', 'Reuss', 'R
 const FIRMA_B = ['Bau', 'Elektro', 'Gastro', 'Holz', 'Logistik', 'Montage', 'Technik', 'Reinigung'];
 const FUNKTIONEN = [['HR-Leiter/in', 'HR'], ['Rekrutierung', 'HR'], ['Geschäftsführer/in', 'Geschäftsleitung'], ['Bauführer/in', 'Bau'], ['Werkstattchef/in', 'Produktion'], ['Lohnbuchhaltung', 'Finanzen']] as const;
 
+const STRASSEN = ['Bahnhofstrasse', 'Dorfstrasse', 'Hauptstrasse', 'Kirchweg', 'Industriestrasse', 'Seestrasse', 'Gartenweg', 'Schulstrasse'];
+const NATIONEN = ['Schweiz', 'Schweiz', 'Schweiz', 'Deutschland', 'Italien', 'Portugal', 'Kosovo', 'Spanien'];
+const BERUFE = ['Maurer/in', 'Elektroinstallateur/in', 'Logistiker/in', 'Koch/Köchin', 'Schreiner/in', 'Montage-Elektriker/in', 'Bauarbeiter/in', 'Reinigungsfachkraft', 'Kaufmann/Kauffrau', 'Polymechaniker/in', 'Lagermitarbeiter/in', 'Servicefachkraft'];
+const iso = (dt: Date) => dt.toISOString().slice(0, 10);
 const tel = (i: number) => `000 000 ${String(10 + (i % 90)).padStart(2, '0')} ${String(i % 100).padStart(2, '0')}`;
 const mail = (v: string, n: string) => `${v}.${n}`.toLowerCase().normalize('NFD').replace(/[^a-z.]/g, '') + '@example.com';
 
-await pool.query('TRUNCATE tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, customer, contact, activity, saved_search CASCADE');
+await pool.query('TRUNCATE tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log CASCADE');
 
 const [t] = await db.insert(s.tenant).values({ name: 'Muster Personal AG (Test)', hotline: '000 000 00 00', supportMail: 'support@example.com', isTest: true }).returning();
 const tenantId = t!.id;
@@ -62,13 +66,31 @@ const kandidaten = Array.from({ length: 160 }, (_, i) => {
   const nachname = i === 0 ? 'Muster' : pick(NACHNAMEN);
   const [plz, ort] = pick(zuerich ? ORTE_ZH : ORTE_BE);
   const berater = zuerich ? vha : lbr;
+  const nation = i === 0 ? 'Schweiz' : pick(NATIONEN);
+  const geb = new Date(1965 + Math.floor(rnd() * 40), Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 28));
+  const verf = pick(['Verfügbar', 'Verfügbar', 'Im Einsatz', 'Nicht verfügbar'] as const);
   return {
-    tenantId, branchId: (zuerich ? zh : be)!.id, nr: 7001 + i, anrede: w ? 'Frau' : 'Herr', nachname, vorname, plz, ort,
-    telefon: tel(i), email: mail(vorname, nachname), status: rnd() < 0.85 ? 'aktiv' : 'inaktiv', beraterId: berater.id, isTest: true,
+    tenantId, branchId: (zuerich ? zh : be)!.id, nr: 7001 + i, geschlecht: w ? 'weiblich' : 'männlich', nachname, vorname,
+    strasse: pick(STRASSEN), hausnr: String(1 + Math.floor(rnd() * 80)), land: 'Schweiz', plz, ort, kanton: zuerich ? 'ZH' : 'BE',
+    geburtsdatum: iso(geb), nationalitaet: nation, bewilligung: nation === 'Schweiz' ? 'CH' : pick(['B', 'C', 'C', 'L'] as const),
+    zivilstand: pick(['ledig', 'verheiratet', 'ledig', 'geschieden'] as const), spracheDok: 'Deutsch', lohnabrechnungPer: 'E-Mail',
+    kontaktangaben: [{ art: 'Mobile' as const, kontakt: tel(i), bemerkung: '' }, { art: 'E-Mail' as const, kontakt: mail(vorname, nachname), bemerkung: '' }],
+    fuehrerausweise: rnd() < 0.7 ? ['B' as const] : [],
+    statusZeitraeume: [{ status: verf, von: iso(new Date(Date.now() - Math.floor(rnd() * 60) * 86400000)), bis: '' }],
+    mitarbeiterinfo: 'Testdaten: erfundene Person.',
+    dsgEinwilligung: rnd() < 0.6, dsgAm: null as Date | null, dsgVisum: null as string | null,
+    status: rnd() < 0.85 ? 'aktiv' : 'inaktiv', beraterId: berater.id, isTest: true,
     ...auditBy(berater.visum, Math.floor(rnd() * 400)),
   };
-});
+}).map((k) => (k.dsgEinwilligung ? { ...k, dsgAm: k.erfasstAm, dsgVisum: k.erfasstVisum } : k));
 const cands = await db.insert(s.candidate).values(kandidaten).returning({ id: s.candidate.id, branchId: s.candidate.branchId });
+await db.insert(s.candidateBeruf).values(
+  cands.flatMap((c, i) =>
+    Array.from({ length: 1 + (i % 2) }, (_, j) => ({
+      tenantId, candidateId: c.id, beruf: BERUFE[(i + j * 5) % BERUFE.length]!, erlernt: j === 0, faehigkeitsausweis: j === 0 && i % 3 === 0, erwuenscht: true, ...auditBy('VHA', 30),
+    })),
+  ),
+);
 
 const firmen = Array.from({ length: 36 }, (_, i) => {
   const zuerich = i % 3 !== 0;
@@ -76,7 +98,10 @@ const firmen = Array.from({ length: 36 }, (_, i) => {
   const berater = zuerich ? vha : lbr;
   return {
     tenantId, branchId: (zuerich ? zh : be)!.id, nr: 70000101 + i, firma: `${FIRMA_A[i % FIRMA_A.length]} ${FIRMA_B[(i * 3) % FIRMA_B.length]} Muster AG`,
-    plz, ort, telefon: tel(200 + i), email: `info${i + 1}@example.com`, status: rnd() < 0.9 ? 'aktiv' : 'inaktiv', beraterId: berater.id, isTest: true,
+    strasse: pick(STRASSEN), hausnr: String(1 + Math.floor(rnd() * 120)), land: 'Schweiz', plz, ort, kanton: zuerich ? 'ZH' : 'BE',
+    branchen: [FIRMA_B[(i * 3) % FIRMA_B.length]!], dienstleistungen: i % 2 ? ['Temporär' as const] : ['Temporär' as const, 'Festanstellung' as const],
+    kategorie: pick(['A', 'B', 'C'] as const), fakturaPer: 'E-Mail', mahnungPer: 'Post',
+    telefon: tel(200 + i), email: `info${i + 1}@example.com`, status: rnd() < 0.9 ? 'aktiv' : 'inaktiv', beraterId: berater.id, isTest: true,
     ...auditBy(berater.visum, Math.floor(rnd() * 800)),
   };
 });
@@ -89,17 +114,26 @@ const kontakte = custs.flatMap((c, i) =>
     const vorname = pick(w ? VORNAMEN_F : VORNAMEN_M);
     const nachname = pick(NACHNAMEN);
     const [funktion, abteilung] = pick(FUNKTIONEN);
-    return { tenantId, customerId: c.id, nr: kontaktNr++, anrede: w ? 'Frau' : 'Herr', nachname, vorname, funktion, abteilung, telefon: tel(500 + kontaktNr), email: mail(vorname, nachname), isTest: true, ...auditBy('VHA', 100) };
+    return { tenantId, customerId: c.id, nr: kontaktNr++, anrede: w ? 'Frau' : 'Herr', nachname, vorname, funktion, abteilung, telefon: tel(500 + kontaktNr), handy: tel(700 + kontaktNr), email: mail(vorname, nachname), isTest: true, ...auditBy('VHA', 100) };
   }),
 );
 await db.insert(s.contact).values(kontakte);
 
-await db.insert(s.activity).values(
-  cands.slice(0, 20).map((c, i) => ({
+await db.insert(s.activity).values([
+  ...cands.slice(0, 20).map((c, i) => ({
     tenantId, branchId: c.branchId, candidateId: c.id, art: pick(['Telefon', 'E-Mail', 'Sonstiges'] as const), datum: new Date(Date.now() - i * 3600000 * 7),
     kurzinfo: 'Testeintrag: Verfügbarkeit besprochen', ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
   })),
-);
+  ...cands.slice(0, 8).map((c, i) => ({
+    tenantId, branchId: c.branchId, candidateId: c.id, art: 'Sonstiges', datum: new Date(Date.now() - i * 86400000),
+    kurzinfo: 'Testeintrag: Zeugnisse nachfordern', faelligAm: new Date(Date.now() + (i - 2) * 86400000), erledigt: i % 4 === 3,
+    ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
+  })),
+  ...custs.slice(0, 12).map((c, i) => ({
+    tenantId, branchId: c.branchId, customerId: c.id, art: pick(['Telefon', 'E-Mail'] as const), datum: new Date(Date.now() - i * 3600000 * 11),
+    kurzinfo: 'Testeintrag: Bedarf für nächsten Monat', ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
+  })),
+]);
 
 await db.insert(s.counter).values([
   { tenantId, art: 'kandidat', wert: 7000 + kandidaten.length },

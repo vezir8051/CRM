@@ -2,7 +2,8 @@
 export interface Unterpunkt {
   key: string;
   label: string;
-  schritt: number;
+  /** Bauschritt; «2b» = Unteransichten nach Schritt 2 */
+  schritt: number | string;
 }
 export interface Hauptpunkt {
   key: string;
@@ -13,16 +14,16 @@ export interface Hauptpunkt {
   unter: Unterpunkt[];
 }
 
-const u = (key: string, label: string, schritt: number): Unterpunkt => ({ key, label, schritt });
+const u = (key: string, label: string, schritt: number | string): Unterpunkt => ({ key, label, schritt });
 
 export const MENU: Hauptpunkt[] = [
   {
     key: 'kandidat', label: 'Kandidat', bezug: 'kandidat', start: 'profil',
-    unter: [u('vorschau', 'Vorschau', 2), u('profil', 'Profil', 2), u('stammdaten', 'Stammdaten', 2), u('qualifikationen', 'Qualifikationen', 2), u('werdegang', 'Werdegang', 2), u('lohnparameter', 'Lohnparameter', 2), u('quellensteuer', 'Quellensteuer', 2), u('diverses', 'Diverses', 2), u('history', 'Kandidat History', 2), u('lohndaten', 'Lohndaten', 2)],
+    unter: [u('vorschau', 'Vorschau', 2), u('profil', 'Profil', 2), u('stammdaten', 'Stammdaten', 2), u('qualifikationen', 'Qualifikationen', '2b'), u('werdegang', 'Werdegang', '2b'), u('lohnparameter', 'Lohnparameter', '2b'), u('quellensteuer', 'Quellensteuer', '2b'), u('diverses', 'Diverses', '2b'), u('history', 'Kandidat History', 2), u('lohndaten', 'Lohndaten', '2b')],
   },
   {
     key: 'kunde', label: 'Kunde', bezug: 'kunde', start: 'profil',
-    unter: [u('vorschau', 'Vorschau', 2), u('profil', 'Profil', 2), u('stammdaten', 'Stammdaten', 2), u('kontakte', 'Kontakte', 2), u('konditionen', 'Konditionen', 2), u('sonstiges', 'Sonstiges', 2), u('vakanzen', 'Vakanzen', 4), u('history', 'Kunden History', 2), u('faktorzuteilung', 'Faktorzuteilung', 2), u('kostenstellen', 'Kostenstellen', 2)],
+    unter: [u('vorschau', 'Vorschau', 2), u('profil', 'Profil', 2), u('stammdaten', 'Stammdaten', 2), u('kontakte', 'Kontakte', 2), u('konditionen', 'Konditionen', '2b'), u('sonstiges', 'Sonstiges', '2b'), u('vakanzen', 'Vakanzen', 4), u('history', 'Kunden History', 2), u('faktorzuteilung', 'Faktorzuteilung', '2b'), u('kostenstellen', 'Kostenstellen', '2b')],
   },
   { key: 'bewerbung', label: 'Bewerbung', start: 'bewerbung', unter: [u('bewerbung', 'Bewerbung', 4), u('history', 'Bewerbungen History/Dokumente', 4)] },
   { key: 'verleih', label: 'Verleih', start: 'history', unter: [u('history', 'Verleih History', 5), u('neu', 'Verleih - Neu', 5), u('vorschuss', 'Vorschuss', 5)] },

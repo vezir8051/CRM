@@ -22,6 +22,27 @@
       "when": 1797858444319,
       "tag": "0002_rls_filiale_fix",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797859049172,
+      "tag": "0003_schritt2_felder",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797859049935,
+      "tag": "0004_schritt2_alte_felder",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797859058481,
+      "tag": "0005_schritt2_rls",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,12 @@
 /* Datenbankschema Schritt 1. Fachtabellen tragen tenant_id (RLS) und Erfassung/Mutation mit Visum. */
 import { sql } from 'drizzle-orm';
-import { bigserial, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigserial, boolean, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import type { Kontaktangabe, StatusZeitraum, Zusatzadresse } from '@crm/shared';
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+const d = (name: string) => date(name, { mode: 'string' });
+const t = (name: string) => text(name).notNull().default('');
+const b = (name: string) => boolean(name).notNull().default(false);
 
 const id = () => uuid('id').primaryKey().default(sql`gen_random_uuid()`);
 const tenantId = () => uuid('tenant_id').notNull().references(() => tenant.id);
@@ -96,18 +102,79 @@ export const candidate = pgTable('candidate', {
   tenantId: tenantId(),
   branchId: uuid('branch_id').notNull().references(() => branch.id),
   nr: integer('nr').notNull(),
-  anrede: text('anrede').notNull().default(''),
+  geschlecht: t('geschlecht'),
   nachname: text('nachname').notNull(),
-  vorname: text('vorname').notNull().default(''),
-  plz: text('plz').notNull().default(''),
-  ort: text('ort').notNull().default(''),
-  telefon: text('telefon').notNull().default(''),
-  email: text('email').notNull().default(''),
+  vorname: t('vorname'),
+  zusatz: t('zusatz'),
+  strasse: t('strasse'),
+  hausnr: t('hausnr'),
+  hausnrZusatz: t('hausnr_zusatz'),
+  land: t('land'),
+  plz: t('plz'),
+  ort: t('ort'),
+  kanton: t('kanton'),
+  gemeindeNr: t('gemeinde_nr'),
+  zusatzadressen: jsonb('zusatzadressen').$type<Zusatzadresse[]>().notNull().default([]),
+  geburtsdatum: d('geburtsdatum'),
+  ahvNr: t('ahv_nr'),
+  ahvKarte: b('ahv_karte'),
+  nationalitaet: t('nationalitaet'),
+  bewilligung: t('bewilligung'),
+  quellensteuer: b('quellensteuer'),
+  bewilligungBis: d('bewilligung_bis'),
+  einreise: d('einreise'),
+  zwischenverdienst: b('zwischenverdienst'),
+  kinder: b('kinder'),
+  kinderAnzahl: integer('kinder_anzahl'),
+  alleinerziehend: b('alleinerziehend'),
+  zivilstand: t('zivilstand'),
+  zivilstandAb: d('zivilstand_ab'),
+  heimatort: t('heimatort'),
+  spracheDok: t('sprache_dok'),
+  internetExport: b('internet_export'),
+  exportNr: t('export_nr'),
+  mailing: b('mailing'),
+  signaturmethode: t('signaturmethode'),
+  personalTyp: t('personal_typ'),
+  lohnSelektion: t('lohn_selektion'),
+  lohnabrechnungPer: t('lohnabrechnung_per'),
+  kontaktangaben: jsonb('kontaktangaben').$type<Kontaktangabe[]>().notNull().default([]),
+  mobilitaet: t('mobilitaet'),
+  fuehrerausweise: text('fuehrerausweise').array().notNull().default(sql`'{}'::text[]`),
   status: text('status').notNull().default('aktiv'),
   beraterId: uuid('berater_id').references(() => appUser.id),
+  dsgEinwilligung: b('dsg_einwilligung'),
+  dsgAm: timestamp('dsg_am', { withTimezone: true }),
+  dsgVisum: text('dsg_visum'),
+  externeNr: t('externe_nr'),
+  mitarbeiterinfo: t('mitarbeiterinfo'),
+  mitarbeiterprofil: t('mitarbeiterprofil'),
+  statusZeitraeume: jsonb('status_zeitraeume').$type<StatusZeitraum[]>().notNull().default([]),
   isTest: boolean('is_test').notNull().default(false),
   ...audit,
 }, (t) => [uniqueIndex('candidate_nr_uq').on(t.tenantId, t.nr), index('candidate_name_idx').on(t.tenantId, t.nachname, t.vorname)]);
+
+/** Foto zum Kandidaten (max. 2 MB, nur JPEG/PNG/WebP) */
+export const candidateFoto = pgTable('candidate_foto', {
+  candidateId: uuid('candidate_id').primaryKey().references(() => candidate.id, { onDelete: 'cascade' }),
+  tenantId: tenantId(),
+  mime: text('mime').notNull(),
+  daten: bytea('daten').notNull(),
+  ...audit,
+});
+
+/** Berufe des Kandidaten (Qualifikationen) */
+export const candidateBeruf = pgTable('candidate_beruf', {
+  id: id(),
+  tenantId: tenantId(),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id, { onDelete: 'cascade' }),
+  beruf: text('beruf').notNull(),
+  erlernt: b('erlernt'),
+  faehigkeitsausweis: b('faehigkeitsausweis'),
+  erwuenscht: b('erwuenscht'),
+  bemerkung: t('bemerkung'),
+  ...audit,
+}, (t) => [index('candidate_beruf_idx').on(t.candidateId)]);
 
 export const customer = pgTable('customer', {
   id: id(),
@@ -115,11 +182,26 @@ export const customer = pgTable('customer', {
   branchId: uuid('branch_id').notNull().references(() => branch.id),
   nr: integer('nr').notNull(),
   firma: text('firma').notNull(),
-  plz: text('plz').notNull().default(''),
-  ort: text('ort').notNull().default(''),
-  telefon: text('telefon').notNull().default(''),
-  email: text('email').notNull().default(''),
+  zusatz: t('zusatz'),
+  strasse: t('strasse'),
+  hausnr: t('hausnr'),
+  land: t('land'),
+  plz: t('plz'),
+  ort: t('ort'),
+  kanton: t('kanton'),
+  telefon: t('telefon'),
+  email: t('email'),
+  duns: t('duns'),
+  zusatzadressen: jsonb('zusatzadressen').$type<Zusatzadresse[]>().notNull().default([]),
+  branchen: text('branchen').array().notNull().default(sql`'{}'::text[]`),
+  dienstleistungen: text('dienstleistungen').array().notNull().default(sql`'{}'::text[]`),
+  gav: t('gav'),
+  kategorie: t('kategorie'),
   status: text('status').notNull().default('aktiv'),
+  fakturaPer: t('faktura_per'),
+  mahnungPer: t('mahnung_per'),
+  zusammenarbeitsvertrag: d('zusammenarbeitsvertrag'),
+  noga: t('noga'),
   beraterId: uuid('berater_id').references(() => appUser.id),
   isTest: boolean('is_test').notNull().default(false),
   ...audit,
@@ -136,6 +218,7 @@ export const contact = pgTable('contact', {
   funktion: text('funktion').notNull().default(''),
   abteilung: text('abteilung').notNull().default(''),
   telefon: text('telefon').notNull().default(''),
+  handy: t('handy'),
   email: text('email').notNull().default(''),
   isTest: boolean('is_test').notNull().default(false),
   ...audit,
@@ -153,6 +236,9 @@ export const activity = pgTable('activity', {
   datum: timestamp('datum', { withTimezone: true }).notNull(),
   kurzinfo: text('kurzinfo').notNull(),
   text: text('text').notNull().default(''),
+  /** To Do: Fälligkeit und Status */
+  faelligAm: timestamp('faellig_am', { withTimezone: true }),
+  erledigt: b('erledigt'),
   ...audit,
 }, (t) => [index('activity_candidate_idx').on(t.candidateId, t.datum), index('activity_customer_idx').on(t.customerId, t.datum)]);
 
@@ -167,3 +253,18 @@ export const savedSearch = pgTable('saved_search', {
   kriterien: jsonb('kriterien').notNull(),
   ...audit,
 });
+
+/** Protokoll: wer hat welchen Datensatz wann geöffnet oder geändert (Abschnitt 9) */
+export const auditLog = pgTable('audit_log', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  tenantId: tenantId(),
+  userId: uuid('user_id').notNull().references(() => appUser.id),
+  visum: text('visum').notNull(),
+  am: now('am'),
+  /** lesen | erfassen | aendern | loeschen */
+  aktion: text('aktion').notNull(),
+  tabelle: text('tabelle').notNull(),
+  datensatzId: uuid('datensatz_id').notNull(),
+  /** geänderte Feldnamen (keine Werte) */
+  felder: text('felder').array().notNull().default(sql`'{}'::text[]`),
+}, (t) => [index('audit_log_datensatz_idx').on(t.tenantId, t.datensatzId, t.am)]);

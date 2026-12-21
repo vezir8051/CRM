@@ -1,13 +1,15 @@
 /* HTTP-Schicht: Sitzung prüfen, Rechte prüfen, Eingaben validieren, dann Fachlogik im Mandantenkontext. */
-import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyReply } from 'fastify';
 import cookie from '@fastify/cookie';
 import { and, asc, count, desc, eq, gt, ilike, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { ActivityInput, Kriterien, LISTEN, LoginInput, PrefsInput, SavedSearchInput, type Kopf, type ListEntry, type Me, type Recht, type SavedSearch } from '@crm/shared';
-import { authDb, pool, withCtx, type Ctx } from './db/client';
-import { activity, appUser, branch, candidate, contact, counter, customer, loginAttempt, membership, savedSearch, tenant, userPref } from './db/schema';
+import { ActivityInput, Kriterien, LISTEN, LoginInput, PrefsInput, SavedSearchInput, type Kopf, type ListEntry, type Me, type SavedSearch } from '@crm/shared';
+import { authDb, pool, withCtx } from './db/client';
+import { activity, appUser, branch, candidate, contact, customer, loginAttempt, membership, savedSearch, tenant, userPref } from './db/schema';
 import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
+import { auditNew, ctxOf, IdParam, need, Problem } from './http';
+import { stammdatenRoutes } from './routes/stammdaten';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -15,21 +17,6 @@ declare module 'fastify' {
   }
 }
 
-/** Fehler nach RFC 9457 (Problem Details) */
-class Problem extends Error {
-  constructor(public status: number, public title: string, public detail?: string) {
-    super(title);
-  }
-}
-
-const ctxOf = (a: Auth): Ctx => ({ tenantId: a.tenantId, userId: a.userId, branchIds: a.branchIds });
-const auditNew = (a: Auth) => ({ erfasstVisum: a.visum, mutiertVisum: a.visum });
-
-function need(req: FastifyRequest, recht: Recht) {
-  if (!req.auth.rechte.includes(recht)) throw new Problem(403, 'Keine Berechtigung', `Dafür fehlt das Recht «${recht}».`);
-}
-
-const IdParam = z.object({ id: z.uuid() });
 const MAX_FEHLVERSUCHE = 5;
 const SPERRE_MIN = 15;
 
@@ -229,14 +216,6 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
     return { id: r.id, nr: r.nr, name: r.firma, ort: r.ort };
   });
 
-  app.get('/api/kunde/:id/kontakte', async (req) => {
-    need(req, 'kunde.lesen');
-    const { id } = IdParam.parse(req.params);
-    return withCtx(ctxOf(req.auth), (tx) =>
-      tx.select({ id: contact.id, nachname: contact.nachname, vorname: contact.vorname, funktion: contact.funktion }).from(contact).where(eq(contact.customerId, id)).orderBy(asc(contact.nachname)),
-    );
-  });
-
   /* ---------- Aktivität ---------- */
 
   app.post('/api/aktivitaet', async (req) => {
@@ -254,21 +233,13 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
       }
       const [r] = await tx
         .insert(activity)
-        .values({ tenantId: a.tenantId, branchId: (c ?? k)!.b, ...input, datum: new Date(input.datum), ...auditNew(a) })
+        .values({ tenantId: a.tenantId, branchId: (c ?? k)!.b, ...input, datum: new Date(input.datum), faelligAm: input.faelligAm ? new Date(input.faelligAm) : null, ...auditNew(a) })
         .returning({ id: activity.id });
       return r;
     });
   });
 
-  return app;
-}
+  await stammdatenRoutes(app);
 
-/** Nächste laufende Nummer (Kandidat, Kunde, Kontakt) – für spätere Schritte */
-export async function nextNr(tx: Parameters<Parameters<typeof withCtx>[1]>[0], tenantId: string, art: string) {
-  const [r] = await tx
-    .insert(counter)
-    .values({ tenantId, art, wert: 1 })
-    .onConflictDoUpdate({ target: [counter.tenantId, counter.art], set: { wert: sql`${counter.wert} + 1` } })
-    .returning({ wert: counter.wert });
-  return r!.wert;
+  return app;
 }

@@ -37,6 +37,8 @@ export const ActivityInput = z
     candidateId: z.uuid().nullable().default(null),
     customerId: z.uuid().nullable().default(null),
     contactId: z.uuid().nullable().default(null),
+    /** gesetzt = To Do mit Fälligkeit */
+    faelligAm: z.iso.datetime({ offset: true }).nullable().default(null),
   })
   .refine((a) => a.candidateId || a.customerId, { message: 'Kandidat oder Kunde wählen' })
   .refine((a) => !a.contactId || a.customerId, { message: 'Kontakt nur zusammen mit Kunde' });

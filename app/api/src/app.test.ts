@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import type { ListEntry, Me } from '@crm/shared';
+import { isAhvNr, type HistoryZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -110,5 +110,89 @@ describe('Gespeicherte Suchen und Aktivität', () => {
     expect(bad.statusCode).toBe(400);
     const leer = await app.inject({ method: 'POST', url: '/api/aktivitaet', headers: { ...H, cookie: vha }, payload: { art: 'Telefon', datum: base.datum, kurzinfo: 'x' } });
     expect(leer.statusCode).toBe(400);
+  });
+});
+
+describe('Schritt 2: Kandidat und Kunde', () => {
+  const send = (cookie: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown, extra: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...H, cookie, ...extra }, payload: payload as never });
+  // Testnummer mit gültiger Prüfziffer (keine reale Person)
+  const ahv = Array.from({ length: 10 }, (_, i) => `756.0000.0000.0${i}`).find(isAhvNr)!;
+
+  it('Kandidat erfassen, ändern, Konflikt, ungültige AHV', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const neu = await send(vha, 'POST', '/api/kandidat', { nachname: 'Muster', vorname: 'Erika', geburtsdatum: '1990-05-01', dsgEinwilligung: true });
+    expect(neu.statusCode).toBe(200);
+    const k = neu.json() as Kandidat;
+    expect(k.nr).toBe(7161);
+    expect(k.erfasstVisum).toBe('VHA');
+    expect(k.dsgVisum).toBe('VHA');
+    expect(k.filiale).toBe('Zürich');
+
+    const bad = await send(vha, 'PATCH', `/api/kandidat/${k.id}`, { stand: k.mutiertAm, felder: { ahvNr: '756.1111.1111.10' === ahv ? '756.1' : '756.1111.1111.10' } });
+    expect(bad.statusCode).toBe(400);
+    const ok = await send(vha, 'PATCH', `/api/kandidat/${k.id}`, { stand: k.mutiertAm, felder: { ahvNr: ahv, ort: 'Winterthur', statusZeitraeume: [{ status: 'Verfügbar', von: '2026-12-01', bis: '' }] } });
+    expect(ok.statusCode).toBe(200);
+    const k2 = ok.json() as Kandidat;
+    expect(k2.ort).toBe('Winterthur');
+    expect(k2.geburtsdatum).toBe('1990-05-01');
+    // alter Stand → Konflikt
+    expect((await send(vha, 'PATCH', `/api/kandidat/${k.id}`, { stand: k.mutiertAm, felder: { ort: 'Bern' } })).statusCode).toBe(409);
+    // fremde Filiale nicht änderbar (Sperre aus dem Test oben zuerst aufheben)
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await c.connect();
+    await c.query("delete from login_attempt where user_id = (select id from app_user where email = 'lbr@example.com')");
+    await c.end();
+    const lbr = (await login('lbr@example.com')).cookie;
+    expect((await send(lbr, 'PATCH', `/api/kandidat/${k.id}`, { stand: k2.mutiertAm, felder: { ort: 'Bern' } })).statusCode).toBe(404);
+  });
+
+  it('Protokoll schreibt Lesen und Ändern ohne Werte', async () => {
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await c.connect();
+    const r = await c.query("select aktion, felder from audit_log where tabelle = 'candidate' order by id");
+    await c.end();
+    const aktionen = r.rows.map((x) => x.aktion);
+    expect(aktionen).toContain('erfassen');
+    expect(aktionen).toContain('aendern');
+    expect(r.rows.find((x) => x.aktion === 'aendern')!.felder).toContain('ahvNr');
+    expect(JSON.stringify(r.rows)).not.toContain('756.');
+  });
+
+  it('Foto: nur echte Bilder, max. Grösse', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const [k] = (await get(vha, '/api/liste/kandidaten')).json() as ListEntry[];
+    const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+    expect((await send(vha, 'PUT', `/api/kandidat/${k!.id}/foto`, png, { 'content-type': 'image/png' })).statusCode).toBe(200);
+    expect((await get(vha, `/api/kandidat/${k!.id}/foto`)).headers['content-type']).toBe('image/png');
+    expect((await send(vha, 'PUT', `/api/kandidat/${k!.id}/foto`, Buffer.from('<svg/>'), { 'content-type': 'image/png' })).statusCode).toBe(415);
+    expect((await send(vha, 'PUT', `/api/kandidat/${k!.id}/foto`, Buffer.from('x'), { 'content-type': 'image/svg+xml' })).statusCode).toBe(415);
+    const vs = (await get(vha, `/api/kandidat/${k!.id}/vorschau`)).json() as KandidatVorschau;
+    expect(vs.kandidat.hatFoto).toBe(true);
+    expect(vs.berufe.length).toBeGreaterThan(0);
+  });
+
+  it('History: To Do erledigen, Aktivität löschen', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const [k] = (await get(vha, '/api/liste/kandidaten')).json() as ListEntry[];
+    const neu = await send(vha, 'POST', '/api/aktivitaet', { art: 'Sonstiges', datum: new Date().toISOString(), kurzinfo: 'To Do Test', candidateId: k!.id, faelligAm: new Date(Date.now() + 86400000).toISOString() });
+    const id = neu.json().id as string;
+    let h = (await get(vha, `/api/kandidat/${k!.id}/history`)).json() as HistoryZeile[];
+    expect(h.find((x) => x.id === id)!.faelligAm).not.toBeNull();
+    expect((await send(vha, 'PATCH', `/api/aktivitaet/${id}`, { erledigt: true })).statusCode).toBe(200);
+    expect((await send(vha, 'DELETE', `/api/aktivitaet/${id}`)).statusCode).toBe(200);
+    h = (await get(vha, `/api/kandidat/${k!.id}/history`)).json() as HistoryZeile[];
+    expect(h.some((x) => x.id === id)).toBe(false);
+  });
+
+  it('Kunde erfassen und ändern, Berater muss zum Mandanten gehören', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const r = await send(vha, 'POST', '/api/kunde', { firma: 'Test Muster GmbH', noga: '412000', dienstleistungen: ['Temporär'] });
+    expect(r.statusCode).toBe(200);
+    const k = r.json() as Kunde;
+    expect((await send(vha, 'PATCH', `/api/kunde/${k.id}`, { stand: k.mutiertAm, felder: { noga: 'abc' } })).statusCode).toBe(400);
+    expect((await send(vha, 'PATCH', `/api/kunde/${k.id}`, { stand: k.mutiertAm, felder: { beraterId: '00000000-0000-4000-8000-000000000000' } })).statusCode).toBe(400);
+    const ok = await send(vha, 'PATCH', `/api/kunde/${k.id}`, { stand: k.mutiertAm, felder: { ort: 'Zürich', zusammenarbeitsvertrag: '2026-01-15' } });
+    expect((ok.json() as Kunde).zusammenarbeitsvertrag).toBe('2026-01-15');
   });
 });

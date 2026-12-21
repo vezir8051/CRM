@@ -58,7 +58,8 @@ export function BewerbungAssistent() {
   const k = kandidat.data;
   const dsgOk = !!k?.dsgEinwilligung && !!k.dsgAm;
   const kontakt = kontakte.data?.find((x) => x.id === kontaktId);
-  const weiterMoeglich = [!!k && dsgOk, !!vakanzId && vakanz.data?.status === 'Offen', true, !!angaben.datum][schritt];
+  // Alle Schritte bis hierher müssen stimmen: links kann jederzeit ein anderer Kandidat oder Kunde gewählt werden
+  const weiterMoeglich = [!!k && dsgOk, !!vakanzId && vakanz.data?.status === 'Offen', true, !!angaben.datum].slice(0, schritt + 1).every(Boolean);
 
   const erfassen = useMutation({
     mutationFn: () => api<BewerbungZeile>('/bewerbungen', { method: 'POST', body: { kandidatId: k!.id, vakanzId, kontaktId, ...angaben } }),

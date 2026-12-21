@@ -16,7 +16,7 @@ import { can, useMe } from '@/lib/session';
 import { berufSuchen } from '@/lib/suchtreffer';
 import { cn, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
-import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, ZeilenFehler } from '@/components/form';
+import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, ZeilenFehler, fokusNeueZeile, useErstesFeld } from '@/components/form';
 import { Berater, ErfassungMutation } from '@/components/felder';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
@@ -49,6 +49,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
   const original: Entwurf | undefined = neu ? neuerEntwurf : detail.data;
   const e = useEntwurf<Entwurf>(original);
   const [meldung, setMeldung] = useState<Meldung | null>(null);
+  const form = useErstesFeld(neu && !!e.entwurf);
   const [versucht, setVersucht] = useState(false);
 
   const pruefung = e.entwurf ? SCHEMA.safeParse(e.entwurf) : null;
@@ -179,6 +180,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
           neu ? <NochNicht /> : <VakanzKandidaten id={sel!} />
         ) : (
           <form
+            ref={form}
             onSubmit={(ev) => {
               ev.preventDefault();
               speichern();
@@ -330,7 +332,7 @@ function BerufeTabelle({ zeilen, onChange }: { zeilen: VakanzBeruf[]; onChange: 
           <button
             type="button"
             disabled={zeilen.length >= 20}
-            onClick={() => onChange([...zeilen, { beruf: '', prio: '', temp: false, th: false, fest: false }])}
+            onClick={(e) => { fokusNeueZeile(e.currentTarget); onChange([...zeilen, { beruf: '', prio: '', temp: false, th: false, fest: false }]); }}
             className="inline-flex items-center gap-1 rounded-ui px-1.5 py-1 text-[13px] font-medium text-accent hover:bg-surface-2 disabled:opacity-50"
           >
             <Plus size={15} aria-hidden="true" />

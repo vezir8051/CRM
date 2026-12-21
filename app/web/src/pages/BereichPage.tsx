@@ -31,6 +31,7 @@ import { DatenfreigabeBackoffice, DatenfreigabeHistory, MahnwesenHistory, Statis
 import { KostenstellenAnsicht, LohndatenAnsicht } from './Zeilen';
 import { useTeil } from '@/lib/teil';
 import { ErfassungMutation } from '@/components/felder';
+import { useErstesFeld } from '@/components/form';
 import { LOHN_TEILE, teilSchema } from '@crm/shared';
 
 export function BereichPage() {
@@ -142,6 +143,7 @@ function Bearbeiten({ art, id, neu, ansicht, teile }: { art: 'kandidat' | 'kunde
   const { data: me } = useMe();
   const b = useBearbeitung(art, id, neu, ansicht.key);
   const darf = can(me, `${art}.schreiben`);
+  const form = useErstesFeld(neu && !!b.entwurf);
   const aktionen: Aktionen = {
     neu: darf && !neu ? () => navigate(`/${art}/stammdaten?neu=1`) : undefined,
     speichern: darf ? b.speichern : undefined,
@@ -160,6 +162,7 @@ function Bearbeiten({ art, id, neu, ansicht, teile }: { art: 'kandidat' | 'kunde
   return (
     <WorkArea teile={teile} ansicht={neu ? `${t(art === 'kandidat' ? 'Kandidat' : 'Kunde')} erfassen` : t(ansicht.label)} aktionen={aktionen} lohninfo={art === 'kandidat'} meldung={b.meldung}>
       <form
+        ref={form}
         onSubmit={(e) => {
           e.preventDefault();
           b.speichern();

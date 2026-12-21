@@ -32,6 +32,9 @@ export function IconButton({ label, className, ...rest }: ButtonHTMLAttributes<H
   );
 }
 
+/** Erstes Feld zum Tippen (für den Fokus in Dialogen und nach «Neu») */
+export const ERSTES_FELD = 'input:not([type=checkbox], [type=radio], [type=file], [readonly], [disabled]), select:not([disabled]), textarea:not([disabled])';
+
 /** frei = nicht modal: der Rest der Seite (z. B. die Liste links) bleibt bedienbar */
 export function Dialog({ open, onClose, title, children, footer, wide, frei }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean; frei?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -42,6 +45,8 @@ export function Dialog({ open, onClose, title, children, footer, wide, frei }: {
     if (open && !d.open) {
       if (frei) d.show();
       else d.showModal();
+      // Fokus ins erste Eingabefeld statt auf «Schliessen»
+      d.querySelector<HTMLElement>(`[data-inhalt] :is(${ERSTES_FELD})`)?.focus();
     }
     if (!open && d.open) d.close();
   }, [open, frei]);
@@ -61,7 +66,7 @@ export function Dialog({ open, onClose, title, children, footer, wide, frei }: {
               <X size={16} />
             </IconButton>
           </div>
-          <div className="overflow-y-auto px-4 py-4 text-[13px]">{children}</div>
+          <div data-inhalt className="overflow-y-auto px-4 py-4 text-[13px]">{children}</div>
           {footer && <div className="flex justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>}
         </div>
       )}

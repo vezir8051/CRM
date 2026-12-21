@@ -16,7 +16,7 @@ import { can, useMe, useSetPrefs } from '@/lib/session';
 import { chf, dokumentOeffnen, useDokumente, useFilialen, zahl, zusatzHochladen } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
-import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl } from '@/components/form';
+import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl, fokusNeueZeile } from '@/components/form';
 import { Berater, ErfassungMutation, PlzOrt } from '@/components/felder';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
@@ -217,7 +217,7 @@ function SpesenTabelle({ zeilen, onChange, disabled }: { zeilen: Spesenzeile[]; 
         </tbody>
       </table>
       <div className="border-t border-line p-1.5">
-        <Button className="h-7" disabled={disabled || zeilen.length >= 30} onClick={() => onChange([...zeilen, { lohnart: '', anzahl: null, ansatzMa: null, ansatzKu: null, einheit: '' }])}>
+        <Button className="h-7" disabled={disabled || zeilen.length >= 30} onClick={(e) => { fokusNeueZeile(e.currentTarget); onChange([...zeilen, { lohnart: '', anzahl: null, ansatzMa: null, ansatzKu: null, einheit: '' }]); }}>
           Eintrag hinzufügen
         </Button>
       </div>
@@ -228,10 +228,10 @@ function SpesenTabelle({ zeilen, onChange, disabled }: { zeilen: Spesenzeile[]; 
 /* ---------- Verleih - Neu / Bearbeiten ---------- */
 
 type Entwurf = Omit<EinsatzFelder, 'kandidatId' | 'kundeId'>;
-const leererEinsatz = (branchId: string, k?: Kunde): Entwurf => ({
+const leererEinsatz = (branchId: string, k: Kunde, beraterId: string): Entwurf => ({
   branchId, ab: heute(), abZeit: '', endeVoraussichtlich: '', kuendigungAm: '', austrittsgrund: '', einsatzAls: '', uvg: '', ktg: '', einsatzdauer: '',
-  kontaktId: null, meldenBei: '', kostenstelleId: null, plz: k?.plz ?? '', arbeitsort: k?.ort ?? '', kanton: k?.kanton ?? '', arbeitszeit: '', beschaeftigungsgrad: 100,
-  gav: k?.gav ?? '', lohnklasse: '', kalkulation: { basislohn: null, tarif: null, saetze: {}, quellen: {}, kumuliert: false }, spesen: [], beraterId: null, beraterAnteil: 100, signatur: 'offen',
+  kontaktId: null, meldenBei: '', kostenstelleId: null, plz: k.plz, arbeitsort: k.ort, kanton: k.kanton, arbeitszeit: '', beschaeftigungsgrad: 100,
+  gav: k.gav, lohnklasse: '', kalkulation: { basislohn: null, tarif: null, saetze: {}, quellen: {}, kumuliert: false }, spesen: [], beraterId: k.beraterId ?? beraterId, beraterAnteil: 100, signatur: 'offen',
 });
 
 export function VerleihNeu() {
@@ -294,10 +294,15 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
     if (einsatz || !me || !ku || kundeImFormular.current === ku.id) return;
     kundeImFormular.current = ku.id;
     geladenFuer.current = '';
-    const leer = leererEinsatz(me.filiale.id, ku);
-    const { plz, arbeitsort, kanton, gav } = leer;
-    setF((x) => (x ? { ...x, plz, arbeitsort, kanton, gav, lohnklasse: '', kontaktId: null, kostenstelleId: null, meldenBei: '' } : leer));
+    const leer = leererEinsatz(me.filiale.id, ku, me.user.id);
+    const { plz, arbeitsort, kanton, gav, beraterId } = leer;
+    setF((x) => (x ? { ...x, plz, arbeitsort, kanton, gav, beraterId, lohnklasse: '', kontaktId: null, kostenstelleId: null, meldenBei: '' } : leer));
   }, [einsatz, me, kunde.data]);
+  // Hat die Firma genau einen Kontakt, ist er die zuständige Person
+  useEffect(() => {
+    const einer = kontakte.data?.length === 1 ? kontakte.data[0]!.id : null;
+    if (!einsatz && einer) setF((x) => (x && !x.kontaktId ? { ...x, kontaktId: einer } : x));
+  }, [einsatz, kontakte.data]);
   // Sätze laden: am Anfang und wenn links Firma oder MitarbeiterIn wechselt (Ferien hängen vom Alter ab)
   useEffect(() => {
     const ka = kandidat.data;
@@ -352,7 +357,8 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
     set('lohnklasse', stufe);
     setMindest(null);
     const l = klassen.find((x) => x.stufe === stufe);
-    if (l && !f.kalkulation.basislohn) set('kalkulation', { ...f.kalkulation, basislohn: l.wert });
+    // Basislohn folgt der Lohnklasse, solange er leer ist oder noch dem Mindestlohn der alten Klasse entspricht
+    if (l && (!f.kalkulation.basislohn || f.kalkulation.basislohn === klasse?.wert)) set('kalkulation', { ...f.kalkulation, basislohn: l.wert });
   };
   const gavMindestlohn = () => {
     if (!f) return;
@@ -408,7 +414,7 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
             <Raster spalten={4}>
               <Datum label="Einsatz ab" value={f.ab} onChange={(v) => set('ab', v)} />
               <Text label="Zeit" value={f.abZeit} onChange={(v) => set('abZeit', v)} placeholder="07:00" maxLength={5} />
-              <Datum label="Voraussichtliches Ende" value={f.endeVoraussichtlich} onChange={(v) => set('endeVoraussichtlich', v)} />
+              <Datum label="Voraussichtliches Ende" value={f.endeVoraussichtlich} onChange={(v) => { set('endeVoraussichtlich', v); if (v && !f.einsatzdauer) set('einsatzdauer', 'befristet'); }} />
               <Auswahl label="Einsatzdauer" value={f.einsatzdauer} onChange={(v) => set('einsatzdauer', v as Entwurf['einsatzdauer'])} optionen={EINSATZ_DAUER} />
               <Datum label="Kündigungsdatum" value={f.kuendigungAm} onChange={(v) => set('kuendigungAm', v)} />
               <Text label="Austrittsgrund" value={f.austrittsgrund} onChange={(v) => set('austrittsgrund', v)} className="sm:col-span-2" />
@@ -635,11 +641,14 @@ export function VerleihHistory() {
   );
 }
 
+/** «Woche ab» bleibt beim Wechsel zum nächsten Einsatz stehen */
+let wocheAb = '';
+
 function EinsatzDetail({ id, darf }: { id: string; darf: boolean }) {
   const qc = useQueryClient();
   const r = useQuery({ queryKey: ['rapporte', id], queryFn: () => api<Rapport[]>(`/einsatz/${id}/rapporte`) });
   const docs = useDokumente({ einsatz: id });
-  const [neu, setNeu] = useState({ datum: heute(), kommission: '', stundenMa: '', stundenKu: '' });
+  const [neu, setNeu] = useState({ datum: wocheAb || heute(), kommission: '', stundenMa: '', stundenKu: '' });
   const [fehler, setFehler] = useState<string | null>(null);
   const neuLaden = () => {
     void qc.invalidateQueries({ queryKey: ['rapporte', id] });
@@ -676,9 +685,9 @@ function EinsatzDetail({ id, darf }: { id: string; darf: boolean }) {
         />
         {darf && (
           <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); erfassen.mutate(); }}>
-            <Datum label="Woche ab" value={neu.datum} onChange={(v) => setNeu({ ...neu, datum: v })} />
+            <Datum label="Woche ab" value={neu.datum} onChange={(v) => { wocheAb = v; setNeu({ ...neu, datum: v }); }} />
             <Text label="Kommission" value={neu.kommission} onChange={(v) => setNeu({ ...neu, kommission: v })} className="min-w-40 flex-1" />
-            <Text label="Std. MA" value={neu.stundenMa} onChange={(v) => setNeu({ ...neu, stundenMa: v })} inputMode="numeric" className="w-24" />
+            <Text label="Std. MA" value={neu.stundenMa} onChange={(v) => setNeu({ ...neu, stundenMa: v })} inputMode="numeric" className="w-24" autoFocus />
             <Text label="Std. KU" value={neu.stundenKu} onChange={(v) => setNeu({ ...neu, stundenKu: v })} inputMode="numeric" className="w-24" hinweis="leer = wie MA" />
             <Button type="submit" variant="primary" disabled={erfassen.isPending || zahl(neu.stundenMa) === null || (!!neu.stundenKu.trim() && zahl(neu.stundenKu) === null)}>Rapport erfassen</Button>
           </form>
@@ -755,6 +764,9 @@ export function VorschussAnsicht() {
   const einsaetze = useQuery({ queryKey: ['einsaetze', `kandidat=${kid}`], queryFn: () => api<EinsatzZeile[]>(`/einsaetze?kandidat=${kid}`), enabled: !!kid });
   const leer = { datum: heute(), einsatzId: '', guthaben: '', auszahlung: '', art: VORSCHUSS_ARTEN[0] as (typeof VORSCHUSS_ARTEN)[number], spesen: '', bank: true, bemerkung: '' };
   const [f, setF] = useState(leer);
+  // Der Einsatz gehört zum Kandidaten: beim Wechsel neu setzen. Ein einziger Einsatz ist vorgewählt.
+  const einziger = einsaetze.data?.length === 1 ? einsaetze.data[0]!.id : '';
+  useEffect(() => setF((x) => ({ ...x, einsatzId: einziger })), [kid, einziger]);
   const [meldung, setMeldung] = useState<Meldung | null>(null);
   const erfassen = useMutation({
     mutationFn: () =>
@@ -762,7 +774,7 @@ export function VorschussAnsicht() {
         method: 'POST',
         body: { kandidatId: kid, einsatzId: f.einsatzId || null, datum: f.datum, guthaben: zahl(f.guthaben), auszahlung: zahl(f.auszahlung) ?? 0, art: f.art, spesen: zahl(f.spesen), bank: f.bank, bemerkung: f.bemerkung },
       }),
-    onSuccess: (v) => { setF(leer); setMeldung({ art: 'ok', text: `Vorschuss ${v.nr} erfasst.` }); void qc.invalidateQueries({ queryKey: ['vorschuesse'] }); },
+    onSuccess: (v) => { setF({ ...leer, einsatzId: einziger }); setMeldung({ art: 'ok', text: `Vorschuss ${v.nr} erfasst.` }); void qc.invalidateQueries({ queryKey: ['vorschuesse'] }); },
     onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
   });
   const loeschen = useMutation({ mutationFn: (id: string) => api(`/vorschuss/${id}`, { method: 'DELETE' }), onSuccess: () => void qc.invalidateQueries({ queryKey: ['vorschuesse'] }), onError: (e) => setMeldung({ art: 'fehler', text: e.message }) });

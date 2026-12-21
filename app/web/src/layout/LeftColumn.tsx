@@ -68,14 +68,18 @@ export function LeftColumn({ liste, setListe, onPick }: { liste: Liste; setListe
   const alleTreffer = useTreffer();
   const treffer = alleTreffer?.liste === liste ? alleTreffer : null;
   const sorted = useMemo(() => [...(treffer?.eintraege ?? list.data ?? [])].sort((a, b) => a.label.localeCompare(b.label, 'de-CH')), [list.data, treffer]);
-  const shown = useMemo(() => (query ? sorted.filter((r) => norm(`${r.label} ${r.nr}`).includes(query)) : sorted), [sorted, query]);
+  // Mehrere Wörter: alle müssen vorkommen, die Reihenfolge ist egal («meier hans» findet «Hans Meier»)
+  const shown = useMemo(() => {
+    const woerter = query.split(/\s+/).filter(Boolean);
+    return woerter.length ? sorted.filter((r) => { const text = norm(`${r.label} ${r.nr}`); return woerter.every((w) => text.includes(w)); }) : sorted;
+  }, [sorted, query]);
 
   const aktivId = liste === 'kandidaten' ? me?.prefs.aktiverKandidatId : liste === 'kunden' ? me?.prefs.aktiverKundeId : params.get('kontakt');
 
-  // Neuer Einsatz, neue Festvermittlung: der Klick übernimmt den Datensatz ins Formular. Kunden History: Firma wechseln, Ansicht bleibt.
+  // Neuer Einsatz, neue Festvermittlung, Bewerbung: der Klick übernimmt den Datensatz ins Formular. Kunden History: Firma wechseln, Ansicht bleibt.
   const { pathname } = useLocation();
   const bleiben =
-    (pathname === '/verleih/neu' && !params.get('einsatz')) || (pathname === '/vermittlung/neu' && !params.get('fest')) || (pathname === '/kunde/history' && liste === 'kunden');
+    (pathname === '/verleih/neu' && !params.get('einsatz')) || (pathname === '/vermittlung/neu' && !params.get('fest')) || pathname === '/bewerbung/bewerbung' || (pathname === '/kunde/history' && liste === 'kunden');
 
   const pick = (r: ListEntry) => {
     if (bleiben) {

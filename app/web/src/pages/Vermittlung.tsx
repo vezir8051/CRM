@@ -12,7 +12,7 @@ import { can, useMe } from '@/lib/session';
 import { chf, useDokumente, useFilialen, zahl } from '@/lib/schritt5';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
-import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl } from '@/components/form';
+import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl, fokusNeueZeile } from '@/components/form';
 import { Berater, ErfassungMutation } from '@/components/felder';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
@@ -25,10 +25,10 @@ type Entwurf = Omit<FestFelder, 'kandidatId' | 'kundeId'>;
 const adresseVon = (k: Kunde) => [k.firma, k.zusatz, [k.strasse, k.hausnr].filter(Boolean).join(' '), [k.plz, k.ort].filter(Boolean).join(' ')].filter(Boolean).join('\n');
 const fakturaVon = (k: Kunde) => k.zusatzadressen.find((z) => z.art === 'Rechnungsadresse')?.adresse || adresseVon(k);
 
-const leer = (branchId: string, k: Kunde): Entwurf => ({
+const leer = (branchId: string, k: Kunde, beraterId: string): Entwurf => ({
   branchId, datum: heute(), art: 'Festvermittlung', firma: k.firma, adresse: adresseVon(k), fakturaadresse: fakturaVon(k), kontaktId: null, stellenantritt: '',
   stellenantrittAls: '', verrechnungPer: '', honorar: [{ bezeichnung: 'Honorar', anzahl: 12, ansatz: null, prozent: null, betrag: null }], zusatzkosten: null,
-  garantie: '', beraterId: null, beraterAnteil: 100, retour: false,
+  garantie: '', beraterId: k.beraterId ?? beraterId, beraterAnteil: 100, retour: false,
 });
 
 /* ---------- Honorar ---------- */
@@ -99,7 +99,7 @@ function HonorarTabelle({ zeilen, zusatzkosten, onChange, onZusatz, disabled }: 
         </tfoot>
       </table>
       <div className="border-t border-line p-1.5">
-        <Button className="h-7" disabled={disabled || zeilen.length >= 10} onClick={() => onChange([...zeilen, { bezeichnung: '', anzahl: null, ansatz: null, prozent: null, betrag: null }])}>Zeile hinzufügen</Button>
+        <Button className="h-7" disabled={disabled || zeilen.length >= 10} onClick={(e) => { fokusNeueZeile(e.currentTarget); onChange([...zeilen, { bezeichnung: '', anzahl: null, ansatz: null, prozent: null, betrag: null }]); }}>Zeile hinzufügen</Button>
       </div>
     </div>
   );
@@ -143,9 +143,14 @@ function FestForm({ fest, meldung, setMeldung }: { fest: Festvermittlung | null;
     const ku = kunde.data;
     if (fest || !me || !ku || kundeImFormular.current === ku.id) return;
     kundeImFormular.current = ku.id;
-    const neu = leer(me.filiale.id, ku);
-    setF((x) => (x ? { ...x, firma: neu.firma, adresse: neu.adresse, fakturaadresse: neu.fakturaadresse, kontaktId: null } : neu));
+    const neu = leer(me.filiale.id, ku, me.user.id);
+    setF((x) => (x ? { ...x, firma: neu.firma, adresse: neu.adresse, fakturaadresse: neu.fakturaadresse, beraterId: neu.beraterId, kontaktId: null } : neu));
   }, [fest, me, kunde.data]);
+  // Hat die Firma genau einen Kontakt, ist er vorgewählt
+  useEffect(() => {
+    const einer = kontakte.data?.length === 1 ? kontakte.data[0]!.id : null;
+    if (!fest && einer) setF((x) => (x && !x.kontaktId ? { ...x, kontaktId: einer } : x));
+  }, [fest, kontakte.data]);
   const set = <K extends keyof Entwurf>(k: K, v: Entwurf[K]) => {
     setF((x) => (x ? { ...x, [k]: v } : x));
     setDirty(true);

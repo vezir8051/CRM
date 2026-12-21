@@ -10,7 +10,7 @@ import { istKonflikt, useKontakte } from '@/lib/daten';
 import { can, useMe } from '@/lib/session';
 import { cn } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
-import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text } from '@/components/form';
+import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, useErstesFeld } from '@/components/form';
 import { ErfassungMutation } from '@/components/felder';
 
 const SCHEMA = z.object(KontaktFelder.shape);
@@ -30,6 +30,7 @@ export function KontakteAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
   const original: Entwurf | undefined = neu ? neuerEntwurf : detail.data;
   const e = useEntwurf<Entwurf>(original);
   const [meldung, setMeldung] = useState<Meldung | null>(null);
+  const form = useErstesFeld(neu && !!e.entwurf);
   const [versucht, setVersucht] = useState(false);
 
   const pruefung = e.entwurf ? SCHEMA.safeParse(e.entwurf) : null;
@@ -117,6 +118,7 @@ export function KontakteAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
         </nav>
 
         <form
+          ref={form}
           onSubmit={(ev) => {
             ev.preventDefault();
             speichern();

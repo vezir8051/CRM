@@ -34,7 +34,7 @@ export function LoginPage() {
         </div>
         <div className="px-5 py-5">
           <h1 className="mb-4 text-[16px] font-semibold">Anmelden</h1>
-          <Field label="E-Mail">{(id) => <input id={id} className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
+          <Field label="E-Mail">{(id) => <input id={id} className="input" type="email" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
           <Field label="Passwort">
             {(id) => <input id={id} className="input" type="password" autoComplete="current-password" required value={passwort} onChange={(e) => setPasswort(e.target.value)} />}
           </Field>

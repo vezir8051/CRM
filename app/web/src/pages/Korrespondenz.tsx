@@ -131,7 +131,7 @@ export function DokumentErstellen() {
             ))}
           </ul>
           <div className="mt-3 flex justify-end">
-            <Button variant="primary" disabled={!gewaehlt.length} onClick={() => setSchritt(2)}>Weiter</Button>
+            <Button variant="primary" disabled={!gewaehlt.length} onClick={() => { setSchritt(2); if (passend.length === 1) setVorlageId(passend[0]!.id); }}>Weiter</Button>
           </div>
         </section>
       ) : (
@@ -414,7 +414,10 @@ export function RegelwerkAnsicht() {
           <div className="grid gap-3">
             <Raster spalten={3}>
               <Auswahl label="Position" value={ef.schluessel} leer={null} onChange={(v) => setE({ schluessel: v as RegelEntwurf['schluessel'] })} optionen={REGEL_SCHLUESSEL.map(([k, l, h]) => [k, `${l} (${h})`] as const)} />
-              <Text label="GAV" value={ef.gav} onChange={(v) => setE({ gav: v })} maxLength={120} hinweis={ef.schluessel === 'mindestlohn' ? 'Pflicht beim Mindestlohn' : 'leer = allgemein'} />
+              <div>
+                <Text label="GAV" value={ef.gav} onChange={(v) => setE({ gav: v })} maxLength={120} liste="regel-gavs" hinweis={ef.schluessel === 'mindestlohn' ? 'Pflicht beim Mindestlohn' : 'leer = allgemein'} />
+                <datalist id="regel-gavs">{[...new Set((q.data ?? []).map((r) => r.gav).filter(Boolean))].sort().map((g) => <option key={g} value={g} />)}</datalist>
+              </div>
               <Text label={ef.schluessel === 'mindestlohn' ? 'Wert (CHF pro Std.)' : 'Wert (%)'} value={ef.wert} onChange={(v) => setE({ wert: v })} inputMode="numeric" hinweis="leer = noch nicht erfasst" />
               {ef.schluessel === 'mindestlohn' && <Text label="Lohnklasse" value={ef.stufe} onChange={(v) => setE({ stufe: v })} maxLength={150} />}
               {ef.schluessel === 'ferien' && <Zahl label="Alter von" max={120} value={ef.alterVon} onChange={(v) => setE({ alterVon: v })} />}

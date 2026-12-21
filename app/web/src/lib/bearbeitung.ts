@@ -6,6 +6,7 @@ import { KandidatFelder, KundeFelder, type Kandidat, type Kunde } from '@crm/sha
 import type { Meldung } from '@/components/WorkArea';
 import { useEntwurf } from './entwurf';
 import { istKonflikt, useDatensatz, useSpeichern } from './daten';
+import { useMe } from './session';
 
 type Art = 'kandidat' | 'kunde';
 const SCHEMA = { kandidat: z.object(KandidatFelder.shape), kunde: z.object(KundeFelder.shape) };
@@ -21,7 +22,9 @@ export function useBearbeitung<A extends Art>(art: A, id: string | null | undefi
   type D = A extends 'kandidat' ? Kandidat : Kunde;
   const navigate = useNavigate();
   const q = useDatensatz(art, neu ? null : id);
-  const leerer = useMemo(() => (neu ? (leer(art) as D) : undefined), [art, neu]);
+  // Neu: die angemeldete Person ist als Berater/in vorbelegt
+  const beraterId = useMe().data?.user.id ?? null;
+  const leerer = useMemo(() => (neu ? ({ ...leer(art), beraterId } as D) : undefined), [art, neu, beraterId]);
   const original = (neu ? leerer : q.data) as D | undefined;
   const e = useEntwurf<D>(original);
   const speichern = useSpeichern(art);

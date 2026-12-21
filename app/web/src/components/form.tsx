@@ -1,7 +1,7 @@
 /* Formular-Bausteine: Block, Felder im Raster, Auswahl, Ja/Nein, Tabellen mit «Eintrag hinzufügen» */
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { cn, IconButton } from './ui';
+import { cn, ERSTES_FELD, IconButton } from './ui';
 
 export function Block({ titel, children, className, aktion }: { titel: string; children: ReactNode; className?: string; aktion?: ReactNode }) {
   return (
@@ -24,6 +24,21 @@ export function Raster({ children, spalten = 3 }: { children: ReactNode; spalten
   );
 }
 
+/** Für <form ref=…>: Fokus ins erste Feld, sobald `wenn` wahr wird (z.B. nach «Neu») */
+export function useErstesFeld(wenn: boolean) {
+  const ref = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (wenn) ref.current?.querySelector<HTMLElement>(ERSTES_FELD)?.focus();
+  }, [wenn]);
+  return ref;
+}
+
+/** Nach «Eintrag hinzufügen»: Fokus ins erste Feld der neuen Zeile */
+export function fokusNeueZeile(knopf: HTMLElement) {
+  const rahmen = knopf.parentElement?.parentElement;
+  setTimeout(() => rahmen?.querySelector<HTMLElement>('tbody tr:last-child :is(input, select, textarea)')?.focus());
+}
+
 function Label({ htmlFor, children }: { htmlFor: string; children: ReactNode }) {
   return (
     <label htmlFor={htmlFor} className="mb-1 block text-[12px] font-semibold text-muted">
@@ -40,7 +55,8 @@ interface Basis {
   disabled?: boolean;
 }
 
-export function Text({ label, value, onChange, fehler, hinweis, className, disabled, type = 'text', maxLength = 200, placeholder, inputMode, autoComplete = 'off', liste }: Basis & {
+export function Text({ label, value, onChange, fehler, hinweis, className, disabled, type = 'text', maxLength = 200, placeholder, inputMode, autoComplete = 'off', liste, autoFocus }: Basis & {
+  autoFocus?: boolean;
   value: string;
   /** id einer <datalist> mit Vorschlägen */
   liste?: string;
@@ -65,6 +81,7 @@ export function Text({ label, value, onChange, fehler, hinweis, className, disab
         inputMode={inputMode}
         autoComplete={autoComplete}
         list={liste}
+        autoFocus={autoFocus}
         disabled={disabled}
         aria-invalid={!!fehler || undefined}
         aria-describedby={fehler || hinweis ? `${id}-h` : undefined}
@@ -269,7 +286,7 @@ export function ZeilenTabelle<R extends { [K in keyof R]: string }>({ titel, zei
         <button
           type="button"
           disabled={disabled || zeilen.length >= max}
-          onClick={() => onChange([...zeilen, neu()])}
+          onClick={(e) => { fokusNeueZeile(e.currentTarget); onChange([...zeilen, neu()]); }}
           className="inline-flex items-center gap-1 rounded-ui px-1.5 py-1 text-[13px] font-medium text-accent hover:bg-surface-2 disabled:opacity-50"
         >
           <Plus size={15} aria-hidden="true" />

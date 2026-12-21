@@ -7,7 +7,7 @@ import {
   BEWERBUNG_ARTEN, BEWERBUNG_STATUS, GEHALTSARTEN, SPRACHNIVEAUS,
   type Beruf, type DiversesFelder, type VakanzZeile, type Kenntnis, type QualifikationenFelder, type Sprache, type Station, type WerdegangFelder,
 } from '@crm/shared';
-import { Auswahl, Block, Datum, Mehrzeilig, Raster, Text, Unterzeile, ZeilenFehler, ZeilenTabelle, Zahl } from '@/components/form';
+import { Auswahl, Block, Datum, Mehrzeilig, Raster, Text, Unterzeile, ZeilenFehler, ZeilenTabelle, Zahl, fokusNeueZeile } from '@/components/form';
 import { Dialog, IconButton } from '@/components/ui';
 import { useAktivieren } from '@/components/NameLink';
 import { api } from '@/lib/api';
@@ -126,7 +126,7 @@ function BerufeTabelle({ zeilen, onChange }: { zeilen: Beruf[]; onChange: (z: Be
         <button
           type="button"
           disabled={zeilen.length >= 30}
-          onClick={() => onChange([...zeilen, { beruf: '', erlernt: false, faehigkeitsausweis: false, erwuenscht: false, bemerkung: '' }])}
+          onClick={(e) => { fokusNeueZeile(e.currentTarget); onChange([...zeilen, { beruf: '', erlernt: false, faehigkeitsausweis: false, erwuenscht: false, bemerkung: '' }]); }}
           className="inline-flex items-center gap-1 rounded-ui px-1.5 py-1 text-[13px] font-medium text-accent hover:bg-surface-2 disabled:opacity-50"
         >
           <Plus size={15} aria-hidden="true" />

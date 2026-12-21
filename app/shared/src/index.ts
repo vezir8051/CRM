@@ -8,3 +8,4 @@ export * from "./start";
 export * from "./vakanz";
 export * from "./einsatz";
 export * from "./schritt6";
+export * from './schritt7';

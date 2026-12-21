@@ -136,8 +136,9 @@ export function KandidatStammdatenForm({ k, set, fehler }: { k: Kandidat; set: S
           <Text label="Externe Mitarbeiternr." value={k.externeNr} onChange={(v) => set('externeNr', v)} maxLength={40} />
           <JaNein label="DSG Einwilligung" value={k.dsgEinwilligung} onChange={(v) => set('dsgEinwilligung', v)} />
           <Wert label="DSG Datum / Visum">{k.dsgAm ? `${fmtDatumZeit(k.dsgAm)} / ${k.dsgVisum}` : ''}</Wert>
+          <Datum label="Löschfrist" value={k.loeschenAb} onChange={(v) => set('loeschenAb', v)} hinweis="Ab diesem Datum zur Löschung fällig" />
         </Raster>
-        <p className="mt-2 text-[12px] text-muted">Ohne DSG Einwilligung wird kein Profil an Kunden versandt. Datum und Visum setzt das System beim Speichern.</p>
+        <p className="mt-2 text-[12px] text-muted">Ohne DSG Einwilligung wird kein Profil an Kunden versandt. Datum und Visum setzt das System beim Speichern. Ohne Löschfrist setzt das System bei der Erfassung die Standardfrist des Mandanten.</p>
       </Block>
     </>
   );

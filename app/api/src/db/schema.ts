@@ -27,6 +27,8 @@ export const tenant = pgTable('tenant', {
   name: text('name').notNull(),
   hotline: text('hotline').notNull().default(''),
   supportMail: text('support_mail').notNull().default(''),
+  /** Löschkonzept: Standardfrist für neue Kandidaten in Monaten ab Erfassung (leer = Frist pro Datensatz von Hand) */
+  loeschfristMonate: integer('loeschfrist_monate'),
   isTest: boolean('is_test').notNull().default(false),
   erstelltAm: now('erstellt_am'),
 });
@@ -150,6 +152,10 @@ export const candidate = pgTable('candidate', {
   mitarbeiterinfo: t('mitarbeiterinfo'),
   mitarbeiterprofil: t('mitarbeiterprofil'),
   statusZeitraeume: jsonb('status_zeitraeume').$type<StatusZeitraum[]>().notNull().default([]),
+  /** Löschkonzept: ab diesem Datum zur Löschung fällig */
+  loeschenAb: d('loeschen_ab'),
+  anonymisiertAm: timestamp('anonymisiert_am', { withTimezone: true }),
+  anonymisiertVisum: text('anonymisiert_visum'),
   isTest: boolean('is_test').notNull().default(false),
   ...audit,
 }, (t) => [uniqueIndex('candidate_nr_uq').on(t.tenantId, t.nr), index('candidate_name_idx').on(t.tenantId, t.nachname, t.vorname)]);

@@ -9,6 +9,7 @@ import { Shell } from '@/layout/Shell';
 import { StartPage } from '@/pages/StartPage';
 import { BereichPage } from '@/pages/BereichPage';
 import { RegelwerkAnsicht } from '@/pages/Korrespondenz';
+import { DatenschutzAnsicht } from '@/pages/Datenschutz';
 
 export function App() {
   const me = useMe();
@@ -43,6 +44,7 @@ export function App() {
         <Route element={<Shell />}>
           <Route index element={<StartPage />} />
           <Route path="system/regelwerk" element={<RegelwerkAnsicht />} />
+          <Route path="system/datenschutz" element={<DatenschutzAnsicht />} />
           <Route path=":bereich/:unter?" element={<BereichPage />} />
         </Route>
       </Routes>

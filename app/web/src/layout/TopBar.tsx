@@ -109,6 +109,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
             )}
             items={[
               { label: t('Regelwerk (Lohn-Kalkulation)'), onSelect: () => navigate('/system/regelwerk') },
+              ...(can(me, 'datenschutz.verwalten') ? [{ label: t('Datenschutz'), onSelect: () => navigate('/system/datenschutz') }] : []),
               { label: `${t('Design')}: ${t('Modern')}`, checked: p?.design !== 'klassisch', onSelect: () => setPrefs.mutate({ design: 'modern' }) },
               { label: `${t('Design')}: ${t('Klassisch')}`, checked: p?.design === 'klassisch', onSelect: () => setPrefs.mutate({ design: 'klassisch' }) },
               { label: `${t('Darstellung')}: ${t('Hell')}`, checked: p?.darstellung === 'hell', onSelect: () => setPrefs.mutate({ darstellung: 'hell' }) },

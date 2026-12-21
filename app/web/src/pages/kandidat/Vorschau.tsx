@@ -6,6 +6,9 @@ import { Leer } from '@/components/WorkArea';
 import { fmtDatum, fmtDatumZeit, jaNein } from '@/lib/format';
 import { useBenutzer } from '@/lib/daten';
 import { useDokumente } from '@/lib/schritt5';
+import { can, useMe } from '@/lib/session';
+import { useNavigate } from 'react-router';
+import { Button } from '@/components/ui';
 
 export function KandidatVorschauAnsicht({ v }: { v: KandidatVorschau }) {
   const k = v.kandidat;
@@ -18,6 +21,9 @@ export function KandidatVorschauAnsicht({ v }: { v: KandidatVorschau }) {
   const aktuell = zr.find((z) => (!z.von || z.von <= heute) && (!z.bis || z.bis >= heute)) ?? zr[0];
   const a = k.geburtsdatum ? alter(k.geburtsdatum) : null;
   const berater = benutzer.data?.find((u) => u.id === k.beraterId);
+  const { data: me } = useMe();
+  const navigate = useNavigate();
+  const ds = can(me, 'datenschutz.verwalten');
 
   return (
     <div className="grid gap-x-3 lg:grid-cols-2">
@@ -32,7 +38,17 @@ export function KandidatVorschauAnsicht({ v }: { v: KandidatVorschau }) {
         <Raster spalten={2}>
           <Wert label="DSG Einwilligung">{jaNein(k.dsgEinwilligung)}</Wert>
           <Wert label="DSG Datum / Visum">{k.dsgAm ? `${fmtDatumZeit(k.dsgAm)} / ${k.dsgVisum}` : ''}</Wert>
+          <Wert label="Löschfrist">{fmtDatum(k.loeschenAb)}</Wert>
+          {k.anonymisiertAm && <Wert label="Anonymisiert">{fmtDatumZeit(k.anonymisiertAm)}</Wert>}
         </Raster>
+        {ds && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <a className="inline-flex h-8 items-center rounded-ui border border-line bg-surface px-3 text-[13px] font-medium hover:bg-surface-2" href={`/api/kandidat/${k.id}/auskunft`} download>
+              Auskunft (PDF)
+            </a>
+            <Button onClick={() => navigate(`/system/datenschutz?ansicht=protokoll&datensatz=${k.id}`)}>Zugriffsprotokoll</Button>
+          </div>
+        )}
       </Block>
 
       <Block titel="Mitarbeiterprofil" className="lg:col-span-2">

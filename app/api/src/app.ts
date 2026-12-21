@@ -16,6 +16,8 @@ import { teileRoutes } from './routes/teile';
 import { verleihRoutes } from './routes/verleih';
 import { dokumenteRoutes } from './routes/dokumente';
 import { schritt6Routes } from './routes/schritt6';
+import { datenschutzRoutes } from './routes/datenschutz';
+import { schluesselPruefen } from './krypto';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -27,6 +29,7 @@ const MAX_FEHLVERSUCHE = 5;
 const SPERRE_MIN = 15;
 
 export async function buildApp(opts: { secureCookie?: boolean } = {}) {
+  schluesselPruefen();
   const app = Fastify({ logger: false, bodyLimit: 256 * 1024 });
   await app.register(cookie);
 
@@ -258,6 +261,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   await verleihRoutes(app);
   await dokumenteRoutes(app);
   await schritt6Routes(app);
+  await datenschutzRoutes(app);
 
   return app;
 }

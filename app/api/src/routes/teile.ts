@@ -10,6 +10,7 @@ import { withCtx, type Tx } from '../db/client';
 import { branch, candidate, candidateBeruf, candidateTeil, contact, customer, customerTeil, kostenstelle, lohndaten } from '../db/schema';
 import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
 import { audit, datumNull, nextNr, protokoll } from './stammdaten';
+import { bankEntschluesseln, bankVerschluesseln } from '../krypto';
 
 const TeilParam = z.object({ art: z.enum(['kandidat', 'kunde']), id: z.uuid(), teil: z.string().max(40) });
 const veraltet = () => new Problem(409, 'Datensatz wurde inzwischen geändert', 'Bitte neu laden und die Änderung wiederholen.');
@@ -39,7 +40,7 @@ export async function teileRoutes(app: FastifyInstance) {
         ? await tx.select().from(candidateTeil).where(and(eq(candidateTeil.candidateId, id), eq(candidateTeil.teil, teil)))
         : await tx.select().from(customerTeil).where(and(eq(customerTeil.customerId, id), eq(customerTeil.teil, teil)));
     // Gespeicherte Daten mit Standardwerten ergänzen (neue Felder); Unbekanntes fällt weg
-    const roh = r?.daten ?? {};
+    const roh = art === 'kandidat' && teil === 'lohnparameter' ? bankEntschluesseln(r?.daten ?? {}) : (r?.daten ?? {});
     const ergebnis = defaults(s);
     for (const k of Object.keys(s.shape)) if (k in roh) ergebnis[k] = roh[k];
     if ('agbVisum' in roh) ergebnis.agbVisum = roh.agbVisum;
@@ -77,7 +78,8 @@ export async function teileRoutes(app: FastifyInstance) {
       if (alt ? !stand || !gleicherStand(alt.mutiertAm, stand) : stand !== null) throw veraltet();
 
       const { berufe, ...rest } = felder as Record<string, unknown> & { berufe?: Beruf[] };
-      const daten: Record<string, unknown> = { ...(alt?.daten ?? defaults(s)), ...rest };
+      let daten: Record<string, unknown> = { ...(alt?.daten ?? defaults(s)), ...rest };
+      if (art === 'kandidat' && teil === 'lohnparameter' && 'bank' in rest) daten = bankVerschluesseln(daten);
       delete daten.berufe;
       // AGB erhalten: Visum gehört zum Datum
       if (art === 'kunde' && teil === 'sonstiges' && 'agbDatum' in rest && rest.agbDatum !== alt?.daten.agbDatum) daten.agbVisum = rest.agbDatum ? a.visum : '';

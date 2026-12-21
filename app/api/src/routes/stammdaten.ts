@@ -7,9 +7,10 @@ import {
   type Benutzer, type HistoryZeile, type Kandidat, type KandidatBeruf, type KandidatVorschau, type KontaktZeile, type Kunde, type KundeVorschau,
 } from '@crm/shared';
 import { authDb, withCtx, type Tx } from '../db/client';
-import { activity, appUser, auditLog, branch, candidate, candidateBeruf, candidateFoto, contact, counter, customer, membership } from '../db/schema';
+import { activity, appUser, auditLog, branch, candidate, candidateBeruf, candidateFoto, contact, counter, customer, membership, tenant } from '../db/schema';
 import type { Auth } from '../auth/session';
 import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
+import { entschluesseln, verschluesseln } from '../krypto';
 
 const FOTO_MAX = 2 * 1024 * 1024;
 const FOTO_TYPEN = ['image/jpeg', 'image/png', 'image/webp'];
@@ -29,6 +30,15 @@ export function protokoll(tx: Tx, a: Auth, aktion: 'lesen' | 'erfassen' | 'aende
   return tx.insert(auditLog).values({ tenantId: a.tenantId, userId: a.userId, visum: a.visum, aktion, tabelle, datensatzId, felder });
 }
 
+/** Löschkonzept: Standardfrist ab heute, wenn der Mandant eine Frist in Monaten festgelegt hat (sonst leer) */
+export async function standardFrist(tx: Tx, tenantId: string): Promise<string | null> {
+  const [t] = await tx.select({ m: tenant.loeschfristMonate }).from(tenant).where(eq(tenant.id, tenantId));
+  if (!t?.m) return null;
+  const d = new Date();
+  d.setMonth(d.getMonth() + t.m);
+  return d.toISOString().slice(0, 10);
+}
+
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 export const audit = (r: { erfasstAm: Date; erfasstVisum: string; mutiertAm: Date; mutiertVisum: string }) => ({
   erfasstAm: r.erfasstAm.toISOString(), erfasstVisum: r.erfasstVisum, mutiertAm: r.mutiertAm.toISOString(), mutiertVisum: r.mutiertVisum,
@@ -40,14 +50,14 @@ function toKandidat(r: CandRow, filiale: string, hatFoto: boolean): Kandidat {
     id: r.id, nr: r.nr, filiale, hatFoto, isTest: r.isTest,
     geschlecht: r.geschlecht as Kandidat['geschlecht'], nachname: r.nachname, vorname: r.vorname, zusatz: r.zusatz, strasse: r.strasse, hausnr: r.hausnr,
     hausnrZusatz: r.hausnrZusatz, land: r.land, plz: r.plz, ort: r.ort, kanton: r.kanton as Kandidat['kanton'], gemeindeNr: r.gemeindeNr, zusatzadressen: r.zusatzadressen,
-    geburtsdatum: r.geburtsdatum ?? '', ahvNr: r.ahvNr, ahvKarte: r.ahvKarte, nationalitaet: r.nationalitaet, bewilligung: r.bewilligung as Kandidat['bewilligung'],
+    geburtsdatum: r.geburtsdatum ?? '', ahvNr: entschluesseln(r.ahvNr), ahvKarte: r.ahvKarte, nationalitaet: r.nationalitaet, bewilligung: r.bewilligung as Kandidat['bewilligung'],
     quellensteuer: r.quellensteuer, bewilligungBis: r.bewilligungBis ?? '', einreise: r.einreise ?? '', zwischenverdienst: r.zwischenverdienst, kinder: r.kinder,
     kinderAnzahl: r.kinderAnzahl, alleinerziehend: r.alleinerziehend, zivilstand: r.zivilstand as Kandidat['zivilstand'], zivilstandAb: r.zivilstandAb ?? '',
     heimatort: r.heimatort, spracheDok: r.spracheDok as Kandidat['spracheDok'], internetExport: r.internetExport, exportNr: r.exportNr, mailing: r.mailing,
     signaturmethode: r.signaturmethode as Kandidat['signaturmethode'], personalTyp: r.personalTyp, lohnSelektion: r.lohnSelektion,
     lohnabrechnungPer: r.lohnabrechnungPer as Kandidat['lohnabrechnungPer'], kontaktangaben: r.kontaktangaben, mobilitaet: r.mobilitaet,
     fuehrerausweise: r.fuehrerausweise as Kandidat['fuehrerausweise'], status: r.status as Kandidat['status'], beraterId: r.beraterId,
-    dsgEinwilligung: r.dsgEinwilligung, dsgAm: iso(r.dsgAm), dsgVisum: r.dsgVisum, externeNr: r.externeNr,
+    dsgEinwilligung: r.dsgEinwilligung, dsgAm: iso(r.dsgAm), dsgVisum: r.dsgVisum, loeschenAb: r.loeschenAb ?? '', anonymisiertAm: iso(r.anonymisiertAm), externeNr: r.externeNr,
     mitarbeiterinfo: r.mitarbeiterinfo, mitarbeiterprofil: r.mitarbeiterprofil, statusZeitraeume: r.statusZeitraeume,
     ...audit(r),
   };
@@ -71,7 +81,7 @@ export const datumNull = <T extends Record<string, unknown>>(o: T, felder: strin
   for (const f of felder) if (f in x && x[f] === '') x[f] = null;
   return x as T;
 };
-const KAND_DATUM = ['geburtsdatum', 'bewilligungBis', 'einreise', 'zivilstandAb'];
+const KAND_DATUM = ['geburtsdatum', 'bewilligungBis', 'einreise', 'zivilstandAb', 'loeschenAb'];
 const KUNDE_DATUM = ['zusammenarbeitsvertrag'];
 
 export async function pruefeBerater(a: Auth, beraterId: string | null | undefined) {
@@ -144,7 +154,7 @@ export async function stammdatenRoutes(app: FastifyInstance) {
       const dsg = input.dsgEinwilligung ? { dsgAm: new Date(), dsgVisum: a.visum } : {};
       const [r] = await tx
         .insert(candidate)
-        .values({ ...datumNull(input, KAND_DATUM), tenantId: a.tenantId, branchId: a.homeBranchId, nr, ...dsg, ...auditNew(a) } as typeof candidate.$inferInsert)
+        .values({ ...datumNull({ ...input, ahvNr: verschluesseln(input.ahvNr) }, KAND_DATUM), loeschenAb: input.loeschenAb || (await standardFrist(tx, a.tenantId)), tenantId: a.tenantId, branchId: a.homeBranchId, nr, ...dsg, ...auditNew(a) } as typeof candidate.$inferInsert)
         .returning({ id: candidate.id });
       await protokoll(tx, a, 'erfassen', 'candidate', r!.id);
       return ladeKandidat(tx, r!.id);
@@ -164,7 +174,7 @@ export async function stammdatenRoutes(app: FastifyInstance) {
       const dsg = felder.dsgEinwilligung !== undefined && felder.dsgEinwilligung !== alt.dsg ? { dsgAm: new Date(), dsgVisum: a.visum } : {};
       await tx
         .update(candidate)
-        .set({ ...datumNull(felder, KAND_DATUM), ...dsg, mutiertAm: new Date(), mutiertVisum: a.visum } as Partial<typeof candidate.$inferInsert>)
+        .set({ ...datumNull(felder.ahvNr === undefined ? felder : { ...felder, ahvNr: verschluesseln(felder.ahvNr) }, KAND_DATUM), ...dsg, mutiertAm: new Date(), mutiertVisum: a.visum } as Partial<typeof candidate.$inferInsert>)
         .where(eq(candidate.id, id));
       await protokoll(tx, a, 'aendern', 'candidate', id, Object.keys(felder));
       return ladeKandidat(tx, id);

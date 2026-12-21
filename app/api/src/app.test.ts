@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile } from '@crm/shared';
+import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile, type DatenschutzEinstellungen, type LoeschZeile, type ProtokollZeile, KandidatFelder, LohnparameterFelder, LOHN_TEILE } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -679,5 +679,101 @@ describe('Schritt 6: Datenfreigabe, Statistik, Mahnwesen', () => {
     expect(nr.every((x) => x.fakturen.some((f) => f.nr === m.fakturen[0]!.nr))).toBe(true);
     const kunde = (await get(sme, `/api/mahnungen?tage=alle&suche=${encodeURIComponent(m.kunde.slice(0, 6))}`)).json() as MahnungZeile[];
     expect(kunde.some((x) => x.id === m.id)).toBe(true);
+  });
+});
+
+describe('Schritt 7: Datenschutz (Abschnitt 9)', () => {
+  const send = (cookie: string, method: 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) =>
+    app.inject({ method, url, headers: { ...H, cookie }, ...(payload === undefined ? {} : { payload: payload as object }) });
+  const owner = async <T,>(f: (c: pg.Client) => Promise<T>) => {
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await c.connect();
+    try { return await f(c); } finally { await c.end(); }
+  };
+  /** Offensichtlich erfundene IBAN (Bankteil nur Nullen) mit gültiger Prüfziffer */
+  const testIban = () => {
+    const bban = '00000000000000001';
+    const zahl = (bban + 'CH00').replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
+    const rest = [...zahl].reduce((r, d) => (r * 10 + Number(d)) % 97, 0);
+    return `CH${String(98 - rest).padStart(2, '0')}${bban}`;
+  };
+
+  it('AHV-Nr. und IBAN liegen verschlüsselt in der Datenbank, die API liefert Klartext', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    const ahv = Array.from({ length: 10 }, (_, i) => `756.0000.0000.0${i}`).find(isAhvNr)!;
+    const k = (await send(vha, 'POST', '/api/kandidat', { nachname: 'Krypto', vorname: 'Test', ahvNr: ahv })).json() as Kandidat;
+    expect(k.ahvNr).toBe(ahv);
+    const iban = testIban();
+    const t = await send(sme, 'PATCH', `/api/kandidat/${k.id}/teil/lohnparameter`, { stand: null, felder: { bank: [{ lohnart: 'Lohn', bank: 'Testbank', iban, lohnsaldo: 'Ja' }] } });
+    expect(t.statusCode).toBe(200);
+    expect(t.json().daten.bank[0].iban).toBe(iban);
+    const roh = await owner(async (c) => ({
+      ahv: (await c.query('SELECT ahv_nr FROM candidate WHERE id = $1', [k.id])).rows[0].ahv_nr as string,
+      teil: JSON.stringify((await c.query("SELECT daten FROM candidate_teil WHERE candidate_id = $1 AND teil = 'lohnparameter'", [k.id])).rows[0].daten),
+    }));
+    expect(roh.ahv.startsWith('v1:')).toBe(true);
+    expect(roh.ahv).not.toContain('756');
+    expect(roh.teil).not.toContain(iban);
+    expect(((await get(vha, `/api/kandidat/${k.id}`)).json() as Kandidat).ahvNr).toBe(ahv);
+  });
+
+  it('Löschkonzept: Frist bei Erfassung, Liste fällig, Aufbewahrung sperrt, Löschen und Anonymisieren', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    expect((await get(vha, '/api/datenschutz/faellig')).statusCode).toBe(403);
+    expect(((await get(sme, '/api/datenschutz/einstellungen')).json() as DatenschutzEinstellungen).loeschfristMonate).toBe(24);
+    const neu = (await send(vha, 'POST', '/api/kandidat', { nachname: 'Frist', vorname: 'Test' })).json() as Kandidat;
+    expect(neu.loeschenAb > new Date().toISOString().slice(0, 10)).toBe(true);
+
+    const faellig = (await get(sme, '/api/datenschutz/faellig')).json() as LoeschZeile[];
+    expect(faellig.length).toBe(8);
+    const gesperrt = faellig.find((z) => z.aufbewahrung.includes('Einsatz'))!;
+    const frei = faellig.filter((z) => !z.aufbewahrung.length);
+    expect(gesperrt.aufbewahrung).toContain('Einsatz');
+    expect((await send(sme, 'DELETE', `/api/kandidat/${gesperrt.id}`)).statusCode).toBe(409);
+    expect((await send(sme, 'POST', `/api/kandidat/${gesperrt.id}/anonymisieren`)).statusCode).toBe(409);
+    expect((await send(vha, 'DELETE', `/api/kandidat/${frei[0]!.id}`)).statusCode).toBe(403);
+
+    // Frist verlängern
+    expect((await send(sme, 'POST', `/api/kandidat/${gesperrt.id}/loeschfrist`, { loeschenAb: '2036-12-31' })).statusCode).toBe(200);
+    // Löschen
+    expect((await send(sme, 'DELETE', `/api/kandidat/${frei[0]!.id}`)).statusCode).toBe(200);
+    expect((await get(sme, `/api/kandidat/${frei[0]!.id}`)).statusCode).toBe(404);
+    // Anonymisieren
+    const anon = frei[1]!.id;
+    expect((await send(sme, 'POST', `/api/kandidat/${anon}/anonymisieren`)).statusCode).toBe(200);
+    const a = (await get(sme, `/api/kandidat/${anon}`)).json() as Kandidat;
+    expect(a.nachname).toBe('Anonymisiert');
+    expect(a.vorname).toBe('');
+    expect(a.anonymisiertAm).not.toBeNull();
+    expect((await send(sme, 'POST', `/api/kandidat/${anon}/anonymisieren`)).statusCode).toBe(409);
+    expect(((await get(sme, '/api/datenschutz/faellig')).json() as LoeschZeile[]).length).toBe(5);
+    const reste = await owner(async (c) => (await c.query('SELECT (SELECT count(*) FROM activity WHERE candidate_id = $1)::int AS akt, (SELECT count(*) FROM candidate_teil WHERE candidate_id = $1)::int AS teile', [anon])).rows[0]);
+    expect(reste).toEqual({ akt: 0, teile: 0 });
+  });
+
+  it('Auskunft als PDF mit 1 Klick und Protokoll: wer hat wann geöffnet und geändert', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    const kand = ((await get(vha, '/api/liste/kandidaten')).json() as ListEntry[])[0]!;
+    await get(vha, `/api/kandidat/${kand.id}`);
+    expect((await get(vha, `/api/kandidat/${kand.id}/auskunft`)).statusCode).toBe(403);
+    const pdf = await get(sme, `/api/kandidat/${kand.id}/auskunft`);
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    expect((await get(vha, '/api/protokoll')).statusCode).toBe(403);
+    const p = (await get(sme, `/api/protokoll?tage=1&datensatz=${kand.id}`)).json() as ProtokollZeile[];
+    expect(p.some((z) => z.visum === 'VHA' && z.aktion === 'lesen')).toBe(true);
+    expect(p.some((z) => z.visum === 'SME' && z.aktion === 'exportieren' && z.felder.includes('auskunft'))).toBe(true);
+    expect(p[0]!.datensatz).toMatch(/^Kandidat \d+ /);
+  });
+
+  it('Keine Standard-Felder für Gesundheit, Religion, Vorstrafen, Betreibungen; Konfession nur im Lohn-Modul', () => {
+    const verboten = /gesundheit|krankheit|religion|konfession|vorstraf|strafregister|betreibung|pfaendung|schwanger/i;
+    expect(Object.keys(KandidatFelder.shape).filter((k) => verboten.test(k))).toEqual([]);
+    expect(Object.keys(LohnparameterFelder.shape).filter((k) => verboten.test(k)).length).toBeGreaterThan(0);
+    expect(LOHN_TEILE).toContain('lohnparameter');
   });
 });

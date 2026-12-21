@@ -323,5 +323,12 @@ await db.insert(s.counter).values([
   { tenantId, art: 'freigabe', wert: 0 },
 ]);
 
+// Löschkonzept: Standardfrist 24 Monate ist ein TESTWERT (keine Empfehlung); einige Fristen sind abgelaufen
+await pool.query('UPDATE tenant SET loeschfrist_monate = 24 WHERE id = $1', [tenantId]);
+await pool.query("UPDATE candidate SET loeschen_ab = (erfasst_am + interval '24 months')::date WHERE tenant_id = $1", [tenantId]);
+await pool.query(`UPDATE candidate SET loeschen_ab = current_date - (nr % 40) WHERE id IN (
+  (SELECT id FROM candidate c WHERE tenant_id = $1 AND NOT EXISTS (SELECT 1 FROM einsatz e WHERE e.candidate_id = c.id) AND NOT EXISTS (SELECT 1 FROM festvermittlung f WHERE f.candidate_id = c.id) AND NOT EXISTS (SELECT 1 FROM vorschuss v WHERE v.candidate_id = c.id) ORDER BY nr DESC LIMIT 6)
+  UNION (SELECT candidate_id FROM einsatz WHERE tenant_id = $1 ORDER BY nr LIMIT 2))`, [tenantId]);
+
 console.log(`Testdaten: ${kandidaten.length} Kandidaten, ${firmen.length} Kunden, ${kontakte.length} Kontakte, 4 Benutzer (vha, lbr, sme, adm @example.com)`);
 await pool.end();

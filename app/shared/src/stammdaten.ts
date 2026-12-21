@@ -103,6 +103,8 @@ export const KandidatFelder = z.strictObject({
   status: z.enum(KANDIDAT_STATUS).default('aktiv'),
   beraterId: z.uuid().nullable().default(null),
   dsgEinwilligung: z.boolean().default(false),
+  /** Löschkonzept: Frist pro Datensatz */
+  loeschenAb: datum,
   externeNr: txt(40),
   // Profil
   mitarbeiterinfo: txt(5000),
@@ -128,6 +130,7 @@ export interface Kandidat extends KandidatFelder, Audit {
   filiale: string;
   dsgAm: string | null;
   dsgVisum: string | null;
+  anonymisiertAm: string | null;
   hatFoto: boolean;
   isTest: boolean;
 }

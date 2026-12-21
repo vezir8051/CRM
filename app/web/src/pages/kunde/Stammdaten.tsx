@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { ADRESSARTEN, DIENSTLEISTUNGEN, KANTONE, KUNDEN_KATEGORIEN, KUNDEN_STATUS, VERSAND, type Kunde, type Zusatzadresse } from '@crm/shared';
 import { Auswahl, Block, Datum, Raster, Text, Wert, ZeilenTabelle } from '@/components/form';
-import { Berater, ErfassungMutation, Land } from '@/components/felder';
+import { Berater, ErfassungMutation, Land, PlzOrt } from '@/components/felder';
 import { DataTable } from '@/components/DataTable';
 import { useKontakte } from '@/lib/daten';
 
@@ -22,10 +22,16 @@ export function KundeStammdatenForm({ k, set, fehler, neu }: { k: Kunde; set: Se
           <Text label="Strasse" value={k.strasse} onChange={(v) => set('strasse', v)} />
           <Text label="Hausnummer" value={k.hausnr} onChange={(v) => set('hausnr', v)} maxLength={10} />
           <Land label="Land" value={k.land} onChange={(v) => set('land', v)} />
-          <div className="grid grid-cols-[5.5rem_1fr] gap-2">
-            <Text label="PLZ" value={k.plz} onChange={(v) => set('plz', v)} maxLength={10} inputMode="numeric" />
-            <Text label="Ort" value={k.ort} onChange={(v) => set('ort', v)} maxLength={100} />
-          </div>
+          <PlzOrt
+            plz={k.plz}
+            ort={k.ort}
+            land={k.land}
+            onChange={(v) => {
+              if (v.plz !== undefined) set('plz', v.plz);
+              if (v.ort !== undefined) set('ort', v.ort);
+              if (v.kanton !== undefined) set('kanton', v.kanton as Kunde['kanton']);
+            }}
+          />
           <Auswahl label="Kanton" value={k.kanton} onChange={(v) => set('kanton', v as Kunde['kanton'])} optionen={KANTONE} />
           <Text label="Telefon" type="tel" value={k.telefon} onChange={(v) => set('telefon', v)} maxLength={40} />
           <Text label="E-Mail" type="email" value={k.email} onChange={(v) => set('email', v)} fehler={fehler.email} />

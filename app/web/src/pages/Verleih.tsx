@@ -16,7 +16,7 @@ import { chf, dokumentOeffnen, heute, useDokumente, useFilialen, zahl, zusatzHoc
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl } from '@/components/form';
-import { Berater, ErfassungMutation } from '@/components/felder';
+import { Berater, ErfassungMutation, PlzOrt } from '@/components/felder';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
 import { Radios } from './StartSchritt4';
@@ -361,8 +361,17 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
               />
               <Text label="Melden bei" value={f.meldenBei} onChange={(v) => set('meldenBei', v)} />
               <Auswahl label="Kostenstelle" value={f.kostenstelleId ?? ''} onChange={(v) => set('kostenstelleId', v || null)} optionen={(kst.data ?? []).map((c) => [c.id, c.bezeichnung] as const)} />
-              <Text label="PLZ" value={f.plz} onChange={(v) => set('plz', v)} maxLength={10} inputMode="numeric" />
-              <Text label="Arbeitsort" value={f.arbeitsort} onChange={(v) => set('arbeitsort', v)} maxLength={100} />
+              <PlzOrt
+                ortLabel="Arbeitsort"
+                plz={f.plz}
+                ort={f.arbeitsort}
+                land={kunde.data?.land ?? ''}
+                onChange={(v) => {
+                  if (v.plz !== undefined) set('plz', v.plz);
+                  if (v.ort !== undefined) set('arbeitsort', v.ort);
+                  if (v.kanton !== undefined) set('kanton', v.kanton as Entwurf['kanton']);
+                }}
+              />
               <Auswahl label="Kanton" value={f.kanton} onChange={(v) => set('kanton', v as Entwurf['kanton'])} optionen={KANTONE} />
               <Text label="Arbeitszeit" value={f.arbeitszeit} onChange={(v) => set('arbeitszeit', v)} />
               <Zahl label="Beschäftigungsgrad" einheit="%" min={1} max={100} value={f.beschaeftigungsgrad} onChange={(v) => set('beschaeftigungsgrad', v)} />

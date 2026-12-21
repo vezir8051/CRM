@@ -26,7 +26,7 @@ export function Land({ label, value, onChange, className }: { label: string; val
 }
 
 /** PLZ und Ort (Schweiz) ergänzen sich gegenseitig und setzen den Kanton. Ausland: freie Eingabe. */
-export function PlzOrt({ plz, ort, land, onChange }: { plz: string; ort: string; land: string; onChange: (v: { plz?: string; ort?: string; kanton?: string }) => void }) {
+export function PlzOrt({ plz, ort, land, ortLabel = 'Ort', onChange }: { plz: string; ort: string; land: string; ortLabel?: string; onChange: (v: { plz?: string; ort?: string; kanton?: string }) => void }) {
   const schweiz = land === '' || land === 'Schweiz';
   const daten = usePlz();
   const liste = schweiz ? (daten.data ?? []) : [];
@@ -74,7 +74,7 @@ export function PlzOrt({ plz, ort, land, onChange }: { plz: string; ort: string;
         onWahl={beide}
         optionen={(s) => (/^\d{2,3}$/.test(s) ? liste.filter((z) => z.plz.startsWith(s)).flatMap((z) => z.orte.map((o) => ({ key: `${z.plz}|${o}`, text: `${z.plz} ${o}` }))).slice(0, 50) : [])}
       />
-      <Vorschlag label="Ort" value={ort} fehler={ortFalsch ? `Passt nicht zur PLZ ${plz}` : undefined} onText={(v) => onChange({ ort: v })} onWahl={beide} optionen={ortVorschlaege} oeffnen={ortWaehlen} onVerlassen={ortVerlassen} />
+      <Vorschlag label={ortLabel} value={ort} fehler={ortFalsch ? `Passt nicht zur PLZ ${plz}` : undefined} onText={(v) => onChange({ ort: v })} onWahl={beide} optionen={ortVorschlaege} oeffnen={ortWaehlen} onVerlassen={ortVerlassen} />
     </div>
   );
 }

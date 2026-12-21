@@ -37,7 +37,6 @@ export function AktivitaetDialog({ open, onClose, nurKunde }: { open: boolean; o
   const [datum, setDatum] = useState(jetzt);
   const [kurzinfo, setKurzinfo] = useState('');
   const [text, setText] = useState('');
-  const [ok, setOk] = useState(false);
 
   const candidateId = mitKand && kand.data ? kid : null;
   const customerId = mitKunde && kunde.data ? cid : null;
@@ -49,8 +48,8 @@ export function AktivitaetDialog({ open, onClose, nurKunde }: { open: boolean; o
         body: { art, datum: new Date(datum).toISOString(), kurzinfo, text, candidateId, customerId, contactId: customerId && kontakt ? kontakt : null, vakanzId: customerId && vakanz ? vakanz : null },
       }),
     onSuccess: () => {
-      setOk(true);
-      // Startseite und History neu laden
+      // Startseite und History neu laden; der neue Eintrag steht dann in der Liste
+      onClose();
       void qc.invalidateQueries({ queryKey: ['start'] });
       for (const teil of ['history', 'vorschau']) {
         if (candidateId) void qc.invalidateQueries({ queryKey: ['kandidat', candidateId, teil] });
@@ -68,91 +67,79 @@ export function AktivitaetDialog({ open, onClose, nurKunde }: { open: boolean; o
       wide
       frei={nurKunde}
       footer={
-        ok ? (
-          <Button variant="primary" onClick={onClose}>
-            Schliessen
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Abbrechen
           </Button>
-        ) : (
-          <>
-            <Button variant="ghost" onClick={onClose}>
-              Abbrechen
-            </Button>
-            <Button variant="primary" disabled={!kurzinfo.trim() || !datum || !(candidateId || customerId) || save.isPending} onClick={() => save.mutate()}>
-              Speichern
-            </Button>
-          </>
-        )
+          <Button variant="primary" disabled={!kurzinfo.trim() || !datum || !(candidateId || customerId) || save.isPending} onClick={() => save.mutate()}>
+            Speichern
+          </Button>
+        </>
       }
     >
-      {ok ? (
-        <p role="status">Aktivität gespeichert.</p>
-      ) : (
-        <>
-          <fieldset className="mb-3">
-            <legend className="mb-1 text-[12px] font-semibold text-muted">Bezug</legend>
-            {nurKunde && <p className="mb-1 text-[12px] text-muted">Andere Firma: links in der Liste anklicken.</p>}
-            {!kid && !cid && <p className="text-muted">Zuerst links einen Kandidaten oder Kunden wählen.</p>}
-            {kand.data && (
-              <label className="flex items-center gap-2 py-0.5">
-                <input type="checkbox" checked={mitKand} onChange={(e) => setMitKand(e.target.checked)} />
-                Kandidat {kand.data.nr} {kand.data.name}
-              </label>
-            )}
-            {kunde.data && (
-              <label className="flex items-center gap-2 py-0.5">
-                <input type="checkbox" checked={mitKunde} onChange={(e) => setMitKunde(e.target.checked)} />
-                Kunde {kunde.data.nr} {kunde.data.name}
-              </label>
-            )}
-          </fieldset>
-          <div className="grid gap-x-3 sm:grid-cols-2">
-            <Field label="Art">
-              {(id) => (
-                <select id={id} className="input" value={art} onChange={(e) => setArt(e.target.value as typeof art)}>
-                  {AKTIVITAETS_ARTEN.map((a) => (
-                    <option key={a}>{a}</option>
-                  ))}
-                </select>
-              )}
-            </Field>
-            <Field label="Datum und Zeit">{(id) => <input id={id} type="datetime-local" className="input" value={datum} onChange={(e) => setDatum(e.target.value)} />}</Field>
-          </div>
-          {customerId && (
-            <Field label="Kontakt beim Kunden">
-              {(id) => (
-                <select id={id} className="input" value={kontakt} onChange={(e) => setKontakt(e.target.value)}>
-                  <option value="">kein Kontakt</option>
-                  {(kontakte.data ?? []).map((k) => (
-                    <option key={k.id} value={k.id}>
-                      {k.nachname} {k.vorname}
-                      {k.funktion ? `, ${k.funktion}` : ''}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
+      <fieldset className="mb-3">
+        <legend className="mb-1 text-[12px] font-semibold text-muted">Bezug</legend>
+        {nurKunde && <p className="mb-1 text-[12px] text-muted">Andere Firma: links in der Liste anklicken.</p>}
+        {!kid && !cid && <p className="text-muted">Zuerst links einen Kandidaten oder Kunden wählen.</p>}
+        {kand.data && (
+          <label className="flex items-center gap-2 py-0.5">
+            <input type="checkbox" checked={mitKand} onChange={(e) => setMitKand(e.target.checked)} />
+            Kandidat {kand.data.nr} {kand.data.name}
+          </label>
+        )}
+        {kunde.data && (
+          <label className="flex items-center gap-2 py-0.5">
+            <input type="checkbox" checked={mitKunde} onChange={(e) => setMitKunde(e.target.checked)} />
+            Kunde {kunde.data.nr} {kunde.data.name}
+          </label>
+        )}
+      </fieldset>
+      <div className="grid gap-x-3 sm:grid-cols-2">
+        <Field label="Art">
+          {(id) => (
+            <select id={id} className="input" value={art} onChange={(e) => setArt(e.target.value as typeof art)}>
+              {AKTIVITAETS_ARTEN.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
           )}
-          {customerId && (vakanzen.data ?? []).some((v) => v.status !== 'Archiviert') && (
-            <Field label="Vakanz (optional)">
-              {(id) => (
-                <select id={id} className="input" value={vakanz} onChange={(e) => setVakanz(e.target.value)}>
-                  <option value="">keine Vakanz</option>
-                  {(vakanzen.data ?? [])
-                    .filter((v) => v.status !== 'Archiviert')
-                    .map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.nr} {v.bezeichnung} ({v.status})
-                      </option>
-                    ))}
-                </select>
-              )}
-            </Field>
+        </Field>
+        <Field label="Datum und Zeit">{(id) => <input id={id} type="datetime-local" className="input" value={datum} onChange={(e) => setDatum(e.target.value)} />}</Field>
+      </div>
+      {customerId && (
+        <Field label="Kontakt beim Kunden">
+          {(id) => (
+            <select id={id} className="input" value={kontakt} onChange={(e) => setKontakt(e.target.value)}>
+              <option value="">kein Kontakt</option>
+              {(kontakte.data ?? []).map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.nachname} {k.vorname}
+                  {k.funktion ? `, ${k.funktion}` : ''}
+                </option>
+              ))}
+            </select>
           )}
-          <Field label="Kurzinfo">{(id) => <input id={id} className="input" maxLength={120} value={kurzinfo} onChange={(e) => setKurzinfo(e.target.value)} />}</Field>
-          <Field label="Text">{(id) => <textarea id={id} className="input h-24 py-1.5" maxLength={5000} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
-          {save.isError && <p className="text-danger">{save.error.message}</p>}
-        </>
+        </Field>
       )}
+      {customerId && (vakanzen.data ?? []).some((v) => v.status !== 'Archiviert') && (
+        <Field label="Vakanz (optional)">
+          {(id) => (
+            <select id={id} className="input" value={vakanz} onChange={(e) => setVakanz(e.target.value)}>
+              <option value="">keine Vakanz</option>
+              {(vakanzen.data ?? [])
+                .filter((v) => v.status !== 'Archiviert')
+                .map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.nr} {v.bezeichnung} ({v.status})
+                  </option>
+                ))}
+            </select>
+          )}
+        </Field>
+      )}
+      <Field label="Kurzinfo">{(id) => <input id={id} className="input" maxLength={120} value={kurzinfo} onChange={(e) => setKurzinfo(e.target.value)} />}</Field>
+      <Field label="Text">{(id) => <textarea id={id} className="input h-24 py-1.5" maxLength={5000} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
+      {save.isError && <p className="text-danger">{save.error.message}</p>}
     </Dialog>
   );
 }

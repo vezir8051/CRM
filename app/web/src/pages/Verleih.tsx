@@ -1,6 +1,6 @@
 /* Verleih (Abschnitt 8): Einsatz neu/bearbeiten mit Lohn-Kalkulation, Verleih History mit Rapporten, Vorschuss, Startseite «Verleih» */
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileSignature, Pencil, Printer, ScanLine, Trash2, Upload } from 'lucide-react';
 import {
@@ -262,12 +262,18 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
   const filialen = useFilialen();
   const berufe = useBerufe();
   const gavs = useQuery({ queryKey: ['gavs'], queryFn: () => api<string[]>('/gavs') });
-  const [f, setF] = useState<Entwurf | null>(einsatz ? { ...einsatz } : null);
+  // «Neu» aus einem Einsatz: dessen Angaben als Vorlage (Folgeeinsatz), ohne Kündigung und Signatur
+  const ort = useLocation();
+  const vorlage = einsatz ? null : ((ort.state as { vorlage?: Einsatz } | null)?.vorlage ?? null);
+  const [f, setF] = useState<Entwurf | null>(
+    einsatz ? { ...einsatz } : vorlage ? ({ ...nurFelder(EinsatzFelder, vorlage, ['kandidatId', 'kundeId']), kuendigungAm: '', austrittsgrund: '', signatur: 'offen' } as Entwurf) : null,
+  );
   const [dirty, setDirty] = useState(false);
   useVerlassenWarnen(dirty);
   const [dokumente, setDokumente] = useState<EinsatzDokument[]>([...EINSATZ_DOKUMENTE]);
   const geladenFuer = useRef('');
-  const kundeImFormular = useRef('');
+  const kundeImFormular = useRef(vorlage?.kundeId ?? '');
+  const setPrefs = useSetPrefs();
   const zurHistory = useZurHistory();
   const fehler = (err: Error) => setMeldung({ art: 'fehler', text: err.message });
 
@@ -391,7 +397,13 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
       teile={teile}
       ansicht={einsatz ? 'Einsatz bearbeiten' : 'Verleih - Neu'}
       meldung={meldung}
-      aktionen={{ neu: einsatz ? () => navigate('/verleih/neu') : undefined, speichern: darf ? () => speichern.mutate() : undefined, dirty: dirty || !einsatz, busy: speichern.isPending }}
+      aktionen={{
+        // MitarbeiterIn und Einsatzbetrieb des Einsatzes werden aktiv, die Angaben gehen ins neue Formular
+        neu: einsatz ? () => void setPrefs.mutateAsync({ aktiverKandidatId: einsatz.kandidatId, aktiverKundeId: einsatz.kundeId }).then(() => navigate('/verleih/neu', { state: { vorlage: einsatz } })) : undefined,
+        speichern: darf ? () => speichern.mutate() : undefined,
+        dirty: dirty || !einsatz,
+        busy: speichern.isPending,
+      }}
     >
       <form onSubmit={(ev) => { ev.preventDefault(); speichern.mutate(); }}>
         <fieldset disabled={!darf} className="contents">

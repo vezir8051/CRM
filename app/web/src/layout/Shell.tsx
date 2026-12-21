@@ -6,6 +6,7 @@ import { LeftColumn } from './LeftColumn';
 import { TopBar } from './TopBar';
 import { Footer } from './Footer';
 import { useTreffer } from '@/lib/suchtreffer';
+import { verlassenOk } from '@/lib/entwurf';
 
 export function Shell() {
   const loc = useLocation();
@@ -18,7 +19,17 @@ export function Shell() {
   }, [treffer]);
 
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div
+      className="flex h-dvh overflow-hidden"
+      // Menü-Link bei ungespeicherten Änderungen: zuerst nachfragen
+      onClickCapture={(e) => {
+        const link = (e.target as HTMLElement).closest('a[href^="/"]');
+        if (link && !verlassenOk()) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
       <a href="#arbeitsbereich" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-ui focus:bg-surface focus:px-3 focus:py-2">
         Zum Arbeitsbereich
       </a>

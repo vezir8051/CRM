@@ -1,13 +1,22 @@
 /* Bearbeitungsstand eines Datensatzes: Entwurf, geänderte Felder, Speichern mit Konfliktprüfung */
 import { useEffect, useMemo, useState } from 'react';
 
-/** Warnung beim Schliessen oder Neuladen der Seite mit ungespeicherten Änderungen */
+/** Anzahl Formulare mit ungespeicherten Änderungen */
+let offen = 0;
+/** Vor dem Wechsel der Ansicht oder des Datensatzes: bei ungespeicherten Änderungen nachfragen */
+export const verlassenOk = () => offen === 0 || window.confirm('Ungespeicherte Änderungen verwerfen?');
+
+/** Formular meldet ungespeicherte Änderungen: Warnung beim Schliessen der Seite und beim Wechsel der Ansicht */
 export function useVerlassenWarnen(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
+    offen++;
     const h = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
+    return () => {
+      offen--;
+      window.removeEventListener('beforeunload', h);
+    };
   }, [dirty]);
 }
 

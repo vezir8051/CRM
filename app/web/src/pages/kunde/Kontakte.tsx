@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { ADRESSAT_FUER, ANREDEN, KontaktFelder, type Kontakt } from '@crm/shared';
 import { api } from '@/lib/api';
-import { useEntwurf } from '@/lib/entwurf';
+import { useEntwurf, verlassenOk } from '@/lib/entwurf';
 import { istKonflikt, useKontakte } from '@/lib/daten';
 import { can, useMe } from '@/lib/session';
 import { cn } from '@/components/ui';
@@ -102,7 +102,7 @@ export function KontakteAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
                 <button
                   type="button"
                   aria-current={r.id === sel && !neu ? 'true' : undefined}
-                  onClick={() => waehle(r.id)}
+                  onClick={() => verlassenOk() && waehle(r.id)}
                   className={cn('grid w-full grid-cols-[1fr_auto] gap-2 border-b border-line px-2 py-1.5 text-left text-[13px] last:border-b-0 hover:bg-surface-2', r.id === sel && !neu && 'bg-accent-soft font-semibold')}
                 >
                   <span className="min-w-0">

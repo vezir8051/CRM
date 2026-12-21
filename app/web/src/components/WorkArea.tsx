@@ -1,8 +1,9 @@
 /* Arbeitsbereich: Kopfzeile (Pille), Knöpfe Neu/Speichern, Meldung, Inhalt, Pfeil nach oben */
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { Button, cn, IconButton, Pill } from './ui';
 import { useT } from '@/lib/i18n';
+import { verlassenOk } from '@/lib/entwurf';
 
 export interface Aktionen {
   neu?: () => void;
@@ -32,6 +33,20 @@ export function WorkArea({ teile, ansicht, knoepfe = true, aktionen = {}, lohnin
   children: ReactNode;
 }) {
   const t = useT();
+  // Ctrl+S (Mac: Cmd+S) speichert wie der Knopf «Speichern»
+  const speichern = knoepfe && aktionen.speichern && aktionen.dirty && !aktionen.busy ? aktionen.speichern : null;
+  const aktuell = useRef(speichern);
+  aktuell.current = speichern;
+  useEffect(() => {
+    if (!knoepfe) return;
+    const h = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      aktuell.current?.();
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [knoepfe]);
   return (
     <div className="mx-auto max-w-6xl px-4 py-3">
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -46,7 +61,7 @@ export function WorkArea({ teile, ansicht, knoepfe = true, aktionen = {}, lohnin
                 {t('Lohninfo')}
               </Button>
             )}
-            <Button disabled={!aktionen.neu || aktionen.busy} onClick={aktionen.neu}>
+            <Button disabled={!aktionen.neu || aktionen.busy} onClick={() => verlassenOk() && aktionen.neu?.()}>
               {t('Neu')}
             </Button>
             {aktionen.mitKopieren && (

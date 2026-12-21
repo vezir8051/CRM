@@ -9,7 +9,7 @@ import {
   type BewerbungZeile, type HistoryZeile, type Kostenstelle, type Vakanz, type VakanzBeruf, type VakanzZeile,
 } from '@crm/shared';
 import { api } from '@/lib/api';
-import { useEntwurf } from '@/lib/entwurf';
+import { useEntwurf, verlassenOk } from '@/lib/entwurf';
 import { istKonflikt, useKontakte } from '@/lib/daten';
 import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
@@ -119,7 +119,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
     {
       key: 'bezeichnung', label: 'Bezeichnung', wert: (r) => r.bezeichnung, className: 'w-full',
       anzeige: (r) => (
-        <button type="button" className="text-left text-accent underline-offset-2 hover:underline" onClick={() => waehle(r.id, r.status === 'Archiviert' ? 'archiv' : 'details')}>
+        <button type="button" className="text-left text-accent underline-offset-2 hover:underline" onClick={() => verlassenOk() && waehle(r.id, r.status === 'Archiviert' ? 'archiv' : 'details')}>
           {r.bezeichnung}
         </button>
       ),

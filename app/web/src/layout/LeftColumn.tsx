@@ -10,6 +10,7 @@ import { useMe, useSetPrefs } from '@/lib/session';
 import { Button, cn, Dialog, Field, IconButton } from '@/components/ui';
 import { Logo } from '@/components/Logo';
 import { setTreffer, useTreffer } from '@/lib/suchtreffer';
+import { verlassenOk } from '@/lib/entwurf';
 
 const TABS: { key: Liste; label: string; alle: string; anzahl: string }[] = [
   { key: 'kandidaten', label: 'Kandidaten', alle: 'Alle Kandidaten', anzahl: 'Anzahl Kandidaten' },
@@ -87,6 +88,7 @@ export function LeftColumn({ liste, setListe, onPick }: { liste: Liste; setListe
       onPick?.();
       return;
     }
+    if (!verlassenOk()) return;
     if (liste === 'kandidaten') {
       setPrefs.mutate({ aktiverKandidatId: r.id });
       navigate('/kandidat/profil');

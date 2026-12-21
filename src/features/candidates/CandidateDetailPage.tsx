@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
-  ArrowLeft, CalendarCheck, Download, CalendarClock, Copy, Eye, FileText, Handshake, Mail, MapPin, Pencil, Phone, Plus,  Sparkles, Trash2, User,
+  CalendarCheck, Download, CalendarClock, Copy, Eye, FileText, Handshake, Mail, MapPin, Pencil, Phone, Plus, Sparkles, Trash2, User,
 } from 'lucide-react';
 import type { Candidate, DocumentType } from '@/types';
 import { DOCUMENT_TYPES } from '@/types';
@@ -26,6 +26,7 @@ import { ActivityDialog } from '@/components/shared/ActivityDialog';
 import { PlacementDialog } from '@/components/shared/PlacementDialog';
 import { AuditList } from '@/components/shared/AuditList';
 import { EmailComposer } from '@/components/shared/EmailComposer';
+import { RecordBadge } from '@/components/shared/RecordBadge';
 import { ProposalMailDialog } from '@/components/shared/ProposalMailDialog';
 import { FileDropzone } from '@/components/shared/FileDropzone';
 import { SourceBadge } from '@/components/shared/AiStatus';
@@ -33,6 +34,7 @@ import { CandidateForm } from './CandidateForm';
 
 const TABS = ['profil', 'prozesse', 'einsaetze', 'aktivitaeten', 'dokumente', 'kurzprofil', 'verlauf'] as const;
 type Tab = (typeof TABS)[number];
+const TAB_LABELS: Record<Tab, string> = { profil: 'Profil', prozesse: 'Prozesse', einsaetze: 'Einsätze', aktivitaeten: 'Aktivitäten', dokumente: 'Dokumente', kurzprofil: 'Kurzprofil', verlauf: 'Verlauf' };
 
 export default function CandidateDetailPage() {
   const { id = '' } = useParams();
@@ -75,9 +77,7 @@ export default function CandidateDetailPage() {
 
   return (
     <>
-      <Link to="/kandidaten" className="mb-3 inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted hover:text-brand">
-        <ArrowLeft size={15} /> Kandidaten
-      </Link>
+      <RecordBadge nr={c.nr} name={`${c.nachname} ${c.vorname}`.trim()} section={TAB_LABELS[tab]} ort={c.ort} back={{ to: '/kandidaten', label: 'Kandidaten' }} />
 
       <div className="mb-5 flex flex-wrap items-center gap-4">
         <Avatar name={fullName(c)} size={56} />

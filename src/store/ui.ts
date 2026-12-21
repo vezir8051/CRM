@@ -30,6 +30,11 @@ interface UiState {
   setPaletteOpen: (open: boolean) => void;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
+  /** Schnellliste Kandidaten/Kunden links (nur breite Bildschirme) */
+  quickListOpen: boolean;
+  toggleQuickList: () => void;
+  quickListTab: 'kandidaten' | 'kunden';
+  setQuickListTab: (t: 'kandidaten' | 'kunden') => void;
   toasts: ToastItem[];
   pushToast: (t: Omit<ToastItem, 'id'>, durationMs?: number) => void;
   dismissToast: (id: string) => void;
@@ -49,6 +54,10 @@ export const useUi = create<UiState>()(
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       sidebarOpen: false,
       setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+      quickListOpen: true,
+      toggleQuickList: () => set({ quickListOpen: !get().quickListOpen }),
+      quickListTab: 'kandidaten',
+      setQuickListTab: (quickListTab) => set({ quickListTab }),
       toasts: [],
       pushToast: (t, durationMs) => {
         const id = uid();
@@ -59,7 +68,7 @@ export const useUi = create<UiState>()(
       confirm: null,
       setConfirm: (confirm) => set({ confirm }),
     }),
-    { name: 'persocrm-ui', partialize: (s) => ({ theme: s.theme }) },
+    { name: 'persocrm-ui', partialize: (s) => ({ theme: s.theme, quickListOpen: s.quickListOpen, quickListTab: s.quickListTab }) },
   ),
 );
 

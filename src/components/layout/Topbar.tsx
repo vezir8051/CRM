@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { Briefcase, Building2, CalendarCheck, CalendarClock, Menu, Monitor, Moon, Plus, Search, Sparkles, Sun, UserPlus, Globe } from 'lucide-react';
+import { PanelLeft, Briefcase, Building2, CalendarCheck, CalendarClock, Menu, Monitor, Moon, Plus, Search, Sparkles, Sun, UserPlus, Globe } from 'lucide-react';
 import { useUi, type Theme } from '@/store/ui';
 import { Button, DropdownMenu, IconButton, Kbd } from '@/components/ui';
 import { AiStatusPill } from '@/components/shared/AiStatus';
@@ -17,11 +17,16 @@ export function Topbar() {
   const setTheme = useUi((s) => s.setTheme);
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
   const setSidebarOpen = useUi((s) => s.setSidebarOpen);
+  const quickList = useUi((s) => s.quickListOpen);
+  const toggleQuickList = useUi((s) => s.toggleQuickList);
 
   return (
     <header className="no-print sticky top-0 z-20 flex h-[60px] items-center gap-3 border-b border-line bg-surface/90 px-4 backdrop-blur-sm md:px-6">
       <IconButton label="Menü" className="lg:hidden" onClick={() => setSidebarOpen(true)}>
         <Menu size={20} />
+      </IconButton>
+      <IconButton label={quickList ? 'Schnellliste ausblenden' : 'Schnellliste einblenden'} className="hidden xl:inline-flex" onClick={toggleQuickList}>
+        <PanelLeft size={18} />
       </IconButton>
       <div className="hidden truncate text-[16.5px] font-bold md:block">{titleForPath(pathname)}</div>
 

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Briefcase, Building2, CalendarCheck, CalendarClock, Globe, Handshake, Mail, MapPin, Pencil, Phone, Plus, Receipt, Trash2, UserRound, Wallet } from 'lucide-react';
+import { Briefcase, Building2, CalendarCheck, CalendarClock, Globe, Handshake, Mail, MapPin, Pencil, Phone, Plus, Receipt, Trash2, UserRound, Wallet } from 'lucide-react';
 import type { Contact } from '@/types';
 import { ACTIVE_PHASES } from '@/types';
 import { fmtCHF, fmtDate, fullName, isOverdue, todayISO, websiteHost, websiteUrl } from '@/domain/format';
@@ -14,9 +14,12 @@ import { ActivityDialog } from '@/components/shared/ActivityDialog';
 import { AuditList } from '@/components/shared/AuditList';
 import { CompanyForm } from './CompanyForm';
 import { ContactDialog } from './ContactDialog';
+import { RecordBadge } from '@/components/shared/RecordBadge';
+import { cn } from '@/lib/cn';
 
 const TABS = ['uebersicht', 'kontakte', 'vakanzen', 'einsaetze', 'rechnungen', 'aktivitaeten', 'verlauf'] as const;
 type Tab = (typeof TABS)[number];
+const TAB_LABELS: Record<Tab, string> = { uebersicht: 'Übersicht', kontakte: 'Zust. Personen', vakanzen: 'Vakanzen', einsaetze: 'Einsätze', rechnungen: 'Rechnungen', aktivitaeten: 'Aktivitäten', verlauf: 'Verlauf' };
 
 export default function CompanyDetailPage() {
   const { id = '' } = useParams();
@@ -35,6 +38,7 @@ export default function CompanyDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [contact, setContact] = useState<Contact | null | undefined>(undefined);
+  const [kontaktId, setKontaktId] = useState('');
 
   const ownJobs = useMemo(() => jobs.filter((j) => j.companyId === id), [jobs, id]);
   const jobIds = useMemo(() => new Set(ownJobs.map((j) => j.id)), [ownJobs]);
@@ -52,6 +56,7 @@ export default function CompanyDetailPage() {
   }, [ownJobs, placements, jobIds, ownAssignments, ownInvoices]);
   const actCount = useMemo(() => activities.filter((a) => a.bezug?.typ === 'company' && a.bezug.id === id).length, [activities, id]);
 
+  const selected = f?.kontakte.find((k) => k.id === kontaktId) ?? f?.kontakte[0];
   if (!f) return <EmptyState icon={<Building2 size={22} />} title="Unternehmen nicht gefunden" action={<ButtonLink to="/unternehmen">Zur Liste</ButtonLink>} />;
 
   const remove = async () => {
@@ -65,9 +70,7 @@ export default function CompanyDetailPage() {
 
   return (
     <>
-      <Link to="/unternehmen" className="mb-3 inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted hover:text-brand">
-        <ArrowLeft size={15} /> Unternehmen
-      </Link>
+      <RecordBadge nr={f.nr} name={selected && tab === 'kontakte' ? `${selected.nachname} ${selected.vorname}`.trim() : f.name} section={TAB_LABELS[tab]} ort={f.ort} back={{ to: '/unternehmen', label: 'Unternehmen' }} />
       <div className="mb-5 flex flex-wrap items-center gap-4">
         <Avatar name={f.name} size={56} square />
         <div className="min-w-0">
@@ -157,43 +160,67 @@ export default function CompanyDetailPage() {
         <Card>
           <CardHeader title="Kontaktpersonen" actions={<Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={() => setContact(null)}>Kontakt</Button>} />
           {f.kontakte.length ? (
-            <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
-              {f.kontakte.map((k) => (
-                <div key={k.id} className="rounded-xl border border-line p-4">
-                  <div className="flex items-start gap-3">
-                    <Avatar name={fullName(k)} size={40} />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold">{[k.anrede, k.vorname, k.nachname].filter(Boolean).join(' ')}</div>
-                      <div className="text-xs text-muted">{k.funktion || 'Funktion unbekannt'}</div>
-                    </div>
-                    <IconButton size="sm" label="Bearbeiten" onClick={() => setContact(k)}>
-                      <Pencil size={14} />
-                    </IconButton>
-                    <IconButton
-                      size="sm"
-                      tone="danger"
-                      label="Entfernen"
-                      onClick={async () => {
-                        if (await confirmDialog({ title: 'Kontakt entfernen', message: `${fullName(k)} entfernen?`, confirmLabel: 'Entfernen' })) removeContact(f.id, k.id);
-                      }}
+            <div className="grid border-t border-line lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+              <table className="w-full self-start text-[13.5px]">
+                <thead className="bg-surface-2 text-left text-[12px] text-muted">
+                  <tr>
+                    <th className="px-4 py-2 font-semibold">Name</th>
+                    <th className="px-4 py-2 font-semibold">Telefon</th>
+                    <th className="w-20" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...f.kontakte].sort((a, b) => a.nachname.localeCompare(b.nachname, 'de-CH')).map((k) => (
+                    <tr
+                      key={k.id}
+                      onClick={() => setKontaktId(k.id)}
+                      aria-selected={selected?.id === k.id}
+                      className={cn('cursor-pointer border-t border-line', selected?.id === k.id ? 'bg-brand-soft' : 'hover:bg-surface-2')}
                     >
-                      <Trash2 size={14} />
-                    </IconButton>
-                  </div>
-                  <div className="mt-3 space-y-1 text-[13px]">
-                    {k.email && (
-                      <a href={`mailto:${k.email}`} className="flex items-center gap-2 text-brand hover:underline">
-                        <Mail size={13} /> {k.email}
-                      </a>
-                    )}
-                    {k.telefon && (
-                      <a href={`tel:${k.telefon}`} className="flex items-center gap-2 text-muted hover:text-fg">
-                        <Phone size={13} /> {k.telefon}
-                      </a>
-                    )}
-                  </div>
+                      <td className="px-4 py-2">
+                        <button type="button" className="text-left font-medium" onClick={() => setKontaktId(k.id)}>
+                          {[k.anrede, k.nachname, k.vorname].filter(Boolean).join(' ')}
+                        </button>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2 tabular-nums text-muted">{k.telefon || '–'}</td>
+                      <td className="px-2 py-1 text-right" onClick={(e) => e.stopPropagation()}>
+                        <IconButton size="sm" label="Bearbeiten" onClick={() => setContact(k)}>
+                          <Pencil size={14} />
+                        </IconButton>
+                        <IconButton
+                          size="sm"
+                          tone="danger"
+                          label="Entfernen"
+                          onClick={async () => {
+                            if (await confirmDialog({ title: 'Kontakt entfernen', message: `${fullName(k)} entfernen?`, confirmLabel: 'Entfernen' })) removeContact(f.id, k.id);
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </IconButton>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {selected && (
+                <div className="border-t border-line p-5 lg:border-l lg:border-t-0">
+                  <div className="mb-3 text-[13px] font-semibold text-muted">Allgemein</div>
+                  <InfoList
+                    items={[
+                      ['Anrede', selected.anrede],
+                      ['Name', selected.nachname],
+                      ['Vorname', selected.vorname],
+                      ['Funktion', selected.funktion],
+                      ['Telefon', selected.telefon ? <a className="inline-flex items-center gap-1.5 text-brand hover:underline" href={`tel:${selected.telefon}`}><Phone size={13} /> {selected.telefon}</a> : ''],
+                      ['E-Mail', selected.email ? <a className="inline-flex items-center gap-1.5 text-brand hover:underline" href={`mailto:${selected.email}`}><Mail size={13} /> {selected.email}</a> : ''],
+                      ['Vakanzen', ownJobs.some((j) => j.kontaktId === selected.id) && ownJobs.filter((j) => j.kontaktId === selected.id).map((j) => <Link key={j.id} to={`/vakanzen/${j.id}`} className="block text-brand hover:underline">{j.titel}</Link>) || ''],
+                    ]}
+                  />
+                  <Button size="sm" className="mt-4" icon={<Pencil size={14} />} onClick={() => setContact(selected)}>
+                    Bearbeiten
+                  </Button>
                 </div>
-              ))}
+              )}
             </div>
           ) : (
             <EmptyState icon={<UserRound size={22} />} title="Keine Kontakte" text="Ansprechpartner für Vakanzen und Rechnungen erfassen." />

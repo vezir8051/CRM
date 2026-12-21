@@ -35,9 +35,9 @@ export const DIENSTLEISTUNGEN = ['Temporär', 'Festanstellung'] as const;
 
 /* ---------- Bausteine ---------- */
 
-const txt = (max = 200) => z.string().trim().max(max).default('');
-const datum = z.union([z.iso.date(), z.literal('')]).default('');
-const auswahl = <T extends readonly [string, ...string[]]>(werte: T) => z.union([z.enum(werte), z.literal('')]).default('');
+export const txt = (max = 200) => z.string().trim().max(max).default('');
+export const datum = z.union([z.iso.date(), z.literal('')]).default('');
+export const auswahl = <T extends readonly [string, ...string[]]>(werte: T) => z.union([z.enum(werte), z.literal('')]).default('');
 
 export const Zusatzadresse = z.strictObject({ art: auswahl(ADRESSARTEN), adresse: txt(300), telefon: txt(40) });
 export const Kontaktangabe = z.strictObject({ art: auswahl(KONTAKTARTEN), kontakt: txt(200), bemerkung: txt(200) });
@@ -47,7 +47,7 @@ export type Kontaktangabe = z.infer<typeof Kontaktangabe>;
 export type StatusZeitraum = z.infer<typeof StatusZeitraum>;
 
 /** Für Änderungen: alle Felder optional und OHNE Standardwerte (fehlende Felder bleiben unverändert) */
-function teilweise<S extends z.ZodRawShape>(o: z.ZodObject<S>) {
+export function teilweise<S extends z.ZodRawShape>(o: z.ZodObject<S>) {
   const shape = Object.fromEntries(
     Object.entries(o.shape).map(([k, v]) => [k, (v instanceof z.ZodDefault ? (v.unwrap() as z.ZodType) : (v as z.ZodType)).optional()]),
   ) as { [K in keyof S]: z.ZodOptional<z.ZodType<z.output<S[K]>, z.input<S[K]>>> };
@@ -183,6 +183,7 @@ export interface Kunde extends KundeFelder, Audit {
 export interface KontaktZeile {
   id: string;
   nr: number;
+  zustaendigkeit: string;
   anrede: string;
   nachname: string;
   vorname: string;

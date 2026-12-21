@@ -25,12 +25,12 @@ export async function nextNr(tx: Tx, tenantId: string, art: string) {
 }
 
 /** Protokoll (nur Feldnamen, keine Werte) */
-function protokoll(tx: Tx, a: Auth, aktion: 'lesen' | 'erfassen' | 'aendern' | 'loeschen', tabelle: string, datensatzId: string, felder: string[] = []) {
+export function protokoll(tx: Tx, a: Auth, aktion: 'lesen' | 'erfassen' | 'aendern' | 'loeschen', tabelle: string, datensatzId: string, felder: string[] = []) {
   return tx.insert(auditLog).values({ tenantId: a.tenantId, userId: a.userId, visum: a.visum, aktion, tabelle, datensatzId, felder });
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
-const audit = (r: { erfasstAm: Date; erfasstVisum: string; mutiertAm: Date; mutiertVisum: string }) => ({
+export const audit = (r: { erfasstAm: Date; erfasstVisum: string; mutiertAm: Date; mutiertVisum: string }) => ({
   erfasstAm: r.erfasstAm.toISOString(), erfasstVisum: r.erfasstVisum, mutiertAm: r.mutiertAm.toISOString(), mutiertVisum: r.mutiertVisum,
 });
 
@@ -66,7 +66,7 @@ function toKunde(r: CustRow, filiale: string): Kunde {
 }
 
 /** Leere Datumswerte als NULL speichern */
-const datumNull = <T extends Record<string, unknown>>(o: T, felder: string[]) => {
+export const datumNull = <T extends Record<string, unknown>>(o: T, felder: string[]) => {
   const x: Record<string, unknown> = { ...o };
   for (const f of felder) if (f in x && x[f] === '') x[f] = null;
   return x as T;
@@ -291,7 +291,7 @@ export async function stammdatenRoutes(app: FastifyInstance) {
 
   const kontakte = (tx: Tx, kundeId: string): Promise<KontaktZeile[]> =>
     tx
-      .select({ id: contact.id, nr: contact.nr, anrede: contact.anrede, nachname: contact.nachname, vorname: contact.vorname, abteilung: contact.abteilung, funktion: contact.funktion, telefon: contact.telefon, handy: contact.handy, email: contact.email })
+      .select({ id: contact.id, nr: contact.nr, zustaendigkeit: contact.zustaendigkeit, anrede: contact.anrede, nachname: contact.nachname, vorname: contact.vorname, abteilung: contact.abteilung, funktion: contact.funktion, telefon: contact.telefon, handy: contact.handy, email: contact.email })
       .from(contact)
       .where(eq(contact.customerId, kundeId))
       .orderBy(asc(contact.nachname), asc(contact.vorname));

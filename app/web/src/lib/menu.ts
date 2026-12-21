@@ -4,6 +4,8 @@ export interface Unterpunkt {
   label: string;
   /** Bauschritt; «2b» = Unteransichten nach Schritt 2 */
   schritt: number | string;
+  /** nur mit diesem Recht sichtbar (Lohn- und Bankdaten: Backoffice) */
+  recht?: string;
 }
 export interface Hauptpunkt {
   key: string;
@@ -14,12 +16,12 @@ export interface Hauptpunkt {
   unter: Unterpunkt[];
 }
 
-const u = (key: string, label: string, schritt: number | string): Unterpunkt => ({ key, label, schritt });
+const u = (key: string, label: string, schritt: number | string, recht?: string): Unterpunkt => ({ key, label, schritt, recht });
 
 export const MENU: Hauptpunkt[] = [
   {
     key: 'kandidat', label: 'Kandidat', bezug: 'kandidat', start: 'profil',
-    unter: [u('vorschau', 'Vorschau', 2), u('profil', 'Profil', 2), u('stammdaten', 'Stammdaten', 2), u('qualifikationen', 'Qualifikationen', '2b'), u('werdegang', 'Werdegang', '2b'), u('lohnparameter', 'Lohnparameter', '2b'), u('quellensteuer', 'Quellensteuer', '2b'), u('diverses', 'Diverses', '2b'), u('history', 'Kandidat History', 2), u('lohndaten', 'Lohndaten', '2b')],
+    unter: [u('vorschau', 'Vorschau', 2), u('profil', 'Profil', 2), u('stammdaten', 'Stammdaten', 2), u('qualifikationen', 'Qualifikationen', '2b'), u('werdegang', 'Werdegang', '2b'), u('lohnparameter', 'Lohnparameter', '2b', 'lohn.lesen'), u('quellensteuer', 'Quellensteuer', '2b', 'lohn.lesen'), u('diverses', 'Diverses', '2b'), u('history', 'Kandidat History', 2), u('lohndaten', 'Lohndaten', '2b', 'lohn.lesen')],
   },
   {
     key: 'kunde', label: 'Kunde', bezug: 'kunde', start: 'profil',

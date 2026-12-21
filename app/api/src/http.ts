@@ -12,7 +12,7 @@ export class Problem extends Error {
   }
 }
 
-export const ctxOf = (a: Auth): Ctx => ({ tenantId: a.tenantId, userId: a.userId, branchIds: a.branchIds });
+export const ctxOf = (a: Auth): Ctx => ({ tenantId: a.tenantId, userId: a.userId, branchIds: a.branchIds, lohn: a.rechte.includes('lohn.lesen') });
 export const auditNew = (a: Auth) => ({ erfasstVisum: a.visum, mutiertVisum: a.visum });
 
 export function need(req: FastifyRequest, recht: Recht) {

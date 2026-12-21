@@ -7,9 +7,8 @@ import { findMenu, type Hauptpunkt, type Unterpunkt } from '@/lib/menu';
 import { can, useMe } from '@/lib/session';
 import { useT } from '@/lib/i18n';
 import { useBearbeitung } from '@/lib/bearbeitung';
-import { useKontakte, useVorschau } from '@/lib/daten';
+import { useVorschau } from '@/lib/daten';
 import { Platzhalter, WorkArea, type Aktionen } from '@/components/WorkArea';
-import { DataTable } from '@/components/DataTable';
 import { HistoryAnsicht } from '@/components/HistoryAnsicht';
 import { KandidatStammdatenForm } from './kandidat/Stammdaten';
 import { KandidatProfilForm } from './kandidat/Profil';
@@ -17,6 +16,14 @@ import { KandidatVorschauAnsicht } from './kandidat/Vorschau';
 import { KundeStammdatenForm } from './kunde/Stammdaten';
 import { KundeProfilAnsicht } from './kunde/Profil';
 import { KundeVorschauAnsicht } from './kunde/Vorschau';
+import { DiversesForm, QualifikationenForm, WerdegangForm } from './kandidat/Teile';
+import { LohnparameterForm, QuellensteuerForm } from './kandidat/Lohn';
+import { FaktorzuteilungForm, KonditionenForm, SonstigesForm } from './kunde/Teile';
+import { KontakteAnsicht } from './kunde/Kontakte';
+import { KostenstellenAnsicht, LohndatenAnsicht } from './Zeilen';
+import { useTeil } from '@/lib/teil';
+import { ErfassungMutation } from '@/components/felder';
+import { LOHN_TEILE, teilSchema } from '@crm/shared';
 
 export function BereichPage() {
   const t = useT();
@@ -59,6 +66,16 @@ function DatensatzAnsicht({ haupt, u }: { haupt: Hauptpunkt; u: Unterpunkt }) {
   const teile = [kopf.data.nr, kopf.data.name];
 
   if ((BEARBEITBAR[art] as readonly string[]).includes(u.key)) return <Bearbeiten art={art} id={kopf.data.id} neu={false} ansicht={u} teile={teile} />;
+  if (u.recht && !can(me, u.recht))
+    return (
+      <WorkArea teile={teile} ansicht={t(u.label)} knoepfe={false}>
+        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Diese Angaben sieht nur das Backoffice.</p>
+      </WorkArea>
+    );
+  if (teilSchema(art, u.key)) return <TeilBearbeiten art={art} id={kopf.data.id} teil={u.key} teile={teile} ansicht={t(u.label)} />;
+  if (art === 'kunde' && u.key === 'kontakte') return <KontakteAnsicht key={kopf.data.id} kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
+  if (art === 'kunde' && u.key === 'kostenstellen') return <KostenstellenAnsicht kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
+  if (art === 'kandidat' && u.key === 'lohndaten') return <LohndatenAnsicht kandidatId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
 
   const rahmen = (inhalt: React.ReactNode, aktionen: Aktionen = {}) => (
     <WorkArea teile={teile} ansicht={t(u.label)} aktionen={{ neu: neuAktion, ...aktionen }} lohninfo={art === 'kandidat'}>
@@ -72,8 +89,6 @@ function DatensatzAnsicht({ haupt, u }: { haupt: Hauptpunkt; u: Unterpunkt }) {
       return rahmen(<HistoryAnsicht art={art} id={kopf.data.id} reiter={art === 'kandidat'} mitKontakt={art === 'kunde'} />);
     case 'profil':
       return rahmen(<KundeProfilAnsicht />);
-    case 'kontakte':
-      return rahmen(<Kontakte kundeId={kopf.data.id} />);
     default:
       return rahmen(<Platzhalter schritt={u.schritt} />);
   }
@@ -123,26 +138,46 @@ function Bearbeiten({ art, id, neu, ansicht, teile }: { art: 'kandidat' | 'kunde
   );
 }
 
-function Kontakte({ kundeId }: { kundeId: string }) {
-  const [params] = useSearchParams();
-  const sel = params.get('kontakt');
-  const q = useKontakte(kundeId);
+const TEIL_FORMS: Record<string, (p: { d: never; set: never; fehler: Record<string, string> }) => React.ReactNode> = {
+  qualifikationen: QualifikationenForm,
+  werdegang: WerdegangForm,
+  diverses: DiversesForm,
+  lohnparameter: LohnparameterForm,
+  quellensteuer: QuellensteuerForm,
+  konditionen: KonditionenForm,
+  sonstiges: SonstigesForm,
+  faktorzuteilung: FaktorzuteilungForm,
+};
+
+/** Unteransicht als Formular-Block (Teil 2b) */
+function TeilBearbeiten({ art, id, teil, teile, ansicht }: { art: 'kandidat' | 'kunde'; id: string; teil: string; teile: (string | number)[]; ansicht: string }) {
+  const { data: me } = useMe();
+  const b = useTeil(art, id, teil);
+  const darf = can(me, `${art}.schreiben`) && (art !== 'kandidat' || !LOHN_TEILE.includes(teil) || can(me, 'lohn.schreiben'));
+  const Form = TEIL_FORMS[teil]!;
   return (
-    <>
-      <DataTable
-        titel="Kontakte"
-        zeilen={q.data ?? []}
-        laedt={q.isLoading}
-        zeileAktiv={(r) => r.id === sel}
-        spalten={[
-          { key: 'name', label: 'Name', wert: (r) => `${r.nachname} ${r.vorname}` },
-          { key: 'funktion', label: 'Funktion', wert: (r) => r.funktion },
-          { key: 'abteilung', label: 'Abteilung', wert: (r) => r.abteilung },
-          { key: 'telefon', label: 'Telefon', wert: (r) => r.telefon },
-        ]}
-        leer="Keine Kontakte"
-      />
-      <p className="mt-2 text-[12px] text-muted">Die Detailansicht der Kontakte folgt mit Teil 2b.</p>
-    </>
+    <WorkArea teile={teile} ansicht={ansicht} lohninfo={art === 'kandidat'} meldung={b.meldung} aktionen={{ speichern: darf ? b.speichern : undefined, dirty: b.dirty, busy: b.busy }}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          b.speichern();
+        }}
+      >
+        <fieldset disabled={!darf} className="contents">
+          {b.q.isError ? (
+            <p role="alert" className="text-danger">{b.q.error.message}</p>
+          ) : !b.entwurf ? (
+            <p className="text-muted">Laden …</p>
+          ) : (
+            <>
+              <Form d={b.entwurf as never} set={b.set as never} fehler={b.fehler} />
+              <div className="grid gap-2.5 px-1 sm:grid-cols-3">
+                {b.audit ? <ErfassungMutation d={b.audit} /> : <p className="text-[12px] text-muted">Noch nicht gespeichert.</p>}
+              </div>
+            </>
+          )}
+        </fieldset>
+      </form>
+    </WorkArea>
   );
 }

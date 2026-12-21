@@ -6,7 +6,7 @@ import { BookOpen, CircleHelp, FileText, ListChecks, LogOut, Mail, Menu as MenuI
 import { MENU, findMenu } from '@/lib/menu';
 import { api } from '@/lib/api';
 import { SPRACH_LABEL, uebersetzt, useT, type Sprache } from '@/lib/i18n';
-import { useMe, useSetPrefs } from '@/lib/session';
+import { can, useMe, useSetPrefs } from '@/lib/session';
 import { cn, Dialog, IconButton, Menu } from '@/components/ui';
 import { AktivitaetDialog } from './AktivitaetDialog';
 
@@ -17,6 +17,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
   const qc = useQueryClient();
   const loc = useLocation();
   const { bereich } = useParams();
+  const { data: meNav } = useMe();
   const { data: me } = useMe();
   const setPrefs = useSetPrefs();
   const [info, setInfo] = useState<Info>(null);
@@ -119,7 +120,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
 
       {haupt && (
         <nav aria-label={`${t(haupt.label)} Ansichten`} className="flex items-center gap-x-2 overflow-x-auto border-t border-line bg-surface-2 px-3 py-1.5 text-[13px]">
-          {haupt.unter.map((u, i) => (
+          {haupt.unter.filter((u) => !u.recht || can(meNav, u.recht)).map((u, i) => (
             <span key={u.key} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
               {i > 0 && <span className="text-line" aria-hidden="true">|</span>}
               <NavLink

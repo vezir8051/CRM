@@ -33,7 +33,7 @@ const iso = (dt: Date) => dt.toISOString().slice(0, 10);
 const tel = (i: number) => `000 000 ${String(10 + (i % 90)).padStart(2, '0')} ${String(i % 100).padStart(2, '0')}`;
 const mail = (v: string, n: string) => `${v}.${n}`.toLowerCase().normalize('NFD').replace(/[^a-z.]/g, '') + '@example.com';
 
-await pool.query('TRUNCATE tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log CASCADE');
+await pool.query('TRUNCATE tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log, candidate_teil, customer_teil, kostenstelle, lohndaten CASCADE');
 
 const [t] = await db.insert(s.tenant).values({ name: 'Muster Personal AG (Test)', hotline: '000 000 00 00', supportMail: 'support@example.com', isTest: true }).returning();
 const tenantId = t!.id;
@@ -114,7 +114,7 @@ const kontakte = custs.flatMap((c, i) =>
     const vorname = pick(w ? VORNAMEN_F : VORNAMEN_M);
     const nachname = pick(NACHNAMEN);
     const [funktion, abteilung] = pick(FUNKTIONEN);
-    return { tenantId, customerId: c.id, nr: kontaktNr++, anrede: w ? 'Frau' : 'Herr', nachname, vorname, funktion, abteilung, telefon: tel(500 + kontaktNr), handy: tel(700 + kontaktNr), email: mail(vorname, nachname), isTest: true, ...auditBy('VHA', 100) };
+    return { tenantId, customerId: c.id, nr: kontaktNr++, anrede: w ? 'Frau' : 'Herr', nachname, vorname, funktion, abteilung, zustaendigkeit: abteilung, adressatFuer: abteilung === 'Finanzen' ? ['Rechnungen'] : abteilung === 'HR' ? ['Rapporte'] : [], telefon: tel(500 + kontaktNr), handy: tel(700 + kontaktNr), email: mail(vorname, nachname), isTest: true, ...auditBy('VHA', 100) };
   }),
 );
 await db.insert(s.contact).values(kontakte);
@@ -134,6 +134,15 @@ await db.insert(s.activity).values([
     kurzinfo: 'Testeintrag: Bedarf für nächsten Monat', ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
   })),
 ]);
+
+// Teil 2b: einige Unteransichten mit Testinhalten (keine Lohn- und Bankdaten)
+await db.insert(s.candidateTeil).values(
+  cands.slice(0, 40).flatMap((c, i) => [
+    { tenantId, candidateId: c.id, teil: 'qualifikationen', daten: { sprachen: [{ sprache: 'Deutsch', muendlich: pick(['Muttersprache', 'C1', 'B2']), schriftlich: pick(['C1', 'B2', 'B1']) }, ...(i % 3 ? [] : [{ sprache: 'Englisch', muendlich: 'B1', schriftlich: 'A2' }])] }, ...auditBy('VHA', 20) },
+    { tenantId, candidateId: c.id, teil: 'werdegang', daten: { stationen: [{ von: '2019-03-01', bis: '2024-06-30', firma: `${pick(FIRMA_A)} ${pick(FIRMA_B)} Muster AG`, taetigkeit: BERUFE[i % BERUFE.length], referenz: '', beschrieb: 'Testdaten' }], pensumVon: 80, pensumBis: 100 }, ...auditBy('VHA', 20) },
+  ]),
+);
+await db.insert(s.kostenstelle).values(custs.slice(0, 12).map((c, i) => ({ tenantId, customerId: c.id, bezeichnung: `KST ${100 + i}`, adresse: 'Testadresse', ...auditBy('VHA', 50) })));
 
 await db.insert(s.counter).values([
   { tenantId, art: 'kandidat', wert: 7000 + kandidaten.length },

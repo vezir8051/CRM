@@ -10,6 +10,7 @@ import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
 import { auditNew, ctxOf, IdParam, need, Problem } from './http';
 import { stammdatenRoutes } from './routes/stammdaten';
+import { teileRoutes } from './routes/teile';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -240,6 +241,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   });
 
   await stammdatenRoutes(app);
+  await teileRoutes(app);
 
   return app;
 }

@@ -1,6 +1,6 @@
 /* Datenbankschema Schritt 1. Fachtabellen tragen tenant_id (RLS) und Erfassung/Mutation mit Visum. */
 import { sql } from 'drizzle-orm';
-import { bigserial, boolean, customType, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigserial, boolean, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { Kontaktangabe, StatusZeitraum, Zusatzadresse } from '@crm/shared';
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
@@ -220,6 +220,17 @@ export const contact = pgTable('contact', {
   telefon: text('telefon').notNull().default(''),
   handy: t('handy'),
   email: text('email').notNull().default(''),
+  zustaendigkeit: t('zustaendigkeit'),
+  titel: t('titel'),
+  geburtstag: d('geburtstag'),
+  adressatFuer: text('adressat_fuer').array().notNull().default(sql`'{}'::text[]`),
+  mailing: b('mailing'),
+  bulletin: b('bulletin'),
+  newsletter: b('newsletter'),
+  fax: t('fax'),
+  linkedin: t('linkedin'),
+  gesuchteBerufe: t('gesuchte_berufe'),
+  bemerkungen: t('bemerkungen'),
   isTest: boolean('is_test').notNull().default(false),
   ...audit,
 }, (t) => [uniqueIndex('contact_nr_uq').on(t.tenantId, t.nr), index('contact_customer_idx').on(t.customerId)]);
@@ -268,3 +279,51 @@ export const auditLog = pgTable('audit_log', {
   /** geänderte Feldnamen (keine Werte) */
   felder: text('felder').array().notNull().default(sql`'{}'::text[]`),
 }, (t) => [index('audit_log_datensatz_idx').on(t.tenantId, t.datensatzId, t.am)]);
+
+/* ---------- Teil 2b ---------- */
+
+/** Weitere Unteransichten (Qualifikationen, Werdegang, Diverses, Lohnparameter, Quellensteuer) als Block pro Kandidat */
+export const candidateTeil = pgTable('candidate_teil', {
+  tenantId: tenantId(),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id, { onDelete: 'cascade' }),
+  teil: text('teil').notNull(),
+  daten: jsonb('daten').$type<Record<string, unknown>>().notNull(),
+  ...audit,
+}, (t) => [primaryKey({ columns: [t.candidateId, t.teil] })]);
+
+/** Konditionen, Sonstiges, Faktorzuteilung als Block pro Kunde */
+export const customerTeil = pgTable('customer_teil', {
+  tenantId: tenantId(),
+  customerId: uuid('customer_id').notNull().references(() => customer.id, { onDelete: 'cascade' }),
+  teil: text('teil').notNull(),
+  daten: jsonb('daten').$type<Record<string, unknown>>().notNull(),
+  ...audit,
+}, (t) => [primaryKey({ columns: [t.customerId, t.teil] })]);
+
+export const kostenstelle = pgTable('kostenstelle', {
+  id: id(),
+  tenantId: tenantId(),
+  customerId: uuid('customer_id').notNull().references(() => customer.id, { onDelete: 'cascade' }),
+  bezeichnung: text('bezeichnung').notNull(),
+  adresse: t('adresse'),
+  ...audit,
+}, (t) => [index('kostenstelle_customer_idx').on(t.customerId)]);
+
+/** Individuelle Lohndaten (nur Backoffice) */
+export const lohndaten = pgTable('lohndaten', {
+  id: id(),
+  tenantId: tenantId(),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id, { onDelete: 'cascade' }),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  nr: integer('nr').notNull(),
+  lohnart: text('lohnart').notNull(),
+  anzahl: numeric('anzahl', { precision: 12, scale: 4, mode: 'number' }),
+  ansatz: numeric('ansatz', { precision: 14, scale: 4, mode: 'number' }),
+  betrag: numeric('betrag', { precision: 14, scale: 2, mode: 'number' }),
+  wiederkehrend: b('wiederkehrend'),
+  einheit: t('einheit'),
+  lohnperiode: t('lohnperiode'),
+  leistungsjahr: integer('leistungsjahr'),
+  vertrag: t('vertrag'),
+  ...audit,
+}, (t) => [uniqueIndex('lohndaten_nr_uq').on(t.tenantId, t.nr), index('lohndaten_candidate_idx').on(t.candidateId)]);

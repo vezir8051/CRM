@@ -16,16 +16,19 @@ export interface Ctx {
   userId: string;
   /** leer = alle Filialen */
   branchIds: string[];
+  /** Recht lohn.lesen: Lohn- und Bankdaten sichtbar (RLS app_lohn) */
+  lohn?: boolean;
 }
 
 export async function withCtx<T>(ctx: Ctx, fn: (tx: Tx) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.branch_ids', $3, true)", [
+    await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.branch_ids', $3, true), set_config('app.lohn', $4, true)", [
       ctx.tenantId,
       ctx.userId,
       ctx.branchIds.length ? ctx.branchIds.join(',') : '*',
+      ctx.lohn ? '1' : '0',
     ]);
     const result = await fn(drizzle(client, { schema }));
     await client.query('COMMIT');

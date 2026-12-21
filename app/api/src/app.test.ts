@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { isAhvNr, type HistoryZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me } from '@crm/shared';
+import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -194,5 +194,116 @@ describe('Schritt 2: Kandidat und Kunde', () => {
     expect((await send(vha, 'PATCH', `/api/kunde/${k.id}`, { stand: k.mutiertAm, felder: { beraterId: '00000000-0000-4000-8000-000000000000' } })).statusCode).toBe(400);
     const ok = await send(vha, 'PATCH', `/api/kunde/${k.id}`, { stand: k.mutiertAm, felder: { ort: 'Zürich', zusammenarbeitsvertrag: '2026-01-15' } });
     expect((ok.json() as Kunde).zusammenarbeitsvertrag).toBe('2026-01-15');
+  });
+});
+
+describe('Teil 2b: Unteransichten', () => {
+  const send = (cookie: string, method: 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) =>
+    app.inject({ method, url, headers: { ...H, cookie }, payload: payload as never });
+  const ersterKandidat = async (cookie: string) => ((await get(cookie, '/api/liste/kandidaten')).json() as ListEntry[])[0]!.id;
+  const ersterKunde = async (cookie: string) => ((await get(cookie, '/api/liste/kunden')).json() as ListEntry[])[0]!.id;
+
+  it('UID-Prüfziffer', () => {
+    expect(isUid('CHE-123.456.788')).toBe(true);
+    expect(isUid('CHE-123.456.789')).toBe(false);
+    expect(isUid('123.456.788')).toBe(false);
+  });
+
+  it('Qualifikationen mit Berufen speichern, Konflikt, Teil nur über Filiale', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const id = await ersterKandidat(vha);
+    const t0 = (await get(vha, `/api/kandidat/${id}/teil/qualifikationen`)).json() as Teil<{ berufe: { id: string; beruf: string }[]; sprachen: unknown[] }>;
+    const r = await send(vha, 'PATCH', `/api/kandidat/${id}/teil/qualifikationen`, {
+      stand: t0.audit?.mutiertAm ?? null,
+      felder: { berufe: [...t0.daten.berufe, { beruf: 'Testberuf', erlernt: true }], sprachen: [{ sprache: 'Deutsch', muendlich: 'C1', schriftlich: 'B2' }] },
+    });
+    expect(r.statusCode).toBe(200);
+    const t1 = r.json() as Teil<{ berufe: { id: string; beruf: string }[]; sprachen: unknown[] }>;
+    expect(t1.daten.berufe.length).toBe(t0.daten.berufe.length + 1);
+    expect(t1.daten.sprachen).toHaveLength(1);
+    expect(t1.audit!.mutiertVisum).toBe('VHA');
+    // Beruf entfernen
+    const ohne = t1.daten.berufe.filter((b) => b.beruf !== 'Testberuf');
+    const r2 = await send(vha, 'PATCH', `/api/kandidat/${id}/teil/qualifikationen`, { stand: t1.audit!.mutiertAm, felder: { berufe: ohne } });
+    expect((r2.json() as typeof t1).daten.berufe.map((b) => b.id)).toEqual(ohne.map((b) => b.id));
+    // alter Stand oder «nie gespeichert» → Konflikt
+    expect((await send(vha, 'PATCH', `/api/kandidat/${id}/teil/qualifikationen`, { stand: t1.audit!.mutiertAm, felder: { ausbildung: 'x' } })).statusCode).toBe(409);
+    expect((await send(vha, 'PATCH', `/api/kandidat/${id}/teil/qualifikationen`, { stand: null, felder: { ausbildung: 'x' } })).statusCode).toBe(409);
+    // ungültiges Sprachniveau, unbekannter Teil
+    expect((await send(vha, 'PATCH', `/api/kandidat/${id}/teil/werdegang`, { stand: null, felder: { pensumVon: 140 } })).statusCode).toBe(400);
+    expect((await get(vha, `/api/kandidat/${id}/teil/geheim`)).statusCode).toBe(404);
+    // Berater anderer Filiale sieht den Teil nicht
+    await new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER }).connect().then(async (c) => {
+      await c.query("DELETE FROM login_attempt WHERE user_id = (SELECT id FROM app_user WHERE email = 'lbr@example.com')");
+      await c.end();
+    });
+    const lbr = (await login('lbr@example.com')).cookie;
+    expect((await get(lbr, `/api/kandidat/${id}/teil/qualifikationen`)).statusCode).toBe(404);
+  });
+
+  it('Lohnparameter, Quellensteuer und Lohndaten nur für Backoffice (API und RLS)', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    const id = await ersterKandidat(vha);
+    expect((await get(vha, `/api/kandidat/${id}/teil/lohnparameter`)).statusCode).toBe(403);
+    expect((await get(vha, `/api/kandidat/${id}/teil/quellensteuer`)).statusCode).toBe(403);
+    expect((await get(vha, `/api/kandidat/${id}/lohndaten`)).statusCode).toBe(403);
+    expect((await send(sme, 'PATCH', `/api/kandidat/${id}/teil/lohnparameter`, { stand: null, felder: { bank: [{ lohnart: 'Lohn', bank: 'Testbank', iban: 'CH00 0000 0000 0000 0000 0', lohnsaldo: 'Ja' }] } })).statusCode).toBe(400);
+    const ok = await send(sme, 'PATCH', `/api/kandidat/${id}/teil/lohnparameter`, { stand: null, felder: { konfession: 'Testwert', lohnsperre: true } });
+    expect(ok.statusCode).toBe(200);
+    expect((await send(sme, 'PATCH', `/api/kandidat/${id}/teil/quellensteuer`, { stand: null, felder: { tarif: 'a0n', satz: 4.5 } })).json().daten.tarif).toBe('A0N');
+
+    // RLS: auch mit direktem DB-Zugriff ohne app.lohn keine Lohnzeilen
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    const tenant = (await new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER }).connect().then(async (o) => {
+      const r = await o.query('SELECT tenant_id FROM candidate WHERE id = $1', [id]);
+      await o.end();
+      return r.rows[0].tenant_id as string;
+    }));
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', '00000000-0000-4000-8000-000000000000', true), set_config('app.branch_ids', '*', true), set_config('app.lohn', '0', true)", [tenant]);
+    const ohne = await c.query("SELECT teil FROM candidate_teil WHERE candidate_id = $1 AND teil IN ('lohnparameter','quellensteuer')", [id]);
+    await c.query("SELECT set_config('app.lohn', '1', true)");
+    const mit = await c.query("SELECT teil FROM candidate_teil WHERE candidate_id = $1 AND teil IN ('lohnparameter','quellensteuer')", [id]);
+    await c.query('ROLLBACK');
+    await c.end();
+    expect(ohne.rowCount).toBe(0);
+    expect(mit.rowCount).toBe(2);
+
+    // Lohndaten: Betrag = Anzahl × Ansatz
+    const l = await send(sme, 'POST', `/api/kandidat/${id}/lohndaten`, { lohnart: 'Testlohnart', anzahl: 8.5, ansatz: 32.4, lohnperiode: '2026-12', leistungsjahr: 2026 });
+    expect(l.statusCode).toBe(200);
+    const ld = l.json() as Lohndaten;
+    expect(ld.betrag).toBe(275.4);
+    expect(ld.erfasstVisum).toBe('SME');
+    const l2 = await send(sme, 'PATCH', `/api/lohndaten/${ld.id}`, { stand: ld.mutiertAm, felder: { anzahl: 10, betrag: null } });
+    expect((l2.json() as Lohndaten).betrag).toBe(324);
+    expect((await send(sme, 'POST', `/api/kandidat/${id}/lohndaten`, { lohnart: 'x', lohnperiode: '2026-13' })).statusCode).toBe(400);
+    expect((await send(sme, 'DELETE', `/api/lohndaten/${ld.id}`)).statusCode).toBe(200);
+  });
+
+  it('Kunde: Konditionen mit UID, AGB-Visum, Kontakt erfassen und ändern, Kostenstellen', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const id = await ersterKunde(vha);
+    expect((await send(vha, 'PATCH', `/api/kunde/${id}/teil/konditionen`, { stand: null, felder: { uid: 'CHE-123.456.789' } })).statusCode).toBe(400);
+    expect((await send(vha, 'PATCH', `/api/kunde/${id}/teil/konditionen`, { stand: null, felder: { uid: 'CHE-123.456.788', zahlungszielTemp: 30 } })).statusCode).toBe(200);
+    const so = (await send(vha, 'PATCH', `/api/kunde/${id}/teil/sonstiges`, { stand: null, felder: { agbDatum: '2026-11-30' } })).json() as Teil<{ agbVisum: string }>;
+    expect(so.daten.agbVisum).toBe('VHA');
+
+    const k = await send(vha, 'POST', `/api/kunde/${id}/kontakte`, { nachname: 'Testkontakt', anrede: 'Frau', adressatFuer: ['Rechnungen'], linkedin: 'https://www.linkedin.com/in/test' });
+    expect(k.statusCode).toBe(200);
+    const kt = k.json() as Kontakt;
+    expect(kt.nr).toBeGreaterThan(0);
+    expect((await send(vha, 'POST', `/api/kunde/${id}/kontakte`, { nachname: 'X', linkedin: 'javascript:alert(1)' })).statusCode).toBe(400);
+    const k2 = await send(vha, 'PATCH', `/api/kontakt/${kt.id}`, { stand: kt.mutiertAm, felder: { geburtstag: '1980-02-29', funktion: 'Test' } });
+    expect((k2.json() as Kontakt).geburtstag).toBe('1980-02-29');
+    expect((await send(vha, 'PATCH', `/api/kontakt/${kt.id}`, { stand: kt.mutiertAm, felder: { funktion: 'Y' } })).statusCode).toBe(409);
+
+    const ks = (await send(vha, 'POST', `/api/kunde/${id}/kostenstellen`, { bezeichnung: 'KST Test', adresse: 'Testweg 1' })).json() as Kostenstelle;
+    const ks2 = (await send(vha, 'PATCH', `/api/kostenstelle/${ks.id}`, { stand: ks.mutiertAm, felder: { adresse: 'Testweg 2' } })).json() as Kostenstelle;
+    expect(ks2.adresse).toBe('Testweg 2');
+    expect(((await get(vha, `/api/kunde/${id}/kostenstellen`)).json() as Kostenstelle[]).some((x) => x.id === ks.id)).toBe(true);
+    expect((await send(vha, 'DELETE', `/api/kostenstelle/${ks.id}`)).statusCode).toBe(200);
   });
 });

@@ -134,21 +134,36 @@ export function JaNein({ label, value, onChange, className, disabled }: Basis & 
   );
 }
 
-export function Zahl({ label, value, onChange, className, min = 0, max = 99, disabled }: Basis & { value: number | null; onChange: (v: number | null) => void; min?: number; max?: number }) {
+export function Zahl({ label, value, onChange, className, min = 0, max = 99, disabled, dezimal, einheit, fehler }: Basis & {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  min?: number;
+  max?: number;
+  /** Nachkommastellen erlaubt (z. B. Beträge, Sätze) */
+  dezimal?: boolean;
+  einheit?: string;
+}) {
   const id = useId();
   return (
     <div className={className}>
-      <Label htmlFor={id}>{label}</Label>
+      <Label htmlFor={id}>{einheit ? `${label} (${einheit})` : label}</Label>
       <input
         id={id}
         type="number"
-        className="input tabular-nums"
+        className={cn('input tabular-nums', fehler && 'border-danger')}
         min={min}
         max={max}
+        step={dezimal ? 'any' : 1}
         value={value ?? ''}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value === '' ? null : Math.max(min, Math.min(max, Math.trunc(Number(e.target.value)))))}
+        aria-invalid={!!fehler || undefined}
+        onChange={(e) => {
+          if (e.target.value === '') return onChange(null);
+          const n = Number(e.target.value);
+          if (Number.isFinite(n)) onChange(Math.max(min, Math.min(max, dezimal ? n : Math.trunc(n))));
+        }}
       />
+      {fehler && <p className="mt-1 text-[12px] text-danger">{fehler}</p>}
     </div>
   );
 }
@@ -258,4 +273,23 @@ export function ZeilenTabelle<R extends { [K in keyof R]: string }>({ titel, zei
       </div>
     </div>
   );
+}
+
+/** Fehler in Tabellenzeilen (Pfad «name.zeile.feld») als Liste unter der Tabelle */
+export function ZeilenFehler({ fehler, name }: { fehler: Record<string, string>; name: string }) {
+  const liste = Object.entries(fehler).filter(([k]) => k.startsWith(`${name}.`));
+  if (!liste.length) return null;
+  return (
+    <ul role="alert" className="mt-1 text-[12px] text-danger">
+      {liste.map(([k, v]) => (
+        <li key={k}>
+          Zeile {Number(k.split('.')[1]) + 1}: {v}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Unterzeile({ children }: { children: ReactNode }) {
+  return <h3 className="mt-4 mb-1.5 text-[12px] font-semibold text-muted first:mt-0">{children}</h3>;
 }

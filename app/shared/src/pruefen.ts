@@ -46,3 +46,15 @@ export function alter(geburtsdatum: string, stichtag = new Date()): number | nul
   if (m < 0 || (m === 0 && stichtag.getDate() < g.getDate())) a--;
   return a;
 }
+
+/** UID (Unternehmens-Identifikationsnummer) CHE-123.456.789 mit Prüfziffer nach eCH-0097 (Modulo 11) */
+export function isUid(v: string): boolean {
+  const m = /^CHE-?(\d{3})\.?(\d{3})\.?(\d{3})$/.exec(v.trim().toUpperCase());
+  if (!m) return false;
+  const z = (m[1]! + m[2]! + m[3]!).split('').map(Number);
+  const gewichte = [5, 4, 3, 2, 7, 6, 5, 4];
+  const summe = gewichte.reduce((s, g, i) => s + g * z[i]!, 0);
+  const p = 11 - (summe % 11);
+  if (p === 10) return false;
+  return (p === 11 ? 0 : p) === z[8];
+}

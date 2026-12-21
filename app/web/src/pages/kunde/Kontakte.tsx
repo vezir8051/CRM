@@ -51,6 +51,7 @@ export function KontakteAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
     mutationFn: (felder: Record<string, unknown>) =>
       neu ? api<Kontakt>(`/kunde/${kundeId}/kontakte`, { method: 'POST', body: felder }) : api<Kontakt>(`/kontakt/${sel}`, { method: 'PATCH', body: { stand: detail.data!.mutiertAm, felder } }),
     onSuccess: (k) => {
+      e.zuruecksetzen();
       qc.setQueryData(['kontakt', k.id], k);
       qc.invalidateQueries({ queryKey: ['kontakte', kundeId] });
       qc.invalidateQueries({ queryKey: ['liste'] });

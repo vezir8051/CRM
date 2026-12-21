@@ -8,7 +8,7 @@ import {
 } from '@crm/shared';
 import { api } from '@/lib/api';
 import { useDatensatz, useKontakte } from '@/lib/daten';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
@@ -16,7 +16,6 @@ import { Auswahl, Block, Datum, Mehrzeilig, Raster, Wert } from '@/components/fo
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
 
-const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 const kandName = (k: Kandidat) => `${k.nachname} ${k.vorname}`.trim();
 const kundeName = (k: Kunde) => (k.ort ? `${k.firma}, ${k.ort}` : k.firma);
 
@@ -219,9 +218,12 @@ export function VerlaufDialog({ b, onClose }: { b: BewerbungZeile | null; onClos
       qc.invalidateQueries({ queryKey: ['bewerbungen'] });
       qc.invalidateQueries({ queryKey: ['bewerbung', b!.id] });
       setBemerkung('');
+      setAktuell(status);
     },
   });
-  useEffect(() => setStatus(b?.status ?? ''), [b]);
+  // b kommt aus der Liste und bleibt nach «Status setzen» stehen: den gesetzten Status hier merken
+  const [aktuell, setAktuell] = useState('');
+  useEffect(() => { setStatus(b?.status ?? ''); setAktuell(b?.status ?? ''); }, [b]);
   return (
     <Dialog open={!!b} onClose={onClose} title={b ? `Verlauf ${b.art} Nr. ${b.nr}` : 'Verlauf'} wide>
       {b && (
@@ -255,7 +257,7 @@ export function VerlaufDialog({ b, onClose }: { b: BewerbungZeile | null; onClos
                 <label htmlFor="verlauf-bem" className="mb-1 block text-[12px] font-semibold text-muted">Bemerkung</label>
                 <input id="verlauf-bem" className="input" value={bemerkung} maxLength={500} onChange={(e) => setBemerkung(e.target.value)} />
               </div>
-              <Button variant="primary" disabled={status === b.status || m.isPending} onClick={() => m.mutate()}>Status setzen</Button>
+              <Button variant="primary" disabled={status === aktuell || m.isPending} onClick={() => m.mutate()}>Status setzen</Button>
             </div>
           )}
           {m.isError && <p role="alert" className="mt-2 text-danger">{m.error.message}</p>}

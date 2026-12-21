@@ -47,6 +47,7 @@ export function useBearbeitung<A extends Art>(art: A, id: string | null | undefi
       { id: neu ? undefined : id!, stand: neu ? undefined : (original as D).mutiertAm, felder: felder as never },
       {
         onSuccess: (d) => {
+          e.zuruecksetzen();
           setVersucht(false);
           const m: Meldung = { art: 'ok', text: neu ? `Erfasst als Nr. ${d.nr}.` : 'Gespeichert.' };
           if (neu) navigate(`/${art}/${ansicht}`, { replace: true, state: { meldung: m } });

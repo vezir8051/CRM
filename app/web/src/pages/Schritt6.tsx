@@ -7,9 +7,9 @@ import {
   type StatistikErgebnis,
 } from '@crm/shared';
 import { api } from '@/lib/api';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
-import { chf, heute } from '@/lib/schritt5';
+import { chf } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Datum } from '@/components/form';

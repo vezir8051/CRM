@@ -50,7 +50,7 @@ export function Dialog({ open, onClose, title, children, footer, wide, frei }: {
       ref={ref}
       aria-labelledby={titleId}
       onClose={onClose}
-      onClick={(e) => e.target === ref.current && onClose()}
+      onMouseDown={(e) => e.target === ref.current && onClose()}
       className={cn('m-auto w-[calc(100%-32px)] rounded-ui border border-line bg-surface p-0 text-fg shadow-xl backdrop:bg-black/40', wide ? 'max-w-2xl' : 'max-w-md', frei && 'fixed inset-0 z-40 h-fit')}
     >
       {open && (

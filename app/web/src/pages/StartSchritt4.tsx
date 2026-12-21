@@ -7,7 +7,7 @@ import {
   type BewerbungZeile, type ListEntry, type SuchArt, type SucheKriterien, type VakanzZeile,
 } from '@crm/shared';
 import { api } from '@/lib/api';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { getTreffer, setTreffer } from '@/lib/suchtreffer';
 import { Button, cn, IconButton } from '@/components/ui';
@@ -200,7 +200,6 @@ const SUCH_LABEL: Record<SuchArt, string> = {
   umkreis: 'Umkreissuche', beruf: 'Berufssuche', sprache: 'Suche nach Sprachen', debitor: 'Debitorensuche',
   verfuegbar: 'Verfügbare Kandidaten', eu: 'DSGVO EU-Kandidaten', plz: 'Postleitzahl',
 };
-const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 
 export function StartSuche() {
   const [art, setArt] = useState<SuchArt>('umkreis');

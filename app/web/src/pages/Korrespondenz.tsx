@@ -4,13 +4,13 @@ import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Pencil, Replace, Trash2 } from 'lucide-react';
 import {
-  PLATZHALTER, platzhalterIn, REGEL_SCHLUESSEL, regelLabel, vorlageErraten, VORLAGE_FUER, VORLAGE_SPRACHEN, VORLAGE_TYPEN,
-  type DokumentZeile, type ListEntry, type Regelwert, type RegelwertFelder, type Vorlage, type VorlageFelder, type VorlageFuer,
+  nurFelder, PLATZHALTER, platzhalterIn, REGEL_SCHLUESSEL, regelLabel, RegelwertFelder, vorlageErraten, VORLAGE_FUER, VORLAGE_SPRACHEN, VORLAGE_TYPEN,
+  type DokumentZeile, type ListEntry, type Regelwert, type Vorlage, type VorlageFelder, type VorlageFuer,
 } from '@crm/shared';
 import { api } from '@/lib/api';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
-import { dokumentOeffnen, heute, useDokumente, vorlageHochladen, zahl } from '@/lib/schritt5';
+import { dokumentOeffnen, useDokumente, vorlageHochladen, zahl } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Datum, Mehrzeilig, Raster, Text, Zahl } from '@/components/form';
@@ -159,7 +159,7 @@ const leereVorlage = (): VorlageFelder => ({ name: '', typ: 'Brief', fuer: 'kand
 export function VorlagenAnsicht() {
   const qc = useQueryClient();
   const { data: me } = useMe();
-  const darf = can(me, 'kandidat.schreiben') || can(me, 'einstellungen.verwalten');
+  const darf = can(me, 'kunde.schreiben');
   const q = useVorlagen();
   const [edit, setEdit] = useState<{ v: Vorlage | null; f: VorlageFelder } | null>(null);
   const [ersetzen, setErsetzen] = useState<Vorlage | null>(null);
@@ -174,6 +174,7 @@ export function VorlagenAnsicht() {
     onSuccess: (v) => { neuLaden(); setEdit(null); setMeldung({ art: 'ok', text: `Vorlage «${v.name}» gespeichert.` }); },
     onError: fehler,
   });
+  const zu = () => { setEdit(null); speichern.reset(); };
   const kopieren = useMutation({ mutationFn: (v: Vorlage) => api<Vorlage>(`/vorlage/${v.id}/kopieren`, { method: 'POST' }), onSuccess: (v) => { neuLaden(); setMeldung({ art: 'ok', text: `Kopie «${v.name}» erstellt.` }); }, onError: fehler });
   const loeschen = useMutation({ mutationFn: (v: Vorlage) => api(`/vorlage/${v.id}`, { method: 'DELETE' }), onSuccess: neuLaden, onError: fehler });
 
@@ -246,12 +247,12 @@ export function VorlagenAnsicht() {
       <input ref={datei} type="file" accept=".docx,.txt" multiple aria-label="Vorlagen wählen" className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) void einlesen(f); e.target.value = ''; }} />
       <Dialog
         open={!!edit}
-        onClose={() => setEdit(null)}
+        onClose={zu}
         title={edit?.v ? `Vorlage «${edit.v.name}» editieren` : 'Neue Vorlage'}
         wide
         footer={
           <>
-            <Button onClick={() => setEdit(null)}>Abbrechen</Button>
+            <Button onClick={zu}>Abbrechen</Button>
             <Button variant="primary" disabled={!edit?.f.name.trim() || speichern.isPending} onClick={() => edit && speichern.mutate(edit)}>Speichern</Button>
           </>
         }
@@ -275,6 +276,7 @@ export function VorlagenAnsicht() {
               ))}
             </div>
             </>}
+            {speichern.isError && <p role="alert" className="text-danger">{speichern.error.message}</p>}
           </div>
         )}
       </Dialog>
@@ -345,12 +347,13 @@ export function RegelwerkAnsicht() {
   const neuLaden = () => { void qc.invalidateQueries({ queryKey: ['regelwerte'] }); void qc.invalidateQueries({ queryKey: ['gavs'] }); };
   const speichern = useMutation({
     mutationFn: ({ r, f }: { r: Regelwert | null; f: RegelEntwurf }) => {
-      const felder = { ...f, wert: zahl(f.wert) };
+      const felder = nurFelder(RegelwertFelder, { ...f, wert: zahl(f.wert) });
       return r ? api<Regelwert>(`/regelwert/${r.id}`, { method: 'PATCH', body: { stand: r.mutiertAm, felder } }) : api<Regelwert>('/regelwerte', { method: 'POST', body: felder });
     },
     onSuccess: () => { neuLaden(); setEdit(null); setMeldung({ art: 'ok', text: 'Regelwert gespeichert. Bestehende Einsätze behalten ihre Sätze; neue Einsätze laden den neuen Wert.' }); },
     onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
   });
+  const zu = () => { setEdit(null); speichern.reset(); };
   const loeschen = useMutation({ mutationFn: (r: Regelwert) => api(`/regelwert/${r.id}`, { method: 'DELETE' }), onSuccess: neuLaden, onError: (e) => setMeldung({ art: 'fehler', text: e.message }) });
   const spalten: Spalte<Regelwert>[] = [
     { key: 'schluessel', label: 'Position', wert: (r) => regelLabel(r.schluessel) },
@@ -397,12 +400,12 @@ export function RegelwerkAnsicht() {
       {!darf && <p className="mt-2 text-[13px] text-muted">Ändern dürfen Backoffice und Administration.</p>}
       <Dialog
         open={!!edit}
-        onClose={() => setEdit(null)}
+        onClose={zu}
         title={edit?.r ? 'Regelwert bearbeiten' : 'Neuer Regelwert'}
         wide
         footer={
           <>
-            <Button onClick={() => setEdit(null)}>Abbrechen</Button>
+            <Button onClick={zu}>Abbrechen</Button>
             <Button variant="primary" disabled={speichern.isPending || (!!ef?.wert && !ef.quelle.trim())} onClick={() => edit && speichern.mutate(edit)}>Speichern</Button>
           </>
         }
@@ -421,6 +424,7 @@ export function RegelwerkAnsicht() {
               <Text label="Quelle" value={ef.quelle} onChange={(v) => setE({ quelle: v })} maxLength={300} fehler={ef.wert && !ef.quelle.trim() ? 'Bitte Quelle angeben (Gesetz, GAV, Vertrag)' : undefined} />
             </Raster>
             <Mehrzeilig label="Bemerkung" value={ef.bemerkung} onChange={(v) => setE({ bemerkung: v })} zeilen={2} maxLength={500} />
+            {speichern.isError && <p role="alert" className="text-danger">{speichern.error.message}</p>}
           </div>
         )}
       </Dialog>

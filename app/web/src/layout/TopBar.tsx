@@ -46,6 +46,8 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
   };
 
   const p = me?.prefs;
+  // Dokumente: im Bereich Kunde die des aktiven Kunden, sonst die des aktiven Kandidaten
+  const dokKandidat = bereich === 'kunde' && p?.aktiverKundeId ? null : p?.aktiverKandidatId;
   const setSprache = (s: Sprache) => setPrefs.mutate({ sprache: s });
 
   return (
@@ -141,7 +143,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
 
       <InfoDialog info={info} onClose={() => setInfo(null)} />
       <Dialog open={dokumente} onClose={() => setDokumente(false)} title={t('Dokumente')} wide>
-        {dokumente && <DokumentListe filter={{ kandidat: p?.aktiverKandidatId, kunde: p?.aktiverKandidatId ? null : p?.aktiverKundeId }} titel={p?.aktiverKandidatId ? 'Dokumente des aktiven Kandidaten' : p?.aktiverKundeId ? 'Dokumente des aktiven Kunden' : 'Alle Dokumente'} mitBezug />}
+        {dokumente && <DokumentListe filter={{ kandidat: dokKandidat, kunde: dokKandidat ? null : p?.aktiverKundeId }} titel={dokKandidat ? 'Dokumente des aktiven Kandidaten' : p?.aktiverKundeId ? 'Dokumente des aktiven Kunden' : 'Alle Dokumente'} mitBezug />}
       </Dialog>
       <AktivitaetDialog open={aktivitaet} onClose={() => setAktivitaet(false)} key={aktivitaet ? loc.key : 'zu'} />
     </header>

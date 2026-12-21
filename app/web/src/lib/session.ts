@@ -6,8 +6,9 @@ import { api, ApiError } from './api';
 export function useMe() {
   return useQuery({
     queryKey: ['me'],
-    queryFn: () => api<Me>('/me'),
-    retry: (n, e) => !(e instanceof ApiError && e.status === 401) && n < 2,
+    // Nicht angemeldet ist kein Fehler: so bleibt die Anmeldeseite bei einer erneuten Abfrage stehen
+    queryFn: () => api<Me>('/me').catch((e: unknown) => (e instanceof ApiError && e.status === 401 ? null : Promise.reject(e))),
+    retry: 2,
     staleTime: 60_000,
   });
 }
@@ -19,10 +20,12 @@ export function useSetPrefs() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (p: Prefs) => api('/prefs', { method: 'PATCH', body: p }),
-    onMutate: (p) => {
+    onMutate: async (p) => {
+      // Eine laufende Abfrage würde die Auswahl sonst mit dem alten Stand überschreiben
+      await qc.cancelQueries({ queryKey: ['me'] });
       qc.setQueryData<Me>(['me'], (m) => (m ? { ...m, prefs: { ...m.prefs, ...p } } : m));
     },
   });
 }
 
-export const can = (me: Me | undefined, recht: string) => !!me?.rechte.includes(recht);
+export const can = (me: Me | null | undefined, recht: string) => !!me?.rechte.includes(recht);

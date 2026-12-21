@@ -14,7 +14,7 @@ export function useTeil(art: 'kandidat' | 'kunde', id: string, teil: string) {
   const qc = useQueryClient();
   const key = ['teil', art, id, teil];
   const q = useQuery({ queryKey: key, queryFn: () => api<Teil>(`/${art}/${id}/teil/${teil}`), retry: false });
-  const e = useEntwurf<Daten>(q.data?.daten);
+  const e = useEntwurf<Daten>(q.data?.daten, key.join('/'));
   const [meldung, setMeldung] = useState<Meldung | null>(null);
   const [versucht, setVersucht] = useState(false);
   const schema = z.object(teilSchema(art, teil)!.shape);
@@ -27,6 +27,7 @@ export function useTeil(art: 'kandidat' | 'kunde', id: string, teil: string) {
   const m = useMutation({
     mutationFn: (felder: Daten) => api<Teil>(`/${art}/${id}/teil/${teil}`, { method: 'PATCH', body: { stand: q.data?.audit?.mutiertAm ?? null, felder } }),
     onSuccess: (d) => {
+      e.zuruecksetzen();
       qc.setQueryData(key, d);
       qc.invalidateQueries({ queryKey: [art, id, 'vorschau'] });
       setVersucht(false);

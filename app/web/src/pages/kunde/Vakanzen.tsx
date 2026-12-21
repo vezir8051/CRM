@@ -11,7 +11,7 @@ import {
 import { api } from '@/lib/api';
 import { useEntwurf } from '@/lib/entwurf';
 import { istKonflikt, useKontakte } from '@/lib/daten';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { berufSuchen } from '@/lib/suchtreffer';
 import { cn, IconButton } from '@/components/ui';
@@ -23,7 +23,6 @@ import { NameLink } from '@/components/NameLink';
 
 const SCHEMA = z.object(VakanzFelder.shape);
 type Entwurf = VakanzFelder & Partial<Pick<Vakanz, 'id' | 'nr' | 'exportAm' | 'erfasstAm' | 'erfasstVisum' | 'mutiertAm' | 'mutiertVisum'>>;
-const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 
 const REITER = ['details', 'stellenprofil', 'bewerberprofil', 'aktivitaeten', 'kandidaten', 'archiv'] as const;
 type Reiter = (typeof REITER)[number];
@@ -68,13 +67,14 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
     setVersucht(false);
     setParam({ vakanz: id, reiter: r && r !== 'details' ? r : null });
   };
-  const fertig = async (v: Vakanz, text: string) => {
+  const fertig = async (v: Vakanz, text: string, r?: Reiter) => {
+    e.zuruecksetzen();
     qc.setQueryData(['vakanz', v.id], v);
     // Liste zuerst neu laden, damit die neue Vakanz darin steht, bevor sie gewählt wird
     await qc.refetchQueries({ queryKey: ['vakanzen', kundeId], exact: true });
     void qc.invalidateQueries({ queryKey: ['vakanzen'] });
     qc.invalidateQueries({ queryKey: ['berufe'] });
-    waehle(v.id);
+    waehle(v.id, r);
     setMeldung({ art: 'ok', text });
   };
   const fehlerMeldung = (err: Error) =>
@@ -87,7 +87,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
   const m = useMutation({
     mutationFn: (felder: Record<string, unknown>) =>
       neu ? api<Vakanz>(`/kunde/${kundeId}/vakanzen`, { method: 'POST', body: felder }) : api<Vakanz>(`/vakanz/${sel}`, { method: 'PATCH', body: { stand: detail.data!.mutiertAm, felder } }),
-    onSuccess: (v) => fertig(v, neu ? `Vakanz erfasst als Nr. ${v.nr}.` : 'Gespeichert.'),
+    onSuccess: (v) => (neu ? fertig(v, `Vakanz erfasst als Nr. ${v.nr}.`) : fertig(v, 'Gespeichert.', reiter)),
     onError: fehlerMeldung,
   });
   const kopie = useMutation({
@@ -136,7 +136,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
       aktionen={{
         neu: darf ? () => { setNeu(true); setMeldung(null); setVersucht(false); setParam({ reiter: null }); } : undefined,
         mitKopieren: true,
-        kopieren: darf && sel && !neu && detail.data ? () => kopie.mutate() : undefined,
+        kopieren: darf && sel && !neu && detail.data && !e.dirty ? () => kopie.mutate() : undefined,
         speichern: darf && v ? speichern : undefined,
         dirty: neu || e.dirty,
         busy: m.isPending || kopie.isPending,

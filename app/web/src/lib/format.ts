@@ -6,3 +6,8 @@ const DZ = new Intl.DateTimeFormat('de-CH', { day: '2-digit', month: '2-digit', 
 export const fmtDatum = (v: string | null | undefined) => (v ? D.format(new Date(v.length === 10 ? `${v}T12:00:00` : v)) : '');
 export const fmtDatumZeit = (v: string | null | undefined) => (v ? DZ.format(new Date(v)).replace(',', '') : '');
 export const jaNein = (b: boolean) => (b ? 'Ja' : 'Nein');
+
+const TAG = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' });
+/** Kalendertag in der Schweiz als «2026-05-01» */
+export const tagVon = (d: Date) => TAG.format(d);
+export const heute = () => tagVon(new Date());

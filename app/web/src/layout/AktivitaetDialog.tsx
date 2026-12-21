@@ -52,8 +52,10 @@ export function AktivitaetDialog({ open, onClose, nurKunde }: { open: boolean; o
       setOk(true);
       // Startseite und History neu laden
       void qc.invalidateQueries({ queryKey: ['start'] });
-      if (candidateId) void qc.invalidateQueries({ queryKey: ['kandidat', candidateId] });
-      if (customerId) void qc.invalidateQueries({ queryKey: ['kunde', customerId] });
+      for (const teil of ['history', 'vorschau']) {
+        if (candidateId) void qc.invalidateQueries({ queryKey: ['kandidat', candidateId, teil] });
+        if (customerId) void qc.invalidateQueries({ queryKey: ['kunde', customerId, teil] });
+      }
       if (customerId && vakanz) void qc.invalidateQueries({ queryKey: ['vakanz', vakanz, 'aktivitaeten'] });
     },
   });
@@ -75,7 +77,7 @@ export function AktivitaetDialog({ open, onClose, nurKunde }: { open: boolean; o
             <Button variant="ghost" onClick={onClose}>
               Abbrechen
             </Button>
-            <Button variant="primary" disabled={!kurzinfo.trim() || !(candidateId || customerId) || save.isPending} onClick={() => save.mutate()}>
+            <Button variant="primary" disabled={!kurzinfo.trim() || !datum || !(candidateId || customerId) || save.isPending} onClick={() => save.mutate()}>
               Speichern
             </Button>
           </>

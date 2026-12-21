@@ -7,8 +7,7 @@ import {
 } from '@crm/shared';
 import { Auswahl, Block, Datum, JaNein, Raster, Text, Wert, ZeilenTabelle, Zahl } from '@/components/form';
 import { AhvNr, Berater, ErfassungMutation, Land, PlzOrt } from '@/components/felder';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
-import { heute } from '@/lib/schritt5';
+import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 
 type Set = <K extends keyof Kandidat>(k: K, v: Kandidat[K]) => void;
 

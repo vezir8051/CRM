@@ -57,7 +57,7 @@ export function Vorschlag({ label, value, onText, onWahl, optionen, pfeil, oeffn
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!offen) alleZeigen();
-      else setAktiv((aktiv + (e.key === 'ArrowDown' ? 1 : -1) + zeilen.length) % zeilen.length);
+      else setAktiv(e.key === 'ArrowDown' ? (aktiv + 1) % zeilen.length : aktiv <= 0 ? zeilen.length - 1 : aktiv - 1);
     } else if (offen && e.key === 'Enter') {
       e.preventDefault();
       if (zeilen[aktiv]) waehlen(zeilen[aktiv]);
@@ -114,14 +114,13 @@ export function Vorschlag({ label, value, onText, onWahl, optionen, pfeil, oeffn
           </button>
         )}
         {offen && (
-          <ul ref={liste} id={`${id}-l`} role="listbox" aria-label={label} className="absolute left-0 top-full z-30 mt-1 max-h-64 w-max min-w-full max-w-80 overflow-y-auto rounded-ui border border-line bg-surface py-1 shadow-lg">
+          <ul ref={liste} id={`${id}-l`} role="listbox" aria-label={label} onMouseDown={(e) => e.preventDefault()} className="absolute left-0 top-full z-30 mt-1 max-h-64 w-max min-w-full max-w-80 overflow-y-auto rounded-ui border border-line bg-surface py-1 shadow-lg">
             {zeilen.map((o, i) => (
               <li
                 key={o.key}
                 id={`${id}-${i}`}
                 role="option"
                 aria-selected={o.text === value}
-                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => waehlen(o)}
                 onMouseMove={() => aktiv !== i && setAktiv(i)}
                 className={cn('cursor-pointer px-2.5 py-1 text-[13px]', i === aktiv && 'bg-accent-soft', o.text === value && 'font-semibold')}

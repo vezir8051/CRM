@@ -8,7 +8,7 @@ import { FileSpreadsheet, Filter, Search, Trash2 } from 'lucide-react';
 import { AKTIVITAETS_ARTEN, START_MAX, START_REITER, type AktivitaetenFilter, type Bezug, type StartReiter, type StartZeile } from '@crm/shared';
 import { api } from '@/lib/api';
 import { useBenutzer } from '@/lib/daten';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
+import { fmtDatum, fmtDatumZeit, heute, tagVon } from '@/lib/format';
 import { useT } from '@/lib/i18n';
 import { can, useMe } from '@/lib/session';
 import { DataTable, type Spalte } from '@/components/DataTable';
@@ -81,7 +81,7 @@ const name = (b: Bezug | null) => b?.name ?? '';
 const datumSpalte = (label = 'Datum'): Spalte<StartZeile> => ({
   key: 'datum', label, wert: (z) => z.datum, anzeige: (z) => <span className="whitespace-nowrap tabular-nums">{fmtDatumZeit(z.datum)}</span>,
 });
-const ueberfaellig = (z: StartZeile) => !z.erledigt && !!z.faelligAm && z.faelligAm.slice(0, 10) < new Date().toISOString().slice(0, 10);
+const ueberfaellig = (z: StartZeile) => !z.erledigt && !!z.faelligAm && tagVon(new Date(z.faelligAm)) < heute();
 
 /** Lupe (Details) und Papierkorb (Löschen) pro Zeile */
 function useZeilenAktionen() {

@@ -1,18 +1,19 @@
 /* Verleih (Abschnitt 8): Einsatz neu/bearbeiten mit Lohn-Kalkulation, Verleih History mit Rapporten, Vorschuss, Startseite «Verleih» */
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileSignature, Pencil, Printer, ScanLine, Trash2, Upload } from 'lucide-react';
 import {
-  alter, EINSATZ_DAUER, EINSATZ_DOKUMENTE, KALK_SAETZE, kalkulieren, KANTONE, SIGNATUR_STATUS, VORSCHUSS_ARTEN,
-  type AktuelleSaetze, type Einsatz, type EinsatzDokument, type EinsatzFelder, type EinsatzZeile, type KalkSatz, type Kalkulation, type Kandidat, type Kunde, type Rapport,
+  alter, EINSATZ_DAUER, EINSATZ_DOKUMENTE, EinsatzFelder, KALK_SAETZE, kalkulieren, KANTONE, nurFelder, SIGNATUR_STATUS, VORSCHUSS_ARTEN,
+  type AktuelleSaetze, type Einsatz, type EinsatzDokument, type EinsatzZeile, type KalkSatz, type Kalkulation, type Kandidat, type Kunde, type Rapport,
   type Spesenzeile, type Vorschuss,
 } from '@crm/shared';
 import { api } from '@/lib/api';
 import { useDatensatz, useKontakte } from '@/lib/daten';
-import { fmtDatum, fmtDatumZeit } from '@/lib/format';
-import { can, useMe } from '@/lib/session';
-import { chf, dokumentOeffnen, heute, useDokumente, useFilialen, zahl, zusatzHochladen } from '@/lib/schritt5';
+import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
+import { useVerlassenWarnen } from '@/lib/entwurf';
+import { can, useMe, useSetPrefs } from '@/lib/session';
+import { chf, dokumentOeffnen, useDokumente, useFilialen, zahl, zusatzHochladen } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl } from '@/components/form';
@@ -24,6 +25,15 @@ import { useBerufe } from './kunde/Vakanzen';
 
 const kandName = (k: Kandidat) => `${k.nachname} ${k.vorname}`.trim();
 const kundeName = (k: Kunde) => (k.ort ? `${k.firma}, ${k.ort}` : k.firma);
+/** Zur Verleih History: der Kandidat des Einsatzes wird aktiv, damit der Einsatz dort in der Liste steht */
+function useZurHistory() {
+  const setPrefs = useSetPrefs();
+  const navigate = useNavigate();
+  return (e: { id: string; kandidatId: string }) => {
+    setPrefs.mutate({ aktiverKandidatId: e.kandidatId });
+    navigate(`/verleih/history?einsatz=${e.id}`);
+  };
+}
 const zahlZelle = (x: number | null | undefined) => <span className="whitespace-nowrap tabular-nums">{chf(x)}</span>;
 
 /* ---------- Lohn-Kalkulation ---------- */
@@ -228,15 +238,19 @@ export function VerleihNeu() {
   const [params] = useSearchParams();
   const id = params.get('einsatz');
   const e = useQuery({ queryKey: ['einsatz', id], queryFn: () => api<Einsatz>(`/einsatz/${id}`), enabled: !!id });
+  // Meldung hier halten: das Formular wird nach dem Speichern neu aufgebaut
+  const [meldung, setMeldung] = useState<{ fuer: string | null; m: Meldung } | null>(null);
+  const melden = (m: Meldung, fuer = id) => setMeldung({ fuer, m });
+  const zeigen = meldung?.fuer === id ? meldung.m : null;
   if (id) {
     if (e.isError) return <WorkArea teile={['Verleih']} ansicht="Einsatz" knoepfe={false}><p role="alert" className="text-danger">{e.error.message}</p></WorkArea>;
     if (!e.data) return <div className="p-4 text-muted">Laden …</div>;
-    return <EinsatzForm key={e.data.id + e.data.mutiertAm} einsatz={e.data} />;
+    return <EinsatzForm key={e.data.id + e.data.mutiertAm} einsatz={e.data} meldung={zeigen} setMeldung={melden} />;
   }
-  return <EinsatzForm key="neu" einsatz={null} />;
+  return <EinsatzForm key="neu" einsatz={null} meldung={zeigen} setMeldung={melden} />;
 }
 
-function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
+function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null; meldung: Meldung | null; setMeldung: (m: Meldung, fuer?: string | null) => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useMe();
@@ -250,14 +264,12 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
   const gavs = useQuery({ queryKey: ['gavs'], queryFn: () => api<string[]>('/gavs') });
   const [f, setF] = useState<Entwurf | null>(einsatz ? { ...einsatz } : null);
   const [dirty, setDirty] = useState(false);
+  useVerlassenWarnen(dirty);
   const [dokumente, setDokumente] = useState<EinsatzDokument[]>([...EINSATZ_DOKUMENTE]);
-  const loc = useLocation();
-  const [meldung, setMeldung] = useState<Meldung | null>(() => {
-    const m = (loc.state as { meldung?: Meldung } | null)?.meldung;
-    return m && einsatz ? { ...m, aktion: { label: 'Zur Verleih History', onClick: () => navigate(`/verleih/history?einsatz=${einsatz.id}`) } } : null;
-  });
   const geladenFuer = useRef('');
   const kundeImFormular = useRef('');
+  const zurHistory = useZurHistory();
+  const fehler = (err: Error) => setMeldung({ art: 'fehler', text: err.message });
 
   /** Sätze aus dem Regelwerk ins Formular; eigene Eingaben bei SUVA, KTG usw. bleiben */
   const saetzeLaden = async (gav: string, tag: string, k: Kandidat | undefined) => {
@@ -291,7 +303,7 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
     const ka = kandidat.data;
     if (einsatz || !f || !ka || geladenFuer.current === ka.id) return;
     geladenFuer.current = ka.id;
-    void saetzeLaden(f.gav, f.ab, ka);
+    saetzeLaden(f.gav, f.ab, ka).catch(fehler);
   }, [einsatz, f, kandidat.data]);
 
   const set = <K extends keyof Entwurf>(k: K, v: Entwurf[K]) => {
@@ -301,7 +313,7 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
 
   const speichern = useMutation({
     mutationFn: async () => {
-      if (einsatz) return { einsatz: await api<Einsatz>(`/einsatz/${einsatz.id}`, { method: 'PATCH', body: { stand: einsatz.mutiertAm, felder: f } }), dokumente: 0, hinweise: [] as string[] };
+      if (einsatz) return { einsatz: await api<Einsatz>(`/einsatz/${einsatz.id}`, { method: 'PATCH', body: { stand: einsatz.mutiertAm, felder: nurFelder(EinsatzFelder, f!, ['kandidatId', 'kundeId']) } }), dokumente: 0, hinweise: [] as string[] };
       return api<{ einsatz: Einsatz; dokumente: number; hinweise: string[] }>('/einsaetze', { method: 'POST', body: { ...f, kandidatId: kandidat.data!.id, kundeId: kunde.data!.id, dokumente } });
     },
     onSuccess: (r) => {
@@ -312,11 +324,11 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
       void qc.invalidateQueries({ queryKey: ['kunde'] });
       qc.setQueryData(['einsatz', r.einsatz.id], r.einsatz);
       const text = einsatz ? 'Einsatz gespeichert.' : `Einsatz ${r.einsatz.nr} erfasst, ${r.dokumente} Dokument(e) erstellt, Aktivität geschrieben.`;
-      const m: Meldung = { art: r.hinweise.length ? 'fehler' : 'ok', text: [text, ...r.hinweise].join(' '), aktion: { label: 'Zur Verleih History', onClick: () => navigate(`/verleih/history?einsatz=${r.einsatz.id}`) } };
-      if (einsatz) setMeldung(m);
-      else navigate(`/verleih/neu?einsatz=${r.einsatz.id}`, { replace: true, state: { meldung: { art: m.art, text: m.text } } });
+      const m: Meldung = { art: r.hinweise.length ? 'fehler' : 'ok', text: [text, ...r.hinweise].join(' '), aktion: { label: 'Zur Verleih History', onClick: () => zurHistory(r.einsatz) } };
+      setMeldung(m, r.einsatz.id);
+      if (!einsatz) navigate(`/verleih/neu?einsatz=${r.einsatz.id}`, { replace: true });
     },
-    onError: (err) => setMeldung({ art: 'fehler', text: err.message }),
+    onError: fehler,
   });
 
   const [mindest, setMindest] = useState<string | null>(null);
@@ -333,11 +345,7 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
     set('gav', gav);
     set('lohnklasse', '');
     setMindest(null);
-    try {
-      await saetzeLaden(gav, f.ab, kandidat.data);
-    } catch (err) {
-      setMeldung({ art: 'fehler', text: (err as Error).message });
-    }
+    await saetzeLaden(gav, f.ab, kandidat.data).catch(fehler);
   };
   const klasseWaehlen = (stufe: string) => {
     if (!f) return;
@@ -368,6 +376,8 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
         </p>
       </WorkArea>
     );
+  const ladefehler = kandidat.error ?? kunde.error;
+  if (ladefehler) return <WorkArea teile={teile} ansicht="Verleih" knoepfe={false}><p role="alert" className="text-danger">{ladefehler.message}</p></WorkArea>;
   if (!f || !k || !ku) return <div className="p-4 text-muted">Laden …</div>;
 
   return (
@@ -455,10 +465,10 @@ function EinsatzForm({ einsatz }: { einsatz: Einsatz | null }) {
               <Button onClick={gavMindestlohn}>GAV-Mindestlohn</Button>
               <Button
                 onClick={() =>
-                  void ladeSaetze(f.gav, f.ab, alterAb).then((a) => {
+                  ladeSaetze(f.gav, f.ab, alterAb).then((a) => {
                     set('kalkulation', { ...f.kalkulation, saetze: a.saetze, quellen: a.quellen, kumuliert: a.kumuliert });
                     setMindest(`Sätze aus dem Regelwerk geladen (Stand ${fmtDatum(f.ab)}${f.gav ? `, ${f.gav}` : ''}).`);
-                  })
+                  }, fehler)
                 }
               >
                 Sätze aus Regelwerk laden
@@ -588,7 +598,7 @@ export function VerleihHistory() {
       <IconButton label={`Einsatz ${r.nr} drucken`} onClick={() => setDruck(r)}>
         <Printer size={15} />
       </IconButton>
-      <IconButton label={`Einsatz ${r.nr} löschen`} disabled={!darf || loeschen.isPending} onClick={() => window.confirm(`Einsatz ${r.nr} (${r.name}) löschen? Dokumente zum Einsatz werden mitgelöscht.`) && loeschen.mutate(r)}>
+      <IconButton label={`Einsatz ${r.nr} löschen`} title={r.stundenMa ? 'Zuerst die Rapporte löschen' : undefined} disabled={!darf || loeschen.isPending || r.stundenMa > 0} onClick={() => window.confirm(`Einsatz ${r.nr} (${r.name}) löschen? Dokumente zum Einsatz werden mitgelöscht.`) && loeschen.mutate(r)}>
         <Trash2 size={15} />
       </IconButton>
       <IconButton label="Rapport Scan" title="Keine Scan-Schnittstelle angebunden. Rapport als Zusatzdokument hochladen und Stunden unten erfassen." disabled>
@@ -619,7 +629,7 @@ export function VerleihHistory() {
           e.target.value = '';
         }}
       />
-      {gewaehlt && <EinsatzDetail key={gewaehlt} id={gewaehlt} darf={darf} />}
+      {gewaehlt && q.data?.some((r) => r.id === gewaehlt) && <EinsatzDetail key={gewaehlt} id={gewaehlt} darf={darf} />}
       <DruckDialog einsatz={druck} onClose={() => setDruck(null)} />
     </WorkArea>
   );
@@ -636,11 +646,11 @@ function EinsatzDetail({ id, darf }: { id: string; darf: boolean }) {
     void qc.invalidateQueries({ queryKey: ['einsaetze'] });
   };
   const erfassen = useMutation({
-    mutationFn: () => api(`/einsatz/${id}/rapporte`, { method: 'POST', body: { datum: neu.datum, kommission: neu.kommission, stundenMa: zahl(neu.stundenMa) ?? 0, stundenKu: zahl(neu.stundenKu) } }),
+    mutationFn: () => api(`/einsatz/${id}/rapporte`, { method: 'POST', body: { datum: neu.datum, kommission: neu.kommission, stundenMa: zahl(neu.stundenMa), stundenKu: zahl(neu.stundenKu) } }),
     onSuccess: () => { setNeu({ ...neu, kommission: '', stundenMa: '', stundenKu: '' }); setFehler(null); neuLaden(); },
     onError: (e) => setFehler(e.message),
   });
-  const loeschen = useMutation({ mutationFn: (rid: string) => api(`/rapport/${rid}`, { method: 'DELETE' }), onSuccess: neuLaden });
+  const loeschen = useMutation({ mutationFn: (rid: string) => api(`/rapport/${rid}`, { method: 'DELETE' }), onSuccess: neuLaden, onError: (e) => setFehler(e.message) });
   const spalten: Spalte<Rapport>[] = [
     { key: 'datum', label: 'Datum', wert: (x) => x.datum, anzeige: (x) => <span className="tabular-nums">{fmtDatum(x.datum)}</span> },
     { key: 'kommission', label: 'Kommission', wert: (x) => x.kommission, className: 'w-full' },
@@ -670,7 +680,7 @@ function EinsatzDetail({ id, darf }: { id: string; darf: boolean }) {
             <Text label="Kommission" value={neu.kommission} onChange={(v) => setNeu({ ...neu, kommission: v })} className="min-w-40 flex-1" />
             <Text label="Std. MA" value={neu.stundenMa} onChange={(v) => setNeu({ ...neu, stundenMa: v })} inputMode="numeric" className="w-24" />
             <Text label="Std. KU" value={neu.stundenKu} onChange={(v) => setNeu({ ...neu, stundenKu: v })} inputMode="numeric" className="w-24" hinweis="leer = wie MA" />
-            <Button type="submit" variant="primary" disabled={erfassen.isPending || !neu.stundenMa}>Rapport erfassen</Button>
+            <Button type="submit" variant="primary" disabled={erfassen.isPending || zahl(neu.stundenMa) === null || (!!neu.stundenKu.trim() && zahl(neu.stundenKu) === null)}>Rapport erfassen</Button>
           </form>
         )}
         {fehler && <p role="alert" className="mt-1 text-[13px] text-danger">{fehler}</p>}
@@ -716,7 +726,7 @@ function DruckDialog({ einsatz, onClose }: { einsatz: EinsatzZeile | null; onClo
     onError: (e) => setInfo(e.message),
   });
   return (
-    <Dialog open={!!einsatz} onClose={() => { setInfo(null); onClose(); }} title={einsatz ? `Einsatz ${einsatz.nr} drucken` : ''} wide>
+    <Dialog open={!!einsatz} onClose={() => { setInfo(null); setWahl([]); onClose(); }} title={einsatz ? `Einsatz ${einsatz.nr} drucken` : ''} wide>
       <p className="mb-2 text-[13px] text-muted">Dokument anklicken öffnet das PDF zum Drucken.</p>
       <DokumentKurzliste zeilen={docs.data ?? []} laedt={docs.isLoading} />
       <div className="mt-3 border-t border-line pt-3">
@@ -755,7 +765,7 @@ export function VorschussAnsicht() {
     onSuccess: (v) => { setF(leer); setMeldung({ art: 'ok', text: `Vorschuss ${v.nr} erfasst.` }); void qc.invalidateQueries({ queryKey: ['vorschuesse'] }); },
     onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
   });
-  const loeschen = useMutation({ mutationFn: (id: string) => api(`/vorschuss/${id}`, { method: 'DELETE' }), onSuccess: () => void qc.invalidateQueries({ queryKey: ['vorschuesse'] }) });
+  const loeschen = useMutation({ mutationFn: (id: string) => api(`/vorschuss/${id}`, { method: 'DELETE' }), onSuccess: () => void qc.invalidateQueries({ queryKey: ['vorschuesse'] }), onError: (e) => setMeldung({ art: 'fehler', text: e.message }) });
 
   const teile = kandidat.data ? [kandidat.data.nr, kandName(kandidat.data)] : ['Verleih'];
   if (!can(me, 'lohn.lesen'))
@@ -823,11 +833,11 @@ export function VorschussAnsicht() {
 
 export function StartVerleih() {
   const q = useQuery({ queryKey: ['einsaetze', 'laufend=1'], queryFn: () => api<EinsatzZeile[]>('/einsaetze?laufend=1') });
-  const navigate = useNavigate();
+  const zurHistory = useZurHistory();
   const spalten: Spalte<EinsatzZeile>[] = [
     {
       key: 'nr', label: 'Nummer', wert: (r) => r.nr, rechts: true,
-      anzeige: (r) => <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => navigate(`/verleih/history?einsatz=${r.id}`)}>{r.nr}</button>,
+      anzeige: (r) => <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => zurHistory(r)}>{r.nr}</button>,
     },
     { key: 'firma', label: 'Firma', wert: (r) => r.firma, anzeige: (r) => <NameLink art="kunde" b={{ id: r.kundeId, name: r.firma }} /> },
     { key: 'name', label: 'Name', wert: (r) => r.name, anzeige: (r) => <NameLink art="kandidat" b={{ id: r.kandidatId, name: r.name }} /> },

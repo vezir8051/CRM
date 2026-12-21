@@ -88,7 +88,7 @@ function DatensatzAnsicht({ haupt, u, neu: neuEigen }: { haupt: Hauptpunkt; u: U
   const neuAktion = neuEigen ? neuEigen : darfSchreiben ? () => navigate(`/${art}/stammdaten?neu=1`) : undefined;
   const wort = art === 'kandidat' ? 'Kandidaten' : 'Kunden';
 
-  if (neu) return <Bearbeiten art={art} id={null} neu ansicht={u} teile={[t('Neu')]} />;
+  if (neu) return <Bearbeiten key="neu" art={art} id={null} neu ansicht={u} teile={[t('Neu')]} />;
 
   if (!aktivId || (kopf.error instanceof ApiError && kopf.error.status === 404))
     return (
@@ -99,14 +99,14 @@ function DatensatzAnsicht({ haupt, u, neu: neuEigen }: { haupt: Hauptpunkt; u: U
   if (!kopf.data) return <div className="p-4 text-muted">Laden …</div>;
   const teile = [kopf.data.nr, kopf.data.name];
 
-  if ((BEARBEITBAR[art] as readonly string[]).includes(u.key)) return <Bearbeiten art={art} id={kopf.data.id} neu={false} ansicht={u} teile={teile} />;
+  if ((BEARBEITBAR[art] as readonly string[]).includes(u.key)) return <Bearbeiten key={kopf.data.id} art={art} id={kopf.data.id} neu={false} ansicht={u} teile={teile} />;
   if (u.recht && !can(me, u.recht))
     return (
       <WorkArea teile={teile} ansicht={t(u.label)} knoepfe={false}>
         <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Diese Angaben sieht nur das Backoffice.</p>
       </WorkArea>
     );
-  if (teilSchema(art, u.key)) return <TeilBearbeiten art={art} id={kopf.data.id} teil={u.key} teile={teile} ansicht={t(u.label)} />;
+  if (teilSchema(art, u.key)) return <TeilBearbeiten key={kopf.data.id} art={art} id={kopf.data.id} teil={u.key} teile={teile} ansicht={t(u.label)} />;
   if (art === 'kunde' && u.key === 'kontakte') return <KontakteAnsicht key={kopf.data.id} kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
   if (art === 'kunde' && u.key === 'vakanzen') return <VakanzenAnsicht key={kopf.data.id} kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
   if (art === 'kunde' && u.key === 'kostenstellen') return <KostenstellenAnsicht kundeId={kopf.data.id} teile={teile} ansicht={t(u.label)} />;
@@ -121,7 +121,7 @@ function DatensatzAnsicht({ haupt, u, neu: neuEigen }: { haupt: Hauptpunkt; u: U
     case 'vorschau':
       return rahmen(<Vorschau art={art} id={kopf.data.id} />);
     case 'history':
-      return rahmen(<HistoryAnsicht art={art} id={kopf.data.id} reiter={art === 'kandidat'} mitKontakt={art === 'kunde'} />);
+      return rahmen(<HistoryAnsicht key={kopf.data.id} art={art} id={kopf.data.id} reiter={art === 'kandidat'} mitKontakt={art === 'kunde'} />);
     case 'profil':
       return rahmen(<KundeProfilAnsicht />);
     default:

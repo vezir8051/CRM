@@ -54,6 +54,10 @@ export function teilweise<S extends z.ZodRawShape>(o: z.ZodObject<S>) {
   return z.strictObject(shape);
 }
 
+/** Nur die Felder des Schemas, z.B. aus einem geladenen Datensatz für eine Änderung */
+export const nurFelder = (schema: z.ZodObject, o: object, ohne: string[] = []) =>
+  Object.fromEntries(Object.entries(o).filter(([k]) => k in schema.shape && !ohne.includes(k)));
+
 /* ---------- Kandidat ---------- */
 
 export const KandidatFelder = z.strictObject({

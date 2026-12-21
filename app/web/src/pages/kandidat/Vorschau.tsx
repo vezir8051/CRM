@@ -3,7 +3,7 @@ import { alter, BEWILLIGUNGEN, maskAhvNr, type KandidatVorschau } from '@crm/sha
 import { Block, Raster, Wert } from '@/components/form';
 import { useVisumName } from '@/components/felder';
 import { Leer } from '@/components/WorkArea';
-import { fmtDatum, fmtDatumZeit, jaNein } from '@/lib/format';
+import { fmtDatum, fmtDatumZeit, heute, jaNein } from '@/lib/format';
 import { useBenutzer } from '@/lib/daten';
 import { useDokumente } from '@/lib/schritt5';
 import { can, useMe } from '@/lib/session';
@@ -15,10 +15,10 @@ export function KandidatVorschauAnsicht({ v }: { v: KandidatVorschau }) {
   const benutzer = useBenutzer();
   const visumName = useVisumName();
   const docs = useDokumente({ kandidat: k.id });
-  const heute = new Date().toISOString().slice(0, 10);
+  const tag = heute();
   // aktueller Status: Zeitraum, der heute gilt, sonst der zuletzt begonnene
   const zr = [...k.statusZeitraeume].sort((a, b) => b.von.localeCompare(a.von));
-  const aktuell = zr.find((z) => (!z.von || z.von <= heute) && (!z.bis || z.bis >= heute)) ?? zr[0];
+  const aktuell = zr.find((z) => (!z.von || z.von <= tag) && (!z.bis || z.bis >= tag)) ?? zr[0];
   const a = k.geburtsdatum ? alter(k.geburtsdatum) : null;
   const berater = benutzer.data?.find((u) => u.id === k.beraterId);
   const { data: me } = useMe();

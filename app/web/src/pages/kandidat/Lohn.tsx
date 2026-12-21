@@ -1,5 +1,6 @@
 /* Kandidat › Lohnparameter und Quellensteuer (nur Backoffice, Abschnitt 9).
    Keine erfundenen Sätze, Tarife oder BVG-Regeln: alle Werte erfasst das Backoffice. */
+import { heute } from '@/lib/format';
 import type { z } from 'zod';
 import { ERWERBSORT, KANTONE, LOHNZAHLUNG, QST_MODUS, type Bankverbindung, type Kind, type Korrektur, type LohnparameterFelder, type QuellensteuerFelder } from '@crm/shared';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, ZeilenFehler, ZeilenTabelle, Zahl } from '@/components/form';
@@ -129,7 +130,7 @@ export function QuellensteuerForm({ d, set, fehler }: Props<Q>) {
             { key: 'grund', label: 'Grund' },
             { key: 'bemerkung', label: 'Bemerkung' },
           ]}
-          neu={() => ({ datum: new Date().toISOString().slice(0, 10), periode: '', grund: '', bemerkung: '' })}
+          neu={() => ({ datum: heute(), periode: '', grund: '', bemerkung: '' })}
         />
       </Block>
     </>

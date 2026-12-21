@@ -1,14 +1,15 @@
 /* Festvermittlung (Abschnitt 9): Neu/Bearbeiten mit Honorar, History, Startseite «Vermittlung» */
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Printer, Trash2 } from 'lucide-react';
-import { FEST_ARTEN, FEST_DOKUMENTE, honorarRechnen, type FestFelder, type Festvermittlung, type FestZeile, type Honorarzeile, type Kunde } from '@crm/shared';
+import { FEST_ARTEN, FEST_DOKUMENTE, FestFelder, honorarRechnen, nurFelder, type Festvermittlung, type FestZeile, type Honorarzeile, type Kunde } from '@crm/shared';
 import { api } from '@/lib/api';
 import { useDatensatz, useKontakte } from '@/lib/daten';
-import { fmtDatum } from '@/lib/format';
+import { fmtDatum, heute } from '@/lib/format';
+import { useVerlassenWarnen } from '@/lib/entwurf';
 import { can, useMe } from '@/lib/session';
-import { chf, heute, useDokumente, useFilialen, zahl } from '@/lib/schritt5';
+import { chf, useDokumente, useFilialen, zahl } from '@/lib/schritt5';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl } from '@/components/form';
@@ -110,15 +111,19 @@ export function FestNeu() {
   const [params] = useSearchParams();
   const id = params.get('fest');
   const q = useQuery({ queryKey: ['festvermittlung', id], queryFn: () => api<Festvermittlung>(`/festvermittlung/${id}`), enabled: !!id });
+  // Meldung hier halten: das Formular wird nach dem Speichern neu aufgebaut
+  const [meldung, setMeldung] = useState<{ fuer: string | null; m: Meldung } | null>(null);
+  const melden = (m: Meldung, fuer = id) => setMeldung({ fuer, m });
+  const zeigen = meldung?.fuer === id ? meldung.m : null;
   if (id) {
     if (q.isError) return <WorkArea teile={['Vermittlung']} ansicht="Festvermittlung" knoepfe={false}><p role="alert" className="text-danger">{q.error.message}</p></WorkArea>;
     if (!q.data) return <div className="p-4 text-muted">Laden …</div>;
-    return <FestForm key={q.data.id + q.data.mutiertAm} fest={q.data} />;
+    return <FestForm key={q.data.id + q.data.mutiertAm} fest={q.data} meldung={zeigen} setMeldung={melden} />;
   }
-  return <FestForm key="neu" fest={null} />;
+  return <FestForm key="neu" fest={null} meldung={zeigen} setMeldung={melden} />;
 }
 
-function FestForm({ fest }: { fest: Festvermittlung | null }) {
+function FestForm({ fest, meldung, setMeldung }: { fest: Festvermittlung | null; meldung: Meldung | null; setMeldung: (m: Meldung, fuer?: string | null) => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useMe();
@@ -129,9 +134,8 @@ function FestForm({ fest }: { fest: Festvermittlung | null }) {
   const filialen = useFilialen();
   const [f, setF] = useState<Entwurf | null>(fest ? { ...fest } : null);
   const [dirty, setDirty] = useState(false);
+  useVerlassenWarnen(dirty);
   const [dokumente, setDokumente] = useState<FestDokument[]>([...FEST_DOKUMENTE]);
-  const loc = useLocation();
-  const [meldung, setMeldung] = useState<Meldung | null>((loc.state as { meldung?: Meldung } | null)?.meldung ?? null);
 
   // Neu: aus aktivem Kunden vorbelegen. Klick links auf eine andere Firma übernimmt deren Adressen.
   const kundeImFormular = useRef('');
@@ -149,7 +153,7 @@ function FestForm({ fest }: { fest: Festvermittlung | null }) {
 
   const speichern = useMutation({
     mutationFn: async () => {
-      if (fest) return { festvermittlung: await api<Festvermittlung>(`/festvermittlung/${fest.id}`, { method: 'PATCH', body: { stand: fest.mutiertAm, felder: f } }), dokumente: 0, hinweise: [] as string[] };
+      if (fest) return { festvermittlung: await api<Festvermittlung>(`/festvermittlung/${fest.id}`, { method: 'PATCH', body: { stand: fest.mutiertAm, felder: nurFelder(FestFelder, f!, ['kandidatId', 'kundeId']) } }), dokumente: 0, hinweise: [] as string[] };
       return api<{ festvermittlung: Festvermittlung; dokumente: number; hinweise: string[] }>('/festvermittlungen', { method: 'POST', body: { ...f, kandidatId: kandidat.data!.id, kundeId: kunde.data!.id, dokumente } });
     },
     onSuccess: (r) => {
@@ -159,8 +163,8 @@ function FestForm({ fest }: { fest: Festvermittlung | null }) {
       qc.setQueryData(['festvermittlung', r.festvermittlung.id], r.festvermittlung);
       const text = fest ? 'Festvermittlung gespeichert.' : `Festvermittlung ${r.festvermittlung.nr} erfasst, ${r.dokumente} Dokument(e) erstellt, Aktivität geschrieben.`;
       const m: Meldung = { art: r.hinweise.length ? 'fehler' : 'ok', text: [text, ...r.hinweise].join(' ') };
-      if (fest) setMeldung(m);
-      else navigate(`/vermittlung/neu?fest=${r.festvermittlung.id}`, { replace: true, state: { meldung: m } });
+      setMeldung(m, r.festvermittlung.id);
+      if (!fest) navigate(`/vermittlung/neu?fest=${r.festvermittlung.id}`, { replace: true });
     },
     onError: (e) => setMeldung({ art: 'fehler', text: e.message }),
   });
@@ -174,6 +178,8 @@ function FestForm({ fest }: { fest: Festvermittlung | null }) {
     );
   const k = kandidat.data;
   const ku = kunde.data;
+  const ladefehler = kandidat.error ?? kunde.error;
+  if (ladefehler) return <WorkArea teile={teile} ansicht="Festvermittlung" knoepfe={false}><p role="alert" className="text-danger">{ladefehler.message}</p></WorkArea>;
   if (!f || !k || !ku) return <div className="p-4 text-muted">Laden …</div>;
 
   return (

@@ -115,7 +115,7 @@ export function AhvNr({ value, onChange, fehler, className }: { value: string; o
           maxLength={20}
           aria-invalid={!!fehler || undefined}
           onChange={(e) => eingabe(e.target)}
-          onBlur={(e) => onChange(formatAhvNr(e.target.value))}
+          onBlur={(e) => offen && onChange(formatAhvNr(e.target.value))}
         />
         <IconButton label={offen ? 'AHV-Nr. verbergen' : 'AHV-Nr. anzeigen und bearbeiten'} onClick={() => setOffen(!offen)}>
           {offen ? <EyeOff size={16} /> : <Eye size={16} />}

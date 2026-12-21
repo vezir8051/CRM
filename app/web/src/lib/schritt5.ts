@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import type { DokumentZeile, Vorlage } from '@crm/shared';
 import { api, ApiError } from './api';
 
-export const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 const CHF = new Intl.NumberFormat('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const chf = (x: number | null | undefined) => (x === null || x === undefined ? '' : CHF.format(x));
 
@@ -40,5 +39,8 @@ async function hochladen<T>(pfad: string, method: 'POST' | 'PUT', datei: File, t
   return res.json() as Promise<T>;
 }
 
-/** Zahl aus Eingabefeld (leer = null) */
-export const zahl = (s: string): number | null => (s.trim() === '' || !Number.isFinite(Number(s)) ? null : Number(s));
+/** Zahl aus Eingabefeld (leer oder keine Zahl = null); Komma und Tausender-Apostroph sind erlaubt */
+export const zahl = (s: string): number | null => {
+  const t = s.replace(/['’\s]/g, '').replace(',', '.');
+  return t === '' || !Number.isFinite(Number(t)) ? null : Number(t);
+};

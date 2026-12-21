@@ -163,8 +163,10 @@ export function Zahl({ label, value, onChange, className, min = 0, max = 99, dis
         onChange={(e) => {
           if (e.target.value === '') return onChange(null);
           const n = Number(e.target.value);
-          if (Number.isFinite(n)) onChange(Math.max(min, Math.min(max, dezimal ? n : Math.trunc(n))));
+          if (Number.isFinite(n)) onChange(Math.min(max, dezimal ? n : Math.trunc(n)));
         }}
+        // Untergrenze erst beim Verlassen: sonst lässt sich z.B. «25» bei Minimum 18 nicht tippen
+        onBlur={() => value !== null && value < min && onChange(min)}
       />
       {fehler && <p className="mt-1 text-[12px] text-danger">{fehler}</p>}
     </div>

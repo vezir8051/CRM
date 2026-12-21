@@ -1,7 +1,6 @@
 /* Einstieg: Anmeldung oder Arbeitsoberfläche */
 import { useEffect } from 'react';
 import { Route, Routes } from 'react-router';
-import { ApiError } from '@/lib/api';
 import { useMe } from '@/lib/session';
 import { SpracheContext, type Sprache } from '@/lib/i18n';
 import { LoginPage } from '@/pages/LoginPage';
@@ -30,13 +29,13 @@ export function App() {
   }, [prefs?.design, prefs?.darstellung]);
 
   if (me.isPending) return <div className="p-6 text-muted">Laden …</div>;
-  if (me.error instanceof ApiError && me.error.status === 401) return <LoginPage />;
-  if (me.isError)
+  if (me.isError && !me.data)
     return (
       <div role="alert" className="p-6 text-danger">
         Server nicht erreichbar. Bitte später erneut versuchen.
       </div>
     );
+  if (!me.data) return <LoginPage />;
 
   return (
     <SpracheContext value={(me.data.prefs.sprache as Sprache) ?? 'de'}>

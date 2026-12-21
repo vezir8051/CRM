@@ -1,30 +1,44 @@
 /* Bearbeitungsstand eines Datensatzes: Entwurf, geänderte Felder, Speichern mit Konfliktprüfung */
 import { useEffect, useMemo, useState } from 'react';
 
-export function useEntwurf<T extends object>(original: T | undefined) {
-  const [entwurf, setEntwurf] = useState<T | undefined>(original);
-  const [basis, setBasis] = useState(original);
-  // Neuer Stand vom Server (anderer Datensatz oder nach dem Speichern) ersetzt den Entwurf
-  if (original !== basis) {
-    setBasis(original);
-    setEntwurf(original);
-  }
-  const geaendert = useMemo(() => {
-    if (!entwurf || !original) return {} as Partial<T>;
-    const out: Partial<T> = {};
-    for (const k of Object.keys(entwurf) as (keyof T)[]) if (JSON.stringify(entwurf[k]) !== JSON.stringify(original[k])) out[k] = entwurf[k];
-    return out;
-  }, [entwurf, original]);
-  const dirty = Object.keys(geaendert).length > 0;
-
-  // Warnung beim Verlassen der Seite mit ungespeicherten Änderungen
+/** Warnung beim Schliessen oder Neuladen der Seite mit ungespeicherten Änderungen */
+export function useVerlassenWarnen(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
+}
+
+const gleich = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** kennung: welcher Datensatz es ist (Standard: Feld «id»). Nur beim gleichen Datensatz bleiben Eingaben über ein Nachladen erhalten. */
+export function useEntwurf<T extends object>(original: T | undefined, kennung?: string) {
+  const kenn = kennung ?? (original as { id?: string } | undefined)?.id;
+  const [entwurf, setEntwurf] = useState<T | undefined>(original);
+  const [basis, setBasis] = useState({ original, kenn });
+  // Neuer Stand vom Server ersetzt den Entwurf. Gleicher Datensatz neu geladen (z.B. nach Foto-Upload):
+  // eigene Eingaben bleiben in den Feldern, die der Server nicht geändert hat.
+  if (original !== basis.original) {
+    setBasis({ original, kenn });
+    const alt = basis.original;
+    const behalten = original && alt && entwurf && kenn && kenn === basis.kenn
+      ? (Object.keys(entwurf) as (keyof T)[]).filter((k) => !gleich(entwurf[k], alt[k]) && gleich(original[k], alt[k]))
+      : [];
+    setEntwurf(behalten.length ? { ...original!, ...Object.fromEntries(behalten.map((k) => [k, entwurf![k]])) } : original);
+  }
+  const geaendert = useMemo(() => {
+    if (!entwurf || !original) return {} as Partial<T>;
+    const out: Partial<T> = {};
+    for (const k of Object.keys(entwurf) as (keyof T)[]) if (!gleich(entwurf[k], original[k])) out[k] = entwurf[k];
+    return out;
+  }, [entwurf, original]);
+  const dirty = Object.keys(geaendert).length > 0;
+
+  useVerlassenWarnen(dirty);
 
   const set = <K extends keyof T>(k: K, v: T[K]) => setEntwurf((e) => (e ? { ...e, [k]: v } : e));
+  // Nach dem Speichern: Eingaben verwerfen, der gespeicherte Stand vom Server gilt
   return { entwurf, set, geaendert, dirty, zuruecksetzen: () => setEntwurf(original) };
 }

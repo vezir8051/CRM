@@ -1,4 +1,5 @@
 /* Kandidat › Profil: Mitarbeiterinfo, Mitarbeiterprofil, Foto, Status | Von | Bis */
+import { heute } from '@/lib/format';
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Trash2, Upload } from 'lucide-react';
@@ -28,7 +29,7 @@ export function KandidatProfilForm({ k, set, neu }: { k: Kandidat; set: Set; neu
               { key: 'von', label: 'Von', typ: 'datum', breite: 'w-40' },
               { key: 'bis', label: 'Bis', typ: 'datum', breite: 'w-40' },
             ]}
-            neu={(): StatusZeitraum => ({ status: 'Verfügbar', von: new Date().toISOString().slice(0, 10), bis: '' })}
+            neu={(): StatusZeitraum => ({ status: 'Verfügbar', von: heute(), bis: '' })}
             max={50}
           />
         </Block>

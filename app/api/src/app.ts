@@ -8,8 +8,8 @@ import { authDb, pool, withCtx } from './db/client';
 import { activity, appUser, branch, candidate, contact, customer, loginAttempt, membership, savedSearch, tenant, userPref, vacancy } from './db/schema';
 import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
-import { auditNew, ctxOf, IdParam, need, Problem } from './http';
-import { nextNr, stammdatenRoutes } from './routes/stammdaten';
+import { auditNew, ctxOf, IdParam, like, need, Problem } from './http';
+import { nextNr, protokoll, stammdatenRoutes } from './routes/stammdaten';
 import { startRoutes } from './routes/start';
 import { vakanzenRoutes } from './routes/vakanzen';
 import { teileRoutes } from './routes/teile';
@@ -113,6 +113,8 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
     return withCtx(ctxOf(a), async (tx) => {
       const [b] = await tx.select().from(branch).where(eq(branch.id, a.homeBranchId));
       const [p] = await tx.select().from(userPref);
+      // Gelöschte oder nicht mehr sichtbare Datensätze nicht als aktiv melden
+      const gibt = async (t: typeof candidate | typeof customer, id: string | null | undefined) => (id && (await tx.select({ id: t.id }).from(t).where(eq(t.id, id))).length ? id : null);
       return {
         user: { id: a.userId, name: a.name, visum: a.visum, email: a.email },
         tenant: { name: t!.name, hotline: t!.hotline, supportMail: t!.supportMail, isTest: t!.isTest },
@@ -121,8 +123,8 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
         rechte: a.rechte,
         login: { letztesLogin: vorher?.toISOString() ?? null, fehlversuche: n },
         prefs: {
-          aktiverKandidatId: p?.aktiverKandidatId ?? null,
-          aktiverKundeId: p?.aktiverKundeId ?? null,
+          aktiverKandidatId: await gibt(candidate, p?.aktiverKandidatId),
+          aktiverKundeId: await gibt(customer, p?.aktiverKundeId),
           design: p?.design ?? 'modern',
           darstellung: p?.darstellung ?? 'auto',
           sprache: p?.sprache ?? 'de',
@@ -154,7 +156,6 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
         if (!s) throw new Problem(404, 'Suche nicht gefunden');
         k = Kriterien.parse(s.kriterien);
       }
-      const like = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
       if (liste === 'kandidaten') {
         const w: (SQL | undefined)[] = [];
         if (k.text) w.push(or(ilike(candidate.nachname, like(k.text)), ilike(candidate.vorname, like(k.text)), sql`${candidate.nr}::text = ${k.text}`));
@@ -251,6 +252,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
         .insert(activity)
         .values({ tenantId: a.tenantId, branchId: (c ?? k)!.b, nr, ...rest, vacancyId: vakanzId, datum: new Date(input.datum), faelligAm: input.faelligAm ? new Date(input.faelligAm) : null, ...auditNew(a) })
         .returning({ id: activity.id });
+      await protokoll(tx, a, 'erfassen', 'activity', r!.id);
       return r;
     });
   });

@@ -1,6 +1,6 @@
 /* Schritt 5: Regelwerk (Sätze), Verleih (Einsatz, Rapport, Vorschuss), Festvermittlung.
    Sätze kommen nur aus dem Regelwerk; fehlende Sätze bleiben leer. Ein Einsatz schreibt automatisch eine Aktivität. */
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -9,20 +9,15 @@ import {
   type AktuelleSaetze, type Einsatz, type EinsatzFelder, type EinsatzZeile, type FestFelder, type Festvermittlung, type FestZeile, type KalkSatz, type Rapport, type Regelwert,
   type Vorschuss,
 } from '@crm/shared';
+import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import { appUser, branch, candidate, contact, customer, einsatz, festvermittlung, kostenstelle, rapport, regelwert, vorlage, vorschuss } from '../db/schema';
-import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
+import { auditNew, ctxOf, heute, IdParam, need, needEines, Problem, veraltet } from '../http';
 import { aktivitaet, dokumentAusVorlage } from './dokumente';
 import { audit, nextNr, protokoll, pruefeBerater } from './stammdaten';
 
-type Auth = FastifyRequest['auth'];
-const veraltet = () => new Problem(409, 'Datensatz wurde inzwischen geändert', 'Bitte neu laden und die Änderung wiederholen.');
-const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 const name = (n: string | null, v: string | null) => `${n ?? ''} ${v ?? ''}`.trim();
 
-function needEines(req: FastifyRequest, ...rechte: Parameters<typeof need>[1][]) {
-  if (!rechte.some((r) => req.auth.rechte.includes(r))) throw new Problem(403, 'Keine Berechtigung', `Dafür fehlt eines der Rechte ${rechte.map((r) => `«${r}»`).join(', ')}.`);
-}
 
 /* ---------- Regelwerk ---------- */
 
@@ -117,7 +112,7 @@ async function einsatzZeilen(tx: Tx, wo: SQL | undefined): Promise<EinsatzZeile[
 }
 
 /** Kontakt und Kostenstelle müssen zum Einsatzbetrieb gehören; Filiale muss erlaubt sein (RLS) */
-async function bezuegePruefen(tx: Tx, kundeId: string, f: { kontaktId?: string | null; kostenstelleId?: string | null; branchId?: string }) {
+async function bezuegePruefen(tx: Tx, a: Auth, kundeId: string, f: { kontaktId?: string | null; kostenstelleId?: string | null; branchId?: string }) {
   if (f.kontaktId) {
     const [k] = await tx.select({ c: contact.customerId }).from(contact).where(eq(contact.id, f.kontaktId));
     if (k?.c !== kundeId) throw new Problem(400, 'Ungültige Eingabe', 'Die zuständige Person gehört nicht zum Einsatzbetrieb.');
@@ -128,7 +123,7 @@ async function bezuegePruefen(tx: Tx, kundeId: string, f: { kontaktId?: string |
   }
   if (f.branchId) {
     const [b] = await tx.select({ id: branch.id }).from(branch).where(eq(branch.id, f.branchId));
-    if (!b) throw new Problem(400, 'Ungültige Eingabe', 'Diese Filiale ist für Sie nicht freigegeben.');
+    if (!b || (a.branchIds.length && !a.branchIds.includes(f.branchId))) throw new Problem(400, 'Ungültige Eingabe', 'Diese Filiale ist für Sie nicht freigegeben.');
   }
 }
 
@@ -224,7 +219,9 @@ async function vorschussZeilen(tx: Tx, wo: SQL | undefined): Promise<Vorschuss[]
 export async function verleihRoutes(app: FastifyInstance) {
   /** Filialen, auf die der Benutzer Zugriff hat (Vertrag auf Filiale) */
   app.get('/api/filialen', async (req) =>
-    withCtx(ctxOf(req.auth), (tx) => tx.select({ id: branch.id, name: branch.name }).from(branch).orderBy(branch.name)),
+    withCtx(ctxOf(req.auth), (tx) =>
+      tx.select({ id: branch.id, name: branch.name }).from(branch).where(req.auth.branchIds.length ? inArray(branch.id, req.auth.branchIds) : undefined).orderBy(branch.name),
+    ),
   );
 
   /* ---------- Regelwerk ---------- */
@@ -292,8 +289,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   /* ---------- Einsatz ---------- */
 
   app.get('/api/einsaetze', async (req): Promise<EinsatzZeile[]> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const f = EinsaetzeFilter.parse(req.query);
     return withCtx(ctxOf(req.auth), (tx) =>
       einsatzZeilen(
@@ -310,8 +306,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/einsatz/:id', async (req): Promise<Einsatz> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const { id } = IdParam.parse(req.params);
     return withCtx(ctxOf(req.auth), async (tx) => {
       const e = await einsatzLaden(tx, id);
@@ -321,8 +316,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/einsaetze', async (req) => {
-    need(req, 'kandidat.schreiben');
-    need(req, 'kunde.schreiben');
+    need(req, 'kandidat.schreiben', 'kunde.schreiben');
     const { dokumente, ...f } = EinsatzNeu.parse(req.body);
     const a = req.auth;
     await pruefeBerater(a, f.beraterId);
@@ -331,7 +325,7 @@ export async function verleihRoutes(app: FastifyInstance) {
       const [k] = await tx.select({ id: customer.id, test: customer.isTest }).from(customer).where(eq(customer.id, f.kundeId));
       if (!c) throw new Problem(404, 'MitarbeiterIn nicht gefunden');
       if (!k) throw new Problem(404, 'Einsatzbetrieb nicht gefunden');
-      await bezuegePruefen(tx, f.kundeId, f);
+      await bezuegePruefen(tx, a, f.kundeId, f);
       const nr = await nextNr(tx, a.tenantId, 'einsatz');
       const werte: typeof einsatz.$inferInsert = {
         ...einsatzSpalten(f), ab: f.ab, einsatzAls: f.einsatzAls, kalkulation: f.kalkulation, branchId: f.branchId, tenantId: a.tenantId, customerId: f.kundeId, candidateId: f.kandidatId, nr,
@@ -351,8 +345,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.patch('/api/einsatz/:id', async (req): Promise<Einsatz> => {
-    need(req, 'kandidat.schreiben');
-    need(req, 'kunde.schreiben');
+    need(req, 'kandidat.schreiben', 'kunde.schreiben');
     const { id } = IdParam.parse(req.params);
     const { stand, felder } = EinsatzAendern.parse(req.body);
     const a = req.auth;
@@ -361,7 +354,7 @@ export async function verleihRoutes(app: FastifyInstance) {
       const [alt] = await tx.select({ m: einsatz.mutiertAm, k: einsatz.customerId }).from(einsatz).where(eq(einsatz.id, id)).for('update');
       if (!alt) throw new Problem(404, 'Einsatz nicht gefunden');
       if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
-      await bezuegePruefen(tx, alt.k, felder);
+      await bezuegePruefen(tx, a, alt.k, felder);
       await tx.update(einsatz).set({ ...einsatzSpalten(felder), mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(einsatz.id, id));
       await protokoll(tx, a, 'aendern', 'einsatz', id, Object.keys(felder));
       return einsatzLaden(tx, id);
@@ -369,8 +362,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/einsatz/:id', async (req) => {
-    need(req, 'kandidat.schreiben');
-    need(req, 'kunde.schreiben');
+    need(req, 'kandidat.schreiben', 'kunde.schreiben');
     const { id } = IdParam.parse(req.params);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
@@ -441,7 +433,10 @@ export async function verleihRoutes(app: FastifyInstance) {
   app.get('/api/vorschuesse', async (req): Promise<Vorschuss[]> => {
     need(req, 'lohn.lesen');
     const q = z.object({ kandidat: z.uuid().optional() }).parse(req.query);
-    return withCtx(ctxOf(req.auth), (tx) => vorschussZeilen(tx, q.kandidat ? eq(vorschuss.candidateId, q.kandidat) : undefined));
+    return withCtx(ctxOf(req.auth), async (tx) => {
+      if (q.kandidat) await protokoll(tx, req.auth, 'lesen', 'vorschuss', q.kandidat);
+      return vorschussZeilen(tx, q.kandidat ? eq(vorschuss.candidateId, q.kandidat) : undefined);
+    });
   });
 
   app.post('/api/vorschuesse', async (req): Promise<Vorschuss> => {
@@ -478,8 +473,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   /* ---------- Festvermittlung ---------- */
 
   app.get('/api/festvermittlungen', async (req): Promise<FestZeile[]> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const q = z.object({ kandidat: z.uuid().optional(), kunde: z.uuid().optional() }).parse(req.query);
     return withCtx(ctxOf(req.auth), (tx) =>
       festZeilen(tx, and(q.kandidat ? eq(festvermittlung.candidateId, q.kandidat) : undefined, q.kunde ? eq(festvermittlung.customerId, q.kunde) : undefined)),
@@ -487,8 +481,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/festvermittlung/:id', async (req): Promise<Festvermittlung> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const { id } = IdParam.parse(req.params);
     return withCtx(ctxOf(req.auth), async (tx) => {
       const f = await festLaden(tx, id);
@@ -498,8 +491,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/festvermittlungen', async (req) => {
-    need(req, 'kandidat.schreiben');
-    need(req, 'kunde.schreiben');
+    need(req, 'kandidat.schreiben', 'kunde.schreiben');
     const { dokumente, ...f } = FestNeu.parse(req.body);
     const a = req.auth;
     await pruefeBerater(a, f.beraterId);
@@ -508,7 +500,7 @@ export async function verleihRoutes(app: FastifyInstance) {
       const [k] = await tx.select({ test: customer.isTest }).from(customer).where(eq(customer.id, f.kundeId));
       if (!c) throw new Problem(404, 'Kandidat nicht gefunden');
       if (!k) throw new Problem(404, 'Kunde nicht gefunden');
-      await bezuegePruefen(tx, f.kundeId, f);
+      await bezuegePruefen(tx, a, f.kundeId, f);
       const nr = await nextNr(tx, a.tenantId, 'festvermittlung');
       const [r] = await tx
         .insert(festvermittlung)
@@ -524,8 +516,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.patch('/api/festvermittlung/:id', async (req): Promise<Festvermittlung> => {
-    need(req, 'kandidat.schreiben');
-    need(req, 'kunde.schreiben');
+    need(req, 'kandidat.schreiben', 'kunde.schreiben');
     const { id } = IdParam.parse(req.params);
     const { stand, felder } = FestAendern.parse(req.body);
     const a = req.auth;
@@ -534,7 +525,7 @@ export async function verleihRoutes(app: FastifyInstance) {
       const [alt] = await tx.select({ m: festvermittlung.mutiertAm, k: festvermittlung.customerId }).from(festvermittlung).where(eq(festvermittlung.id, id)).for('update');
       if (!alt) throw new Problem(404, 'Festvermittlung nicht gefunden');
       if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
-      await bezuegePruefen(tx, alt.k, felder);
+      await bezuegePruefen(tx, a, alt.k, felder);
       await tx.update(festvermittlung).set({ ...festSpalten(felder), mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(festvermittlung.id, id));
       await protokoll(tx, a, 'aendern', 'festvermittlung', id, Object.keys(felder));
       return festLaden(tx, id);
@@ -542,8 +533,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/festvermittlung/:id', async (req) => {
-    need(req, 'kandidat.schreiben');
-    need(req, 'kunde.schreiben');
+    need(req, 'kandidat.schreiben', 'kunde.schreiben');
     const { id } = IdParam.parse(req.params);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {

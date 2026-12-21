@@ -6,16 +6,14 @@ import {
   DokumentErstellen, DokumenteFilter, kalkulieren, honorarRechnen, UPLOAD_MAX, UPLOAD_TYPEN, VorlageAendern, vorlageErraten, VorlageFelder,
   type DokumentZeile, type Vorlage, type VorlageFuer,
 } from '@crm/shared';
+import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import { activity, appUser, branch, candidate, contact, customer, dokument, einsatz, festvermittlung, vorlage } from '../db/schema';
-import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
+import { auditNew, ctxOf, dateiname, heute, IdParam, need, Problem, veraltet } from '../http';
 import { chf, datumCh, fuellen, textPdf } from '../pdf';
 import { DOCX, docxFuellen, docxText } from '../word';
 import { audit, nextNr, protokoll } from './stammdaten';
 
-type Auth = FastifyRequest['auth'];
-const veraltet = () => new Problem(409, 'Datensatz wurde inzwischen geändert', 'Bitte neu laden und die Änderung wiederholen.');
-const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 
 // Ohne die Word-Datei selbst: die Liste bleibt klein
 const { datei: _datei, ...VORLAGE_SPALTEN } = getTableColumns(vorlage);
@@ -207,13 +205,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
   /** Word-Datei aus der Anfrage: geprüft, mit ausgelesenem Text */
   const wordDatei = (req: FastifyRequest) => {
     if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Problem(415, 'Nur Word-Dateien (.docx)');
-    let roh = 'Vorlage.docx';
-    try {
-      roh = decodeURIComponent(String(req.headers['x-dateiname'] ?? roh));
-    } catch {
-      // ungültig kodierter Name: Standardname
-    }
-    return { datei: req.body, dateiname: roh.replace(/[\\/:*?"<>|\x00-\x1F]/g, '_').slice(0, 150), inhalt: docxText(req.body) };
+    return { datei: req.body, dateiname: dateiname(req, 'Vorlage.docx'), inhalt: docxText(req.body) };
   };
 
   /* ---------- Vorlagen ---------- */
@@ -316,9 +308,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
 
   /** Dokument erstellen: ein PDF pro gewähltem Kandidaten, Kunden oder Kontakt */
   app.post('/api/dokumente/erstellen', async (req) => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
-    need(req, 'aktivitaet.schreiben');
+    need(req, 'kandidat.lesen', 'kunde.lesen', 'aktivitaet.schreiben');
     const f = DokumentErstellen.parse(req.body);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
@@ -332,8 +322,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/dokumente', async (req): Promise<DokumentZeile[]> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const f = DokumenteFilter.parse(req.query);
     return withCtx(ctxOf(req.auth), (tx) =>
       dokumentZeilen(
@@ -349,8 +338,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/dokument/:id/datei', async (req, reply) => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const { id } = IdParam.parse(req.params);
     const d = await withCtx(ctxOf(req.auth), async (tx) => {
       const [r] = await tx.select({ name: dokument.name, mime: dokument.mime, daten: dokument.daten }).from(dokument).where(eq(dokument.id, id));
@@ -392,8 +380,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
       (mime === 'image/jpeg' && daten[0] === 0xff && daten[1] === 0xd8) ||
       (mime === 'image/png' && daten.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
     if (!echt) throw new Problem(415, 'Dateiinhalt passt nicht zum Typ');
-    const roh = decodeURIComponent(String(req.headers['x-dateiname'] ?? 'Zusatzdokument'));
-    const name = roh.replace(/[\\/:*?"<>|\x00-\x1F]/g, '_').slice(0, 150) || 'Zusatzdokument';
+    const name = dateiname(req, 'Zusatzdokument');
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
       const [e] = await tx.select().from(einsatz).where(eq(einsatz.id, id));

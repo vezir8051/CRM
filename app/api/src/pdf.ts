@@ -1,14 +1,18 @@
 /* Einfache PDF-Erzeugung (A4, Helvetica) für Dokumente aus Vorlagen. Kein externer Dienst. */
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
-/** Helvetica kennt nur WinAnsi: andere Zeichen ersetzen */
-const winAnsi = (s: string) =>
+const OHNE_AKZENT: Record<string, string> = { ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i' };
+/** Helvetica kennt nur WinAnsi: Buchstaben mit anderen Akzenten ohne Akzent schreiben (č wird c), Rest ersetzen */
+export const winAnsi = (s: string) =>
   s
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D\u201E]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/\t/g, '    ')
-    .replace(/[^\n\x20-\x7E\xA0-\xFF\u20AC\u2022]/g, '?');
+    .replace(/[^\n\x20-\x7E\xA0-\xFF\u20AC\u2022\u0160\u0161\u017D\u017E\u0152\u0153\u0178]/g, (c) => {
+      const b = OHNE_AKZENT[c] ?? c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      return /^[\x20-\x7E]+$/.test(b) ? b : '?';
+    });
 
 export async function textPdf(opt: { titel: string; text: string; fuss: string; test: boolean }): Promise<Buffer> {
   const pdf = await PDFDocument.create();

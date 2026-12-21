@@ -1,20 +1,19 @@
 /* Schritt 7: Datenschutz (Abschnitt 9). Löschkonzept (Frist, fällige Liste, Löschen, Anonymisieren),
    Auskunft als PDF und Zugriffsprotokoll. Nur mit Recht datenschutz.verwalten (Backoffice). */
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { DatenschutzEinstellungen, LoeschfristInput, ProtokollFilter, type LoeschZeile, type ProtokollZeile } from '@crm/shared';
+import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import {
   activity, application, applicationVerlauf, auditLog, branch, candidate, candidateBeruf, candidateFoto, candidateTeil, contact, customer, dokument, einsatz,
   festvermittlung, lohndaten, lohnposition, rapport, tenant, vacancy, vorschuss,
 } from '../db/schema';
-import { ctxOf, IdParam, need, Problem } from '../http';
+import { ctxOf, heute, IdParam, need, Problem } from '../http';
 import { bankEntschluesseln, entschluesseln } from '../krypto';
 import { datumCh, textPdf } from '../pdf';
 import { protokoll } from './stammdaten';
 
-type Auth = FastifyRequest['auth'];
-const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 
 /** Aufbewahrungspflichtige Unterlagen (Lohn, Verträge): solange vorhanden, weder löschen noch anonymisieren */
 async function aufbewahrung(tx: Tx, ids: string[]): Promise<Map<string, string[]>> {
@@ -34,10 +33,15 @@ async function aufbewahrung(tx: Tx, ids: string[]): Promise<Map<string, string[]
   return m;
 }
 
-async function sperreWennAufbewahrung(tx: Tx, id: string) {
+/** Unterlagen können in einer anderen Filiale liegen als der Kandidat: für Aufbewahrung und Auskunft alle Filialen des Mandanten sehen */
+const filialen = (tx: Tx, a: Auth, alle: boolean) => tx.execute(sql`SELECT set_config('app.branch_ids', ${alle || !a.branchIds.length ? '*' : a.branchIds.join(',')}, true)`);
+
+async function sperreWennAufbewahrung(tx: Tx, a: Auth, id: string) {
   const [k] = await tx.select({ id: candidate.id, anonym: candidate.anonymisiertAm }).from(candidate).where(eq(candidate.id, id)).for('update');
   if (!k) throw new Problem(404, 'Kandidat nicht gefunden');
+  await filialen(tx, a, true);
   const grund = (await aufbewahrung(tx, [id])).get(id)!;
+  await filialen(tx, a, false);
   if (grund.length)
     throw new Problem(409, 'Aufbewahrungspflicht', `Es gibt noch ${grund.join(', ')}. Diese Unterlagen müssen aufbewahrt werden. Bitte die Löschfrist bis zum Ende der Aufbewahrung verlängern.`);
   return k;
@@ -70,6 +74,7 @@ const abschnitt = (titel: string, zeilen: Record<string, unknown>[]) =>
 async function auskunftText(tx: Tx, a: Auth, id: string) {
   const [k] = await tx.select({ c: candidate, filiale: branch.name }).from(candidate).innerJoin(branch, eq(branch.id, candidate.branchId)).where(eq(candidate.id, id));
   if (!k) throw new Problem(404, 'Kandidat nicht gefunden');
+  await filialen(tx, a, true);
   const [t] = await tx.select({ name: tenant.name, isTest: tenant.isTest }).from(tenant).where(eq(tenant.id, a.tenantId));
   const c = { ...k.c, ahvNr: entschluesseln(k.c.ahvNr) };
   const teile = (await tx.select().from(candidateTeil).where(eq(candidateTeil.candidateId, id)).orderBy(asc(candidateTeil.teil))).map((r) => ({
@@ -155,6 +160,7 @@ export async function datenschutzRoutes(app: FastifyInstance) {
         .from(candidate).innerJoin(branch, eq(branch.id, candidate.branchId))
         .where(and(lte(candidate.loeschenAb, heute()), isNull(candidate.anonymisiertAm)))
         .orderBy(asc(candidate.loeschenAb));
+      await filialen(tx, req.auth, true);
       const auf = await aufbewahrung(tx, rows.map((r) => r.id));
       return rows.map((r) => ({
         id: r.id, nr: r.nr, name: `${r.nachname} ${r.vorname}`.trim(), filiale: r.filiale, loeschenAb: r.loeschenAb!,
@@ -179,7 +185,7 @@ export async function datenschutzRoutes(app: FastifyInstance) {
     need(req, 'datenschutz.verwalten');
     const { id } = IdParam.parse(req.params);
     return withCtx(ctxOf(req.auth), async (tx) => {
-      await sperreWennAufbewahrung(tx, id);
+      await sperreWennAufbewahrung(tx, req.auth, id);
       await tx.delete(candidate).where(eq(candidate.id, id));
       await protokoll(tx, req.auth, 'loeschen', 'candidate', id);
       return { ok: true };
@@ -192,7 +198,7 @@ export async function datenschutzRoutes(app: FastifyInstance) {
     const { id } = IdParam.parse(req.params);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
-      const k = await sperreWennAufbewahrung(tx, id);
+      const k = await sperreWennAufbewahrung(tx, a, id);
       if (k.anonym) throw new Problem(409, 'Bereits anonymisiert');
       await tx.update(candidate).set({
         geschlecht: '', nachname: 'Anonymisiert', vorname: '', zusatz: '', strasse: '', hausnr: '', hausnrZusatz: '', land: '', plz: '', ort: '', kanton: '', gemeindeNr: '',
@@ -252,7 +258,7 @@ export async function datenschutzRoutes(app: FastifyInstance) {
         .limit(5000);
       return rows.map((r) => ({
         id: String(r.id), am: r.am.toISOString(), visum: r.visum, aktion: r.aktion, bereich: BEREICH[r.tabelle] ?? r.tabelle, datensatzId: r.datensatzId, felder: r.felder,
-        datensatz: r.kNr ? `Kandidat ${r.kNr} ${r.kName}` : r.kunde ? `Kunde ${r.kunde}` : r.kontakt ? `Kontakt ${r.kontakt}` : r.datensatzId ? 'Gelöschter Datensatz' : '',
+        datensatz: r.kNr ? `Kandidat ${r.kNr} ${r.kName}` : r.kunde ? `Kunde ${r.kunde}` : r.kontakt ? `Kontakt ${r.kontakt}` : r.tabelle in BEREICH || r.tabelle.startsWith('candidate.') || r.tabelle.startsWith('customer.') ? 'Gelöschter Datensatz' : '',
       }));
     });
   });

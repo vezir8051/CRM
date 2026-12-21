@@ -8,15 +8,14 @@ import {
   type FreigabeErgebnis, type FreigabeHistoryZeile, type FreigabeZeile, type Honorarzeile, type Kalkulation, type MahnungZeile, type StatistikDef,
   type StatistikErgebnis, type StatistikSpalte,
 } from '@crm/shared';
+import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import { branch, candidate, customer, einsatz, fakturaposition, freigabe, lohnposition, mahnung, rapport } from '../db/schema';
-import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
+import { auditNew, ctxOf, heute, IdParam, need, Problem } from '../http';
 import { datumCh } from '../pdf';
 import { tabelleDocx, tabellePdf, tabelleXlsx } from '../export';
 import { nextNr, protokoll } from './stammdaten';
 
-type Auth = FastifyRequest['auth'];
-const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /* ---------- Datenfreigabe ---------- */
@@ -118,6 +117,9 @@ async function q<T>(tx: Tx, abfrage: SQL): Promise<T[]> {
 const zahl = (x: unknown) => (x === null || x === undefined ? null : Number(x));
 const datumSql = (spalte: SQL) => sql`to_char(${spalte}, 'DD.MM.YYYY')`;
 
+/** Einsatz läuft an einem Tag: wie in der Verleih-Liste (Kündigung geht dem voraussichtlichen Ende vor) */
+const laeuftAm = (tag: SQL) => sql`e.ab <= ${tag} AND coalesce(e.kuendigung_am, e.ende_voraussichtlich, 'infinity'::date) >= ${tag}`;
+
 const DEFS: Def[] = [
   {
     id: 'kandidatenliste', bereich: 'mitarbeiter', name: 'Kandidatenliste', beschreibung: 'Alle sichtbaren Kandidaten mit Wohnort und Filiale', zeitraum: false,
@@ -132,8 +134,7 @@ const DEFS: Def[] = [
     daten: async (tx, z) =>
       (await q<Record<string, string>>(tx, sql`SELECT e.nr, trim(c.nachname || ' ' || c.vorname) AS name, k.firma, e.einsatz_als, ${datumSql(sql`e.ab`)} AS von, ${datumSql(sql`e.ende_voraussichtlich`)} AS bis
         FROM einsatz e JOIN candidate c ON c.id = e.candidate_id JOIN customer k ON k.id = e.customer_id
-        WHERE e.ab <= ${z.bis}::date AND (e.ende_voraussichtlich IS NULL OR e.ende_voraussichtlich >= ${z.bis}::date)
-          AND (e.kuendigung_am IS NULL OR e.kuendigung_am >= ${z.bis}::date)
+        WHERE ${laeuftAm(sql`${z.bis}::date`)}
         ORDER BY c.nachname, c.vorname`)).map((r) => [zahl(r.nr), r.name!, r.firma!, r.einsatz_als!, r.von!, r.bis ?? '']),
   },
   {
@@ -141,7 +142,7 @@ const DEFS: Def[] = [
     spalten: [{ label: 'Nr.', art: 'zahl' }, { label: 'Name' }, { label: 'Bewilligung' }, { label: 'Gültig bis' }, { label: 'Im Einsatz' }],
     daten: async (tx, z) =>
       (await q<Record<string, string | boolean>>(tx, sql`SELECT c.nr, trim(c.nachname || ' ' || c.vorname) AS name, c.bewilligung, ${datumSql(sql`c.bewilligung_bis`)} AS bis,
-          EXISTS (SELECT 1 FROM einsatz e WHERE e.candidate_id = c.id AND e.ab <= current_date AND (e.ende_voraussichtlich IS NULL OR e.ende_voraussichtlich >= current_date)) AS im_einsatz
+          EXISTS (SELECT 1 FROM einsatz e WHERE e.candidate_id = c.id AND ${laeuftAm(sql`current_date`)}) AS im_einsatz
         FROM candidate c WHERE c.bewilligung_bis BETWEEN ${z.von}::date AND ${z.bis}::date ORDER BY c.bewilligung_bis`)).map((r) => [
         zahl(r.nr), r.name as string, r.bewilligung as string, r.bis as string, r.im_einsatz ? 'Ja' : 'Nein',
       ]),
@@ -305,22 +306,19 @@ export async function schritt6Routes(app: FastifyInstance) {
   });
 
   app.get('/api/statistik', async (req): Promise<StatistikDef[]> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const { bereich } = z.object({ bereich: z.enum(STATISTIK_BEREICHE) }).parse(req.query);
     return DEFS.filter((d) => d.bereich === bereich).map(defOeffentlich);
   });
 
   app.get('/api/statistik/:id', async (req): Promise<StatistikErgebnis> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const { id } = z.object({ id: z.string().max(40) }).parse(req.params);
     return auswerten(req, req.auth, id);
   });
 
   app.get('/api/statistik/:id/export', async (req, reply) => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const { id } = z.object({ id: z.string().max(40) }).parse(req.params);
     const { format } = z.object({ format: z.enum(EXPORT_FORMATE) }).parse(req.query);
     const a = req.auth;

@@ -51,8 +51,7 @@ function aktivitaetenWo(f: AktivitaetenFilter): SQL | undefined {
 }
 
 const lesen = (req: FastifyRequest) => {
-  need(req, 'kandidat.lesen');
-  need(req, 'kunde.lesen');
+  need(req, 'kandidat.lesen', 'kunde.lesen');
 };
 
 /** CSV für Excel: Semikolon, UTF-8 mit BOM. Werte, die mit = + - @ beginnen, werden entschärft (Formel-Injektion). */

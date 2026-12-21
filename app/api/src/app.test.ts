@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { type AktuelleSaetze, ahvEingabe, isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile, type DatenschutzEinstellungen, type LoeschZeile, type ProtokollZeile, KandidatFelder, LohnparameterFelder, LOHN_TEILE } from '@crm/shared';
+import { type AktuelleSaetze, type Einsatz, EinsatzFelder, ahvEingabe, isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile, type DatenschutzEinstellungen, type LoeschZeile, type ProtokollZeile, KandidatFelder, LohnparameterFelder, LOHN_TEILE } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -279,6 +279,11 @@ describe('Teil 2b: Unteransichten', () => {
     expect(ld.erfasstVisum).toBe('SME');
     const l2 = await send(sme, 'PATCH', `/api/lohndaten/${ld.id}`, { stand: ld.mutiertAm, felder: { anzahl: 10, betrag: null } });
     expect((l2.json() as Lohndaten).betrag).toBe(324);
+    // Nur die Anzahl ändert (so sendet es das Web): Betrag rechnet mit, solange er das Produkt war
+    const l3 = (await send(sme, 'PATCH', `/api/lohndaten/${ld.id}`, { stand: (l2.json() as Lohndaten).mutiertAm, felder: { anzahl: 20 } })).json() as Lohndaten;
+    expect(l3.betrag).toBe(648);
+    const l4 = (await send(sme, 'PATCH', `/api/lohndaten/${ld.id}`, { stand: l3.mutiertAm, felder: { betrag: 700 } })).json() as Lohndaten;
+    expect((await send(sme, 'PATCH', `/api/lohndaten/${ld.id}`, { stand: l4.mutiertAm, felder: { anzahl: 5 } })).json().betrag).toBe(700);
     expect((await send(sme, 'POST', `/api/kandidat/${id}/lohndaten`, { lohnart: 'x', lohnperiode: '2026-13' })).statusCode).toBe(400);
     expect((await send(sme, 'DELETE', `/api/lohndaten/${ld.id}`)).statusCode).toBe(200);
   });
@@ -564,6 +569,26 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
     expect((await saetze('Elektrobranche', 30, '2027-01-01')).mindestloehne.find((x) => x.stufe === stufe)!.wert).toBe(25.29);
   });
 
+  it('Prüfung: Filialen nach Recht, Namen im PDF, Einsatz ändern mit allen Formularfeldern', async () => {
+    const { winAnsi } = await import('./pdf');
+    expect(winAnsi('Kovačević Łukasz Şahin Žan «ä» €')).toBe('Kovacevic Lukasz Sahin Žan «ä» €');
+    expect(winAnsi('中')).toBe('?');
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    expect(((await get(vha, '/api/filialen')).json() as { name: string }[]).map((f) => f.name)).toEqual(['Zürich']);
+    const filialen = (await get(sme, '/api/filialen')).json() as { id: string; name: string }[];
+    expect(filialen.map((f) => f.name)).toEqual(['Bern', 'Zürich']);
+    const zeile = ((await get(vha, '/api/einsaetze')).json() as { id: string }[])[0]!;
+    const e = (await get(vha, `/api/einsatz/${zeile.id}`)).json() as Einsatz;
+    const bern = filialen.find((f) => f.name === 'Bern')!.id;
+    expect((await send(vha, 'PATCH', `/api/einsatz/${e.id}`, { stand: e.mutiertAm, felder: { branchId: bern } })).statusCode).toBe(400);
+    // Das Formular sendet alle Felder des Schemas, keine Anzeigefelder
+    const felder = Object.fromEntries(Object.keys(EinsatzFelder.shape).filter((k) => k !== 'kandidatId' && k !== 'kundeId').map((k) => [k, e[k as keyof Einsatz]]));
+    const ok = await send(vha, 'PATCH', `/api/einsatz/${e.id}`, { stand: e.mutiertAm, felder: { ...felder, meldenBei: 'Empfang Nord' } });
+    expect(ok.statusCode).toBe(200);
+    expect((ok.json() as Einsatz).meldenBei).toBe('Empfang Nord');
+  });
+
   it('Einsatz: erfassen mit Aktivität und Verträgen (PDF), Rapporte, Filiale, Löschen nur ohne Rapporte', async () => {
     const vha = (await login('vha@example.com')).cookie;
     const lbr = (await login('lbr@example.com')).cookie;
@@ -839,13 +864,24 @@ describe('Schritt 7: Datenschutz (Abschnitt 9)', () => {
     expect((await get(sme, `/api/kandidat/${frei[0]!.id}`)).statusCode).toBe(404);
     // Anonymisieren
     const anon = frei[1]!.id;
+    // Auch mit Bewerbung und Verlauf (Bemerkungen werden geleert)
+    await owner((c) => c.query("UPDATE candidate SET dsg_einwilligung = true, dsg_am = now(), dsg_visum = 'SME' WHERE id = $1", [anon]));
+    const offen = ((await get(sme, '/api/vakanzen')).json() as VakanzZeile[]).find((v) => v.status === 'Offen')!;
+    const bew = await send(sme, 'POST', '/api/bewerbungen', { kandidatId: anon, vakanzId: offen.id, datum: '2026-12-01', bemerkung: 'geheim' });
+    expect(bew.statusCode, bew.body).toBe(200);
+    // Aktiver Kandidat eines Benutzers: nach dem Löschen nicht mehr gemeldet
+    expect((await send(sme, 'PATCH', '/api/prefs', { aktiverKandidatId: frei[2]!.id })).statusCode).toBe(200);
+    expect(((await get(sme, '/api/me')).json() as Me).prefs.aktiverKandidatId).toBe(frei[2]!.id);
+    expect((await send(sme, 'DELETE', `/api/kandidat/${frei[2]!.id}`)).statusCode).toBe(200);
+    expect(((await get(sme, '/api/me')).json() as Me).prefs.aktiverKandidatId).toBeNull();
     expect((await send(sme, 'POST', `/api/kandidat/${anon}/anonymisieren`)).statusCode).toBe(200);
+    expect(await owner(async (c) => (await c.query("SELECT count(*)::int AS n FROM application_verlauf v JOIN application b ON b.id = v.application_id WHERE b.candidate_id = $1 AND v.bemerkung <> ''", [anon])).rows[0].n)).toBe(0);
     const a = (await get(sme, `/api/kandidat/${anon}`)).json() as Kandidat;
     expect(a.nachname).toBe('Anonymisiert');
     expect(a.vorname).toBe('');
     expect(a.anonymisiertAm).not.toBeNull();
     expect((await send(sme, 'POST', `/api/kandidat/${anon}/anonymisieren`)).statusCode).toBe(409);
-    expect(((await get(sme, '/api/datenschutz/faellig')).json() as LoeschZeile[]).length).toBe(5);
+    expect(((await get(sme, '/api/datenschutz/faellig')).json() as LoeschZeile[]).length).toBe(4);
     const reste = await owner(async (c) => (await c.query('SELECT (SELECT count(*) FROM activity WHERE candidate_id = $1)::int AS akt, (SELECT count(*) FROM candidate_teil WHERE candidate_id = $1)::int AS teile', [anon])).rows[0]);
     expect(reste).toEqual({ akt: 0, teile: 0 });
   });

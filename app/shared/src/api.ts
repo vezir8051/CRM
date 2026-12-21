@@ -13,7 +13,7 @@ export const LoginInput = z.strictObject({ email: z.string().trim().min(3).max(2
 export const Kriterien = z.strictObject({
   text: z.string().trim().max(100).default(''),
   ort: z.string().trim().max(100).default(''),
-  status: z.enum(['', 'aktiv', 'inaktiv']).default(''),
+  status: z.enum(['', 'aktiv', 'inaktiv', 'potenziell']).default(''),
   nurMeine: z.boolean().default(false),
 });
 export type Kriterien = z.infer<typeof Kriterien>;

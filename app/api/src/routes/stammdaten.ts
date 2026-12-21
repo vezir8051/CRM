@@ -9,7 +9,7 @@ import {
 import { authDb, withCtx, type Tx } from '../db/client';
 import { activity, appUser, auditLog, branch, candidate, candidateBeruf, candidateFoto, contact, counter, customer, membership, tenant } from '../db/schema';
 import type { Auth } from '../auth/session';
-import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
+import { auditNew, ctxOf, heute, IdParam, need, Problem } from '../http';
 import { entschluesseln, verschluesseln } from '../krypto';
 
 const FOTO_MAX = 2 * 1024 * 1024;
@@ -34,9 +34,12 @@ export function protokoll(tx: Tx, a: Auth, aktion: 'lesen' | 'erfassen' | 'aende
 export async function standardFrist(tx: Tx, tenantId: string): Promise<string | null> {
   const [t] = await tx.select({ m: tenant.loeschfristMonate }).from(tenant).where(eq(tenant.id, tenantId));
   if (!t?.m) return null;
-  const d = new Date();
-  d.setMonth(d.getMonth() + t.m);
-  return d.toISOString().slice(0, 10);
+  // Monatsende halten: 31.8. + 6 Monate = 28.2., nicht 3.3.
+  const [j, m, tag] = heute().split('-').map(Number) as [number, number, number];
+  const ziel = new Date(Date.UTC(j, m - 1 + t.m, 1));
+  const letzter = new Date(Date.UTC(ziel.getUTCFullYear(), ziel.getUTCMonth() + 1, 0)).getUTCDate();
+  ziel.setUTCDate(Math.min(tag, letzter));
+  return ziel.toISOString().slice(0, 10);
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -220,8 +223,8 @@ export async function stammdatenRoutes(app: FastifyInstance) {
     need(req, 'kandidat.schreiben');
     const { id } = IdParam.parse(req.params);
     await withCtx(ctxOf(req.auth), async (tx) => {
-      await tx.delete(candidateFoto).where(eq(candidateFoto.candidateId, id));
-      await protokoll(tx, req.auth, 'aendern', 'candidate', id, ['foto']);
+      const weg = await tx.delete(candidateFoto).where(eq(candidateFoto.candidateId, id)).returning({ id: candidateFoto.candidateId });
+      if (weg.length) await protokoll(tx, req.auth, 'aendern', 'candidate', id, ['foto']);
     });
     return { ok: true };
   });

@@ -24,7 +24,7 @@ export async function withCtx<T>(ctx: Ctx, fn: (tx: Tx) => Promise<T>): Promise<
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.branch_ids', $3, true), set_config('app.lohn', $4, true)", [
+    await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.branch_ids', $3, true), set_config('app.lohn', $4, true), set_config('TimeZone', 'Europe/Zurich', true)", [
       ctx.tenantId,
       ctx.userId,
       ctx.branchIds.length ? ctx.branchIds.join(',') : '*',

@@ -8,12 +8,11 @@ import {
 } from '@crm/shared';
 import { withCtx, type Tx } from '../db/client';
 import { branch, candidate, candidateBeruf, candidateTeil, contact, customer, customerTeil, kostenstelle, lohndaten } from '../db/schema';
-import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
+import { auditNew, ctxOf, IdParam, need, Problem, veraltet } from '../http';
 import { audit, datumNull, nextNr, protokoll } from './stammdaten';
 import { bankEntschluesseln, bankVerschluesseln } from '../krypto';
 
 const TeilParam = z.object({ art: z.enum(['kandidat', 'kunde']), id: z.uuid(), teil: z.string().max(40) });
-const veraltet = () => new Problem(409, 'Datensatz wurde inzwischen geändert', 'Bitte neu laden und die Änderung wiederholen.');
 const gleicherStand = (a: Date, stand: string) => a.toISOString() === new Date(stand).toISOString();
 
 function rechtePruefen(req: FastifyRequest, art: 'kandidat' | 'kunde', teil: string, schreiben: boolean) {
@@ -158,6 +157,7 @@ export async function teileRoutes(app: FastifyInstance) {
     const { stand, felder } = KontaktAendern.parse(req.body);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
+      await tx.select({ id: contact.id }).from(contact).where(eq(contact.id, id)).for('update');
       const alt = await ladeKontakt(tx, id);
       if (!gleicherStand(new Date(alt.mutiertAm), stand)) throw veraltet();
       await tx
@@ -233,10 +233,13 @@ export async function teileRoutes(app: FastifyInstance) {
     einheit: r.einheit as Lohndaten['einheit'], lohnperiode: r.lohnperiode, leistungsjahr: r.leistungsjahr, vertrag: r.vertrag, ...audit(r),
   });
   /** Betrag leer: Anzahl × Ansatz, auf Rappen gerundet (keine weiteren Regeln) */
-  const mitBetrag = <T extends { anzahl?: number | null; ansatz?: number | null; betrag?: number | null }>(f: T, alt?: { anzahl: number | null; ansatz: number | null }) => {
+  const mitBetrag = <T extends { anzahl?: number | null; ansatz?: number | null; betrag?: number | null }>(f: T, alt?: { anzahl: number | null; ansatz: number | null; betrag: number | null }) => {
     const anzahl = f.anzahl !== undefined ? f.anzahl : alt?.anzahl ?? null;
     const ansatz = f.ansatz !== undefined ? f.ansatz : alt?.ansatz ?? null;
-    if ((f.betrag === null || f.betrag === undefined) && anzahl !== null && ansatz !== null && ('betrag' in f || !alt)) return { ...f, betrag: Math.round(anzahl * ansatz * 100) / 100 };
+    const mal = (x: number, y: number) => Math.round(x * y * 100) / 100;
+    // Auch neu rechnen, wenn nur Anzahl oder Ansatz ändert und der Betrag bisher das Produkt war
+    const warProdukt = !!alt && !('betrag' in f) && alt.anzahl !== null && alt.ansatz !== null && alt.betrag === mal(alt.anzahl, alt.ansatz);
+    if ((f.betrag === null || f.betrag === undefined) && anzahl !== null && ansatz !== null && ('betrag' in f || !alt || warProdukt)) return { ...f, betrag: mal(anzahl, ansatz) };
     return f;
   };
   const ladeLohndaten = async (tx: Tx, id: string) => {

@@ -2,10 +2,10 @@
 import { strToU8, zipSync } from 'fflate';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { StatistikErgebnis } from '@crm/shared';
-import { chf } from './pdf';
+import { chf, winAnsi as pdfText } from './pdf';
 
-const winAnsi = (s: string) =>
-  s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D\u201E]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[^\x20-\x7E\xA0-\xFF\u20AC]/g, '?');
+// Tabellenzellen sind einzeilig
+const winAnsi = (s: string) => pdfText(s).replace(/\n/g, ' ');
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
 
 /** Zelle als Text, wie in der Ansicht */

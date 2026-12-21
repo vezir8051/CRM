@@ -1,18 +1,16 @@
 /* Schritt 4: Vakanzen, Bewerbungen (mit Verlauf), Suche (4.1), Berufsliste. Filiale über RLS, jeder Zugriff protokolliert. */
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, ilike, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   BewerbungenFilter, BewerbungInput, BewerbungStatusInput, EU_EWR, SPRACHNIVEAUS, SucheAnfrage, SUCHE_FUER, VakanzAendern, VakanzenFilter, VakanzFelder,
   type BewerbungZeile, type HistoryZeile, type ListEntry, type PlzZeile, type Vakanz, type VakanzBeruf, type VakanzZeile, type VerlaufZeile,
 } from '@crm/shared';
+import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import { activity, appUser, application, applicationVerlauf, candidate, candidateBeruf, contact, customer, kostenstelle, plzKoordinate, vacancy, vacancyBeruf } from '../db/schema';
-import { auditNew, ctxOf, IdParam, need, Problem } from '../http';
+import { auditNew, ctxOf, heute, IdParam, like, need, Problem, veraltet } from '../http';
 import { audit, history, nextNr, protokoll, pruefeBerater } from './stammdaten';
 
-type Auth = FastifyRequest['auth'];
-const like = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
-const veraltet = () => new Problem(409, 'Datensatz wurde inzwischen geändert', 'Bitte neu laden und die Änderung wiederholen.');
 
 /* ---------- Vakanz ---------- */
 
@@ -260,8 +258,7 @@ export async function vakanzenRoutes(app: FastifyInstance) {
       if (!v) throw new Problem(404, 'Vakanz nicht gefunden');
       const { id: _i, nr: _n, erfasstAm: _e, mutiertAm: _m, exportAm: _x, ...rest } = v;
       const nr = await nextNr(tx, a.tenantId, 'vakanz');
-      const heute = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
-      const [r] = await tx.insert(vacancy).values({ ...rest, nr, datum: heute, status: 'Offen', internetExport: false, isTest: false, ...auditNew(a) }).returning({ id: vacancy.id });
+      const [r] = await tx.insert(vacancy).values({ ...rest, nr, datum: heute(), status: 'Offen', internetExport: false, isTest: false, ...auditNew(a) }).returning({ id: vacancy.id });
       const berufe = await tx.select().from(vacancyBeruf).where(eq(vacancyBeruf.vacancyId, id));
       await berufeSpeichern(tx, a, r!.id, berufe.map((b) => ({ beruf: b.beruf, prio: b.prio as VakanzBeruf['prio'], temp: b.temp, th: b.th, fest: b.fest })));
       await protokoll(tx, a, 'erfassen', 'vacancy', r!.id, ['kopie']);
@@ -294,8 +291,7 @@ export async function vakanzenRoutes(app: FastifyInstance) {
   /* ---------- Bewerbung ---------- */
 
   app.get('/api/bewerbungen', async (req): Promise<BewerbungZeile[]> => {
-    need(req, 'kandidat.lesen');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.lesen', 'kunde.lesen');
     const f = BewerbungenFilter.parse(req.query);
     return withCtx(ctxOf(req.auth), (tx) =>
       bewerbungZeilen(
@@ -313,8 +309,7 @@ export async function vakanzenRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/bewerbungen', async (req): Promise<BewerbungZeile> => {
-    need(req, 'kandidat.schreiben');
-    need(req, 'kunde.lesen');
+    need(req, 'kandidat.schreiben', 'kunde.lesen');
     const f = BewerbungInput.parse(req.body);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {

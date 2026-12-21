@@ -127,6 +127,13 @@
       "when": 1797892530154,
       "tag": "0017_word_vorlagen",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797894114127,
+      "tag": "0018_pruefung_rechte",
+      "breakpoints": true
     }
   ]
 }

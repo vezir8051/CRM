@@ -242,6 +242,8 @@ export const activity = pgTable('activity', {
   candidateId: uuid('candidate_id').references(() => candidate.id, { onDelete: 'cascade' }),
   customerId: uuid('customer_id').references(() => customer.id, { onDelete: 'cascade' }),
   contactId: uuid('contact_id').references(() => contact.id, { onDelete: 'set null' }),
+  /** fortlaufende Nummer pro Mandant (Spalte «Nr.» bei To Do) */
+  nr: integer('nr').notNull(),
   /** Telefon, E-Mail, SMS, Sonstiges, Einsatz */
   art: text('art').notNull(),
   datum: timestamp('datum', { withTimezone: true }).notNull(),
@@ -251,7 +253,7 @@ export const activity = pgTable('activity', {
   faelligAm: timestamp('faellig_am', { withTimezone: true }),
   erledigt: b('erledigt'),
   ...audit,
-}, (t) => [index('activity_candidate_idx').on(t.candidateId, t.datum), index('activity_customer_idx').on(t.customerId, t.datum)]);
+}, (t) => [uniqueIndex('activity_nr_uq').on(t.tenantId, t.nr), index('activity_candidate_idx').on(t.candidateId, t.datum), index('activity_customer_idx').on(t.customerId, t.datum)]);
 
 /** Gespeicherte Suchen der linken Spalte (pro Benutzer) */
 export const savedSearch = pgTable('saved_search', {

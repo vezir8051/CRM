@@ -9,7 +9,8 @@ import { activity, appUser, branch, candidate, contact, customer, loginAttempt, 
 import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
 import { auditNew, ctxOf, IdParam, need, Problem } from './http';
-import { stammdatenRoutes } from './routes/stammdaten';
+import { nextNr, stammdatenRoutes } from './routes/stammdaten';
+import { startRoutes } from './routes/start';
 import { teileRoutes } from './routes/teile';
 
 declare module 'fastify' {
@@ -232,9 +233,10 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
         const [ct] = await tx.select({ cid: contact.customerId }).from(contact).where(eq(contact.id, input.contactId));
         if (!ct || ct.cid !== input.customerId) throw new Problem(400, 'Kontakt gehört nicht zu diesem Kunden');
       }
+      const nr = await nextNr(tx, a.tenantId, 'aktivitaet');
       const [r] = await tx
         .insert(activity)
-        .values({ tenantId: a.tenantId, branchId: (c ?? k)!.b, ...input, datum: new Date(input.datum), faelligAm: input.faelligAm ? new Date(input.faelligAm) : null, ...auditNew(a) })
+        .values({ tenantId: a.tenantId, branchId: (c ?? k)!.b, nr, ...input, datum: new Date(input.datum), faelligAm: input.faelligAm ? new Date(input.faelligAm) : null, ...auditNew(a) })
         .returning({ id: activity.id });
       return r;
     });
@@ -242,6 +244,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
 
   await stammdatenRoutes(app);
   await teileRoutes(app);
+  await startRoutes(app);
 
   return app;
 }

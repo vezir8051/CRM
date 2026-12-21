@@ -25,7 +25,7 @@ export async function nextNr(tx: Tx, tenantId: string, art: string) {
 }
 
 /** Protokoll (nur Feldnamen, keine Werte) */
-export function protokoll(tx: Tx, a: Auth, aktion: 'lesen' | 'erfassen' | 'aendern' | 'loeschen', tabelle: string, datensatzId: string, felder: string[] = []) {
+export function protokoll(tx: Tx, a: Auth, aktion: 'lesen' | 'erfassen' | 'aendern' | 'loeschen' | 'exportieren', tabelle: string, datensatzId: string, felder: string[] = []) {
   return tx.insert(auditLog).values({ tenantId: a.tenantId, userId: a.userId, visum: a.visum, aktion, tabelle, datensatzId, felder });
 }
 

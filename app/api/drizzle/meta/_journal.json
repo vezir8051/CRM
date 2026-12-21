@@ -57,6 +57,13 @@
       "when": 1797861128980,
       "tag": "0007_teil2b_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797861863395,
+      "tag": "0008_schritt3_aktivitaet_nr",
+      "breakpoints": true
     }
   ]
 }

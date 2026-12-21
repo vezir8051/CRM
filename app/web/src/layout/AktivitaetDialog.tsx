@@ -1,6 +1,6 @@
 /* Neue Aktivität zum aktiven Kandidaten und/oder Kunden */
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AKTIVITAETS_ARTEN, type Kopf } from '@crm/shared';
 import { api } from '@/lib/api';
 import { useMe } from '@/lib/session';
@@ -34,13 +34,20 @@ export function AktivitaetDialog({ open, onClose }: { open: boolean; onClose: ()
 
   const candidateId = mitKand && kand.data ? kid : null;
   const customerId = mitKunde && kunde.data ? cid : null;
+  const qc = useQueryClient();
   const save = useMutation({
     mutationFn: () =>
       api('/aktivitaet', {
         method: 'POST',
         body: { art, datum: new Date(datum).toISOString(), kurzinfo, text, candidateId, customerId, contactId: customerId && kontakt ? kontakt : null },
       }),
-    onSuccess: () => setOk(true),
+    onSuccess: () => {
+      setOk(true);
+      // Startseite und History neu laden
+      void qc.invalidateQueries({ queryKey: ['start'] });
+      if (candidateId) void qc.invalidateQueries({ queryKey: ['kandidat', candidateId] });
+      if (customerId) void qc.invalidateQueries({ queryKey: ['kunde', customerId] });
+    },
   });
 
   return (

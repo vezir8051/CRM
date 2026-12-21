@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me } from '@crm/shared';
+import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -305,5 +305,66 @@ describe('Teil 2b: Unteransichten', () => {
     expect(ks2.adresse).toBe('Testweg 2');
     expect(((await get(vha, `/api/kunde/${id}/kostenstellen`)).json() as Kostenstelle[]).some((x) => x.id === ks.id)).toBe(true);
     expect((await send(vha, 'DELETE', `/api/kostenstelle/${ks.id}`)).statusCode).toBe(200);
+  });
+});
+
+describe('Schritt 3: Startseite', () => {
+  const post = (cookie: string, payload: object) => app.inject({ method: 'POST', url: '/api/aktivitaet', headers: { ...H, cookie }, payload });
+  const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
+  const tag = (iso: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date(iso));
+
+  it('Daily News: nur heute, nur eigene Filiale; neue Aktivität erhält die nächste Nr.', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const lbr = (await login('lbr@example.com')).cookie;
+    const kunden = (await get(vha, '/api/liste/kunden')).json() as ListEntry[];
+    const vorher = (await get(vha, '/api/start/aktivitaeten?typ=kunden')).json() as StartZeile[];
+    const r = await post(vha, { art: 'Telefon', datum: new Date().toISOString(), kurzinfo: 'Testeintrag Startseite', customerId: kunden[0]!.id });
+    expect(r.statusCode).toBe(200);
+    const news = (await get(vha, '/api/start/news')).json() as StartZeile[];
+    expect(news.length).toBeGreaterThan(0);
+    for (const z of news) expect(z.faelligAm ? tag(z.faelligAm) : tag(z.datum)).toBe(heute());
+    const neu = news.find((z) => z.id === r.json().id)!;
+    expect(neu.nr).toBeGreaterThan(Math.max(...vorher.map((z) => z.nr)));
+    expect(neu.kunde?.id).toBe(kunden[0]!.id);
+    expect(((await get(lbr, '/api/start/news')).json() as StartZeile[]).some((z) => z.id === neu.id)).toBe(false);
+  });
+
+  it('Aktivitäten: Umschalter, Filter, Excel-Export mit Protokoll und ohne Formel-Injektion', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const kand = (await get(vha, '/api/start/aktivitaeten?typ=kandidaten')).json() as StartZeile[];
+    expect(kand.length).toBeGreaterThan(0);
+    expect(kand.every((z) => z.kandidat && !z.faelligAm && z.visum === 'VHA')).toBe(true);
+    const tel = (await get(vha, '/api/start/aktivitaeten?typ=kunden&art=Telefon')).json() as StartZeile[];
+    expect(tel.every((z) => z.kunde && z.art === 'Telefon')).toBe(true);
+    expect(((await get(vha, '/api/start/aktivitaeten?von=2099-01-01')).json() as StartZeile[]).length).toBe(0);
+    expect((await get(vha, '/api/start/aktivitaeten?von=gestern')).statusCode).toBe(400);
+    expect((await get(vha, '/api/start/aktivitaeten?typ=alle')).statusCode).toBe(400);
+
+    const kunden = (await get(vha, '/api/liste/kunden')).json() as ListEntry[];
+    await post(vha, { art: 'E-Mail', datum: new Date().toISOString(), kurzinfo: '=HYPERLINK("http://x")', customerId: kunden[1]!.id });
+    const ex = await get(vha, '/api/start/aktivitaeten.csv?typ=kunden');
+    expect(ex.statusCode).toBe(200);
+    expect(ex.headers['content-type']).toContain('text/csv');
+    expect(ex.body.startsWith('\uFEFFNr.;Datum;Name;Kontakt;Aktivität;Kurzinfo;Visum')).toBe(true);
+    expect(ex.body).toContain(`"'=HYPERLINK(""http://x"")"`);
+    const db = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await db.connect();
+    const p = await db.query("SELECT felder FROM audit_log WHERE aktion = 'exportieren' AND visum = 'VHA' ORDER BY am DESC LIMIT 1");
+    await db.end();
+    expect(p.rows[0].felder[0]).toBe('typ:kunden');
+  });
+
+  it('To Do: meine und Filiale, offene zuerst', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    const meine = (await get(vha, '/api/start/todo?ansicht=meine')).json() as StartZeile[];
+    expect(meine.length).toBeGreaterThan(0);
+    expect(meine.every((z) => z.faelligAm && z.visum === 'VHA')).toBe(true);
+    const ersteErledigt = meine.findIndex((z) => z.erledigt);
+    if (ersteErledigt >= 0) expect(meine.slice(ersteErledigt).every((z) => z.erledigt)).toBe(true);
+    expect(((await get(sme, '/api/start/todo?ansicht=meine')).json() as StartZeile[]).length).toBe(0);
+    const filiale = (await get(sme, '/api/start/todo?ansicht=filiale')).json() as StartZeile[];
+    expect(new Set(filiale.map((z) => z.visum))).toEqual(new Set(['VHA', 'LBR']));
+    expect(filiale.some((z) => z.kandidat && z.kunde)).toBe(true);
   });
 });

@@ -119,21 +119,34 @@ const kontakte = custs.flatMap((c, i) =>
 );
 await db.insert(s.contact).values(kontakte);
 
-await db.insert(s.activity).values([
+const HEUTE = new Date();
+HEUTE.setHours(10, 0, 0, 0);
+const vis = (b: string) => (b === zh!.id ? 'VHA' : 'LBR');
+const aktivitaeten = [
   ...cands.slice(0, 20).map((c, i) => ({
-    tenantId, branchId: c.branchId, candidateId: c.id, art: pick(['Telefon', 'E-Mail', 'Sonstiges'] as const), datum: new Date(Date.now() - i * 3600000 * 7),
-    kurzinfo: 'Testeintrag: Verfügbarkeit besprochen', ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
+    branchId: c.branchId, candidateId: c.id, art: pick(['Telefon', 'E-Mail', 'Sonstiges'] as const), datum: new Date(Date.now() - i * 3600000 * 7),
+    kurzinfo: 'Testeintrag: Verfügbarkeit besprochen', ...auditBy(vis(c.branchId), 0),
   })),
   ...cands.slice(0, 8).map((c, i) => ({
-    tenantId, branchId: c.branchId, candidateId: c.id, art: 'Sonstiges', datum: new Date(Date.now() - i * 86400000),
-    kurzinfo: 'Testeintrag: Zeugnisse nachfordern', faelligAm: new Date(Date.now() + (i - 2) * 86400000), erledigt: i % 4 === 3,
-    ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
+    branchId: c.branchId, candidateId: c.id, art: 'Sonstiges', datum: new Date(Date.now() - i * 86400000),
+    kurzinfo: 'Testeintrag: Zeugnisse nachfordern', faelligAm: new Date(HEUTE.getTime() + (i - 2) * 86400000), erledigt: i % 4 === 3,
+    ...auditBy(vis(c.branchId), 0),
   })),
   ...custs.slice(0, 12).map((c, i) => ({
-    tenantId, branchId: c.branchId, customerId: c.id, art: pick(['Telefon', 'E-Mail'] as const), datum: new Date(Date.now() - i * 3600000 * 11),
-    kurzinfo: 'Testeintrag: Bedarf für nächsten Monat', ...auditBy(c.branchId === zh!.id ? 'VHA' : 'LBR', 0),
+    branchId: c.branchId, customerId: c.id, art: pick(['Telefon', 'E-Mail'] as const), datum: new Date(Date.now() - i * 3600000 * 11),
+    kurzinfo: 'Testeintrag: Bedarf für nächsten Monat', ...auditBy(vis(c.branchId), 0),
   })),
-]);
+  // Kandidat und Kunde zusammen (gleiche Filiale), teils als To Do
+  ...custs.slice(0, 6).flatMap((k, i) => {
+    const c = cands.find((x, n) => n >= 20 + i * 3 && x.branchId === k.branchId);
+    return c ? [{
+      branchId: k.branchId, candidateId: c.id, customerId: k.id, art: i % 2 ? 'Telefon' : 'Einsatz', datum: new Date(Date.now() - i * 3600000 * 5),
+      kurzinfo: i % 2 ? 'Testeintrag: Rückmeldung Vorstellung' : 'Testeintrag: Einsatz besprochen',
+      ...(i < 3 ? { faelligAm: new Date(HEUTE.getTime() + i * 86400000) } : {}), ...auditBy(vis(k.branchId), 0),
+    }] : [];
+  }),
+];
+await db.insert(s.activity).values(aktivitaeten.map((a, i) => ({ tenantId, nr: i + 1, ...a })));
 
 // Teil 2b: einige Unteransichten mit Testinhalten (keine Lohn- und Bankdaten)
 await db.insert(s.candidateTeil).values(
@@ -148,6 +161,7 @@ await db.insert(s.counter).values([
   { tenantId, art: 'kandidat', wert: 7000 + kandidaten.length },
   { tenantId, art: 'kunde', wert: 70000100 + firmen.length },
   { tenantId, art: 'kontakt', wert: kontaktNr - 1 },
+  { tenantId, art: 'aktivitaet', wert: aktivitaeten.length },
 ]);
 
 console.log(`Testdaten: ${kandidaten.length} Kandidaten, ${firmen.length} Kunden, ${kontakte.length} Kontakte, 4 Benutzer (vha, lbr, sme, adm @example.com)`);

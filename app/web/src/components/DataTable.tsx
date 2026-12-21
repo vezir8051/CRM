@@ -69,7 +69,7 @@ export function DataTable<R extends { id: string }>({ titel, zeilen, spalten, ak
         />
         <div className="ml-auto flex items-center gap-1 text-[12px] text-muted">
           <label className="flex items-center gap-1">
-            <span className="sr-only sm:not-sr-only">Pro Seite</span>
+            <span className="sr-only whitespace-nowrap sm:not-sr-only">Pro Seite</span>
             <select
               aria-label="Einträge pro Seite"
               className="input h-7 w-auto"

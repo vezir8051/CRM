@@ -1,0 +1,21 @@
+# Live-Demo: Zusatz zu docker-compose.yml, gestartet über live.cmd. Der Code wird aus diesem Ordner gelesen.
+services:
+  app:
+    build: !override { context: ., target: live }
+    image: rapport-crm:live
+    environment: { LIVE: "1", VITE_NOTIZEN: "1" }
+    volumes:
+      - ./web/src:/app/web/src:ro
+      - ./web/index.html:/app/web/index.html:ro
+      - ./shared/src:/app/shared/src:ro
+      - ./api/src:/app/api/src:ro
+      - ./api/drizzle:/app/api/drizzle:ro
+    ports: !override ["127.0.0.1:8080:5180"]
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -a; . /s/demo.env; set +a
+        export DATABASE_URL_OWNER="postgres://crm_owner:$$PG_OWNER_PW@db:5432/crm"
+        export DATABASE_URL="postgres://crm_app:$$PG_APP_PW@db:5432/crm"
+        exec sh docker-start.sh live

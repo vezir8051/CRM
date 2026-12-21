@@ -3,7 +3,7 @@
 # Migration: docker run ... rapport-crm migrate      (mit DATABASE_URL_OWNER, vor jedem Start einer neuen Version)
 # Secrets (DATABASE_URL, DATABASE_URL_OWNER, SESSION_SECRET, DATA_KEY) kommen aus dem Secret-Speicher des Anbieters.
 
-FROM node:22-slim AS build
+FROM node:22-slim AS quellen
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY shared/package.json shared/
@@ -15,6 +15,15 @@ RUN --mount=type=secret,id=npm_ca,required=false \
 COPY tsconfig.base.json ./
 COPY shared shared
 COPY web web
+
+# Live-Demo (docker-compose.live.yml): Quellcode kommt vom Computer, Änderungen sind nach einem Refresh da
+FROM quellen AS live
+COPY api api
+COPY docker-start.sh ./
+RUN sed -i 's/\r$//' docker-start.sh
+ENTRYPOINT ["sh", "docker-start.sh"]
+
+FROM quellen AS build
 # Demo: --build-arg VITE_NOTIZEN=1 baut die Test-Notizen (Pins) ein. In Produktion leer lassen.
 ARG VITE_NOTIZEN=
 RUN VITE_NOTIZEN=$VITE_NOTIZEN npm run build -w web && npm prune --omit=dev

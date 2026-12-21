@@ -19,6 +19,10 @@ Alle Daten sind erfundene Testdaten und als Test markiert.
 Nur erfundene Testdaten. Passwörter und Schlüssel werden beim ersten Start zufällig erzeugt und bleiben im
 Docker-Volume. Ein Neustart setzt die Testdaten zurück. Beenden: `docker compose down` (mit `-v` alles löschen).
 
+**Live-Demo (Windows):** `live.cmd` doppelklicken. Startet die Demo und holt neue Korrekturen alle 15 Sekunden von GitHub.
+Danach genügt ein Neuladen der Seite; angefangene Eingaben bleiben bis dahin stehen. Testdaten bleiben über Neustarts erhalten.
+Braucht Docker Desktop (offen) und Git. Teile: `live.ps1`, `docker-compose.live.yml`, Ziel `live` im `Dockerfile`.
+
 **Test-Notizen:** In der Demo unten rechts «Pin setzen» (oder Alt+N), Stelle anklicken, Notiz schreiben. «Notizen» →
 «Alle kopieren» gibt alles als Text. Die Notizen liegen nur im Browser. Produktion baut ohne `VITE_NOTIZEN`, dann ist der Code nicht enthalten.
 

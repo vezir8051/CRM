@@ -15,6 +15,12 @@ if (!pw || pw.length < 10) throw new Error('SEED_PASSWORD (mind. 10 Zeichen) feh
 const pool = new pg.Pool({ connectionString: url });
 const db = drizzle(pool, { schema: s });
 
+// Live-Demo: vorhandene Testdaten behalten
+if (process.env.SEED_NUR_LEER === 'ja' && (await pool.query('SELECT 1 FROM tenant LIMIT 1')).rowCount) {
+  console.log('Testdaten sind schon da');
+  process.exit(0);
+}
+
 // Deterministischer Zufall, damit die Testdaten bei jedem Lauf gleich sind
 let seed = 42;
 const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);

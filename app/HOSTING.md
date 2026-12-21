@@ -38,27 +38,32 @@ Infomaniak: Seiten widersprechen sich, ob verwaltetes PostgreSQL schon verfügba
 Je einen halben Tag Prototyp mit Testdaten (Abschnitt 4). Wer die Checkliste besteht und das bessere Angebot hat, gewinnt.
 Die App bleibt anbieterneutral (Container + PostgreSQL), ein Wechsel ist später möglich.
 
-## 3. Was die App vor dem ersten Deploy braucht
+## 3. Vorbereitung der App (Phase 1, erledigt 21.12.2026)
 
-Heute läuft alles nur lokal. Diese Punkte fehlen noch (kleiner Umbau, kein neues Feature):
+| Punkt | Stand |
+|---|---|
+| Ein Container für Web und API (`Dockerfile`, `docker-start.sh`) | erledigt; API liefert `web/dist` aus, gleiche Adresse |
+| Konfiguration über Umgebung (`HOST`, `PORT`, `WEB_DIST`, `NODE_ENV`) | erledigt; in Produktion Cookie mit `Secure`, HSTS |
+| Sicherheits-Header (nosniff, DENY, Referrer, `no-store` für /api) | erledigt |
+| Seed gesperrt in Produktion (nur Staging mit `SEED_ERLAUBT=ja`) | erledigt, getestet |
+| Migration als eigener Befehl (`migrate`, mit `DATABASE_URL_OWNER`) | erledigt |
+| Fehler-Logs ohne DB-Detailwerte (nur Stack) | erledigt; Request-Logs sind aus |
+| Health-Check `/api/health` im Container | erledigt |
+| Laufzeit | `tsx` bleibt (übersetzt TypeScript beim Start); Umbau auf vorkompiliertes JS erst bei Bedarf |
+| `trustProxy` | nicht nötig: Login-Sperre zählt pro E-Mail, nicht pro IP |
+| Image-Grösse ca. 520 MB | ok für den Start; verkleinern optional |
+| Secrets im Secret-Speicher des Anbieters | offen (Phase 3/4) |
+| `DATA_KEY` offline an zwei Orten sichern | offen, vor echten Daten |
+| Dokumente in der Datenbank (bytea) | für den Start ok |
 
-1. **Ein Container für Web und API:** API liefert die gebauten Web-Dateien selbst aus (gleiche Adresse, das
-   Cookie `sameSite=strict` und der CSRF-Header bleiben gültig). `Dockerfile` mit Build und `node` statt `tsx`.
-2. **Konfiguration über Umgebung:** `HOST`/`PORT`, `secureCookie=true` in Produktion, `trustProxy` für die
-   richtige IP bei der Login-Sperre.
-3. **Seed sperren:** `db:seed` bricht in Produktion ab (Seed löscht Daten und legt Testpersonen an).
-4. **Migration als eigener Schritt** mit `crm_owner` vor dem Start; die App selbst nur mit `crm_app`.
-5. **Secrets** (`DATABASE_URL*`, `SESSION_SECRET`, `DATA_KEY`) im Secret-Speicher des Anbieters, nie im Repo.
-6. **Schlüssel sichern:** `DATA_KEY` zusätzlich offline an zwei Orten (z. B. Passwort-Manager der Firma +
-   versiegelter Umschlag). Ohne Schlüssel sind AHV-Nr. und IBAN verloren, auch im Backup.
-7. **Logs ohne Personendaten** prüfen (Fastify loggt URLs; keine Namen in URLs).
-8. **Dokumente** liegen heute in der Datenbank (bytea). Für den Start ok; Objektspeicher erst bei Bedarf.
+Geprüft: Build, Migration in leere DB, Seed-Sperre, Seed mit Erlaubnis, Server mit Web-App,
+Browser-Test Schritt 7 gegen den Container (17/17), API-Tests 38/38, `npm audit --omit=dev` ohne Befund.
 
 ## 4. Ablauf
 
 | Phase | Inhalt | Ergebnis |
 |---|---|---|
-| 1 | App vorbereiten (Abschnitt 3), lokal mit Docker testen | Container läuft lokal |
+| 1 | App vorbereiten (Abschnitt 3), lokal mit Docker testen | erledigt |
 | 2 | Offerten und DPA von A und B einholen, Unterauftragsbearbeiter lesen | Vertragslage klar |
 | 3 | Prototyp je Anbieter: Staging mit **nur Testdaten**, Checkliste unten | Entscheid E-1 |
 | 4 | Produktion einrichten: Domain, TLS, Backups, Monitoring, Restore-Test | Betriebsbereit |

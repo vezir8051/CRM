@@ -39,7 +39,8 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
       return reply.status(400).type('application/problem+json').send({ status: 400, title: 'Ungültige Eingabe', detail: err.issues.map((i) => i.message).join('; ') });
     }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
-    if (status >= 500) console.error(err);
+    // Nur Stack loggen: DB-Fehler enthalten in 'detail' sonst Feldwerte (Personendaten)
+    if (status >= 500) console.error((err as Error).stack ?? String(err));
     return reply.status(status).type('application/problem+json').send({ status, title: status >= 500 ? 'Interner Fehler' : (err as Error).message });
   });
 

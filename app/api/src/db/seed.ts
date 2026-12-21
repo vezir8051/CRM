@@ -4,6 +4,9 @@ import pg from 'pg';
 import { hashPassword } from '../auth/password';
 import * as s from './schema';
 
+// Seed leert alle Tabellen und legt erfundene Personen an. Mit NODE_ENV=production nur, wenn SEED_ERLAUBT=ja (nur Staging).
+if (process.env.NODE_ENV === 'production' && process.env.SEED_ERLAUBT !== 'ja') throw new Error('Seed ist in Produktion gesperrt (nur Staging mit SEED_ERLAUBT=ja).');
+
 const url = process.env.DATABASE_URL_OWNER;
 const pw = process.env.SEED_PASSWORD;
 if (!url) throw new Error('DATABASE_URL_OWNER fehlt (.env)');

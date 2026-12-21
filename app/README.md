@@ -24,6 +24,18 @@ Alle Daten sind erfundene Testdaten und als Test markiert.
 Testbenutzer (Passwort = `SEED_PASSWORD`): `vha@example.com` (Berater Zürich), `lbr@example.com` (Berater Bern),
 `sme@example.com` (Backoffice, alle Filialen), `adm@example.com` (Admin).
 
+## Container (Staging/Produktion)
+
+```sh
+docker build -t rapport-crm .
+docker run --rm --env-file prod.env rapport-crm migrate   # vor jedem Start einer neuen Version
+docker run -d -p 3001:3001 --env-file prod.env rapport-crm  # API + Web-App auf Port 3001
+```
+
+`prod.env` braucht `DATABASE_URL`, `DATABASE_URL_OWNER`, `SESSION_SECRET`, `DATA_KEY` (beim Anbieter als Secret, nie im Repo).
+Testdaten nur in Staging: `docker run --rm --env-file staging.env -e SEED_ERLAUBT=ja rapport-crm seed`.
+Hinter einem Firmen-Proxy: `docker build --secret id=npm_ca,src=ca.crt …`. Plan und Anbieterwahl: `HOSTING.md`.
+
 ## Sicherheit
 
 - Mandant und Filiale über Row Level Security (`app.tenant_id`, `app.branch_ids` pro Transaktion)

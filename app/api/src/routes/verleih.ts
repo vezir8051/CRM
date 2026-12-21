@@ -392,7 +392,7 @@ export async function verleihRoutes(app: FastifyInstance) {
     const { id } = IdParam.parse(req.params);
     return withCtx(ctxOf(req.auth), async (tx) => {
       const rows = await tx.select().from(rapport).where(eq(rapport.einsatzId, id)).orderBy(desc(rapport.datum));
-      return rows.map((r) => ({ id: r.id, datum: r.datum, kommission: r.kommission, stundenMa: r.stundenMa, stundenKu: r.stundenKu, ...audit(r) }));
+      return rows.map((r) => ({ id: r.id, datum: r.datum, kommission: r.kommission, stundenMa: r.stundenMa, stundenKu: r.stundenKu, freigegeben: !!r.freigabeId, ...audit(r) }));
     });
   });
 
@@ -418,8 +418,10 @@ export async function verleihRoutes(app: FastifyInstance) {
     const { id } = IdParam.parse(req.params);
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
-      const r = await tx.delete(rapport).where(eq(rapport.id, id)).returning({ id: rapport.id });
-      if (!r.length) throw new Problem(404, 'Rapport nicht gefunden');
+      const [vorher] = await tx.select({ freigabeId: rapport.freigabeId }).from(rapport).where(eq(rapport.id, id));
+      if (!vorher) throw new Problem(404, 'Rapport nicht gefunden');
+      if (vorher.freigabeId) throw new Problem(409, 'Rapport ist freigegeben', 'Freigegebene Rapporte sind an Lohn und Faktura übergeben und können nicht gelöscht werden.');
+      await tx.delete(rapport).where(eq(rapport.id, id));
       await protokoll(tx, a, 'loeschen', 'rapport', id);
       return { ok: true };
     });

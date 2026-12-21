@@ -564,7 +564,7 @@ function EinsatzDetail({ id, darf }: { id: string; darf: boolean }) {
           startSort={{ key: 'datum', ab: true }}
           leer="Keine Rapporte"
           aktionen={(x) => (
-            <IconButton label={`Rapport ${fmtDatum(x.datum)} löschen`} disabled={!darf} onClick={() => window.confirm('Rapport löschen?') && loeschen.mutate(x.id)}>
+            <IconButton label={`Rapport ${fmtDatum(x.datum)} löschen`} title={x.freigegeben ? 'Freigegeben an Lohn und Faktura' : undefined} disabled={!darf || x.freigegeben} onClick={() => window.confirm('Rapport löschen?') && loeschen.mutate(x.id)}>
               <Trash2 size={15} />
             </IconButton>
           )}

@@ -33,7 +33,7 @@ const iso = (dt: Date) => dt.toISOString().slice(0, 10);
 const tel = (i: number) => `000 000 ${String(10 + (i % 90)).padStart(2, '0')} ${String(i % 100).padStart(2, '0')}`;
 const mail = (v: string, n: string) => `${v}.${n}`.toLowerCase().normalize('NFD').replace(/[^a-z.]/g, '') + '@example.com';
 
-await pool.query('TRUNCATE dokument, vorlage, rapport, vorschuss, festvermittlung, einsatz, regelwert, application_verlauf, application, vacancy_beruf, vacancy, tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log, candidate_teil, customer_teil, kostenstelle, lohndaten CASCADE');
+await pool.query('TRUNCATE mahnung, faktura, fakturaposition, lohnposition, freigabe, dokument, vorlage, rapport, vorschuss, festvermittlung, einsatz, regelwert, application_verlauf, application, vacancy_beruf, vacancy, tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log, candidate_teil, customer_teil, kostenstelle, lohndaten CASCADE');
 
 const [t] = await db.insert(s.tenant).values({ name: 'Muster Personal AG (Test)', hotline: '000 000 00 00', supportMail: 'support@example.com', isTest: true }).returning();
 const tenantId = t!.id;
@@ -281,6 +281,34 @@ await db.insert(s.vorschuss).values(einsatzDaten.slice(0, 3).map((e, i) => ({
   auszahlung: 300 + i * 100, art: i === 2 ? 'Spesenvorschuss' : 'Lohnvorschuss', spesen: i === 2 ? 80 : null, bank: i !== 1, bemerkung: 'Testeintrag', ...auditBy('SME', i * 4),
 })));
 
+// Mahnwesen: erfundene Test-Fakturen (älter, offen) und Mahnaktionen dazu
+const tageZurueck = (n: number) => iso(new Date(Date.now() - n * 86400000));
+const fakDaten = Array.from({ length: 12 }, (_x, i) => {
+  const c = custs[i % 6]!;
+  const alter = 40 + i * 17;
+  return {
+    tenantId, branchId: c.branchId, nr: 60001 + i, customerId: c.id, datum: tageZurueck(alter), faelligAm: tageZurueck(alter - 30),
+    betrag: Math.round((1850.4 + i * 733.15) * 100) / 100, status: i % 4 === 3 ? 'bezahlt' : 'offen', isTest: true, ...auditBy('SME', alter),
+  };
+});
+const faks = await db.insert(s.faktura).values(fakDaten).returning();
+const offene = faks.filter((f) => f.status === 'offen');
+const mahnDaten = offene.flatMap((f, i) => {
+  const ueberfaellig = Math.round((Date.now() - new Date(f.faelligAm).getTime()) / 86400000);
+  const stufen = Math.min(3, Math.max(1, Math.floor(ueberfaellig / 30)));
+  return Array.from({ length: stufen }, (_y, st) => {
+    const tage = Math.max(1, ueberfaellig - 10 - st * 30);
+    const post = (i + st) % 2 === 0;
+    return {
+      tenantId, branchId: f.branchId, customerId: f.customerId, datum: tageZurueck(tage), stufe: st + 1, versandart: post ? 'Post' : 'E-Mail',
+      empfaenger: post ? 'Buchhaltung, Fakturaadresse (Test)' : 'buchhaltung@example.com',
+      fakturen: [{ id: f.id, nr: f.nr, datum: f.datum, faelligAm: f.faelligAm, offen: f.betrag }],
+      details: `Testeintrag: ${st + 1}. Mahnung, Zahlungsfrist 10 Tage.${st === 2 ? ' Letzte Mahnung vor Inkasso.' : ''}`, isTest: true, ...auditBy('SME', tage),
+    };
+  });
+});
+await db.insert(s.mahnung).values(mahnDaten);
+
 await db.insert(s.counter).values([
   { tenantId, art: 'vakanz', wert: 5000 + vaks.length },
   { tenantId, art: 'bewerbung', wert: bewNr - 1 },
@@ -291,6 +319,8 @@ await db.insert(s.counter).values([
   { tenantId, art: 'einsatz', wert: 9000 + einsatzDaten.length },
   { tenantId, art: 'festvermittlung', wert: 3000 + festDaten.length },
   { tenantId, art: 'vorschuss', wert: 3 },
+  { tenantId, art: 'faktura', wert: 60000 + fakDaten.length },
+  { tenantId, art: 'freigabe', wert: 0 },
 ]);
 
 console.log(`Testdaten: ${kandidaten.length} Kandidaten, ${firmen.length} Kunden, ${kontakte.length} Kontakte, 4 Benutzer (vha, lbr, sme, adm @example.com)`);

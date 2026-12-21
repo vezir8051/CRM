@@ -479,8 +479,10 @@ export const rapport = pgTable('rapport', {
   kommission: t('kommission'),
   stundenMa: numeric('stunden_ma', { precision: 6, scale: 2, mode: 'number' }).notNull(),
   stundenKu: numeric('stunden_ku', { precision: 6, scale: 2, mode: 'number' }).notNull(),
+  /** gesetzt = an Lohn und Faktura freigegeben (danach nicht mehr änderbar) */
+  freigabeId: uuid('freigabe_id').references((): AnyPgColumn => freigabe.id),
   ...audit,
-}, (t) => [index('rapport_einsatz_idx').on(t.einsatzId, t.datum)]);
+}, (t) => [index('rapport_einsatz_idx').on(t.einsatzId, t.datum), index('rapport_freigabe_idx').on(t.freigabeId)]);
 
 /** Vorschuss (Lohn, nur Backoffice) */
 export const vorschuss = pgTable('vorschuss', {
@@ -559,3 +561,87 @@ export const dokument = pgTable('dokument', {
   isTest: boolean('is_test').notNull().default(false),
   ...audit,
 }, (t) => [index('dokument_candidate_idx').on(t.candidateId), index('dokument_customer_idx').on(t.customerId), index('dokument_einsatz_idx').on(t.einsatzId)]);
+
+/* ---------- Schritt 6: Datenfreigabe, Faktura, Mahnwesen ---------- */
+
+const chfSpalte = (name: string) => numeric(name, { precision: 12, scale: 2, mode: 'number' });
+
+/** Datenfreigabe: freigegebene Rapporte einer Filiale, mit Freigabeliste als PDF */
+export const freigabe = pgTable('freigabe', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  nr: integer('nr').notNull(),
+  name: text('name').notNull(),
+  typ: text('typ').notNull(),
+  anzahl: integer('anzahl').notNull(),
+  daten: bytea('daten').notNull(),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [uniqueIndex('freigabe_nr_uq').on(t.tenantId, t.nr)]);
+
+/** Lohnposition aus einem freigegebenen Rapport (nur Backoffice) */
+export const lohnposition = pgTable('lohnposition', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  freigabeId: uuid('freigabe_id').notNull().references(() => freigabe.id),
+  rapportId: uuid('rapport_id').notNull().references(() => rapport.id),
+  einsatzId: uuid('einsatz_id').notNull().references(() => einsatz.id),
+  candidateId: uuid('candidate_id').notNull().references(() => candidate.id),
+  datum: d('datum').notNull(),
+  lohnart: text('lohnart').notNull(),
+  anzahl: numeric('anzahl', { precision: 8, scale: 2, mode: 'number' }).notNull(),
+  ansatz: chfSpalte('ansatz'),
+  betrag: chfSpalte('betrag'),
+  ...audit,
+}, (t) => [uniqueIndex('lohnposition_rapport_uq').on(t.rapportId), index('lohnposition_candidate_idx').on(t.candidateId)]);
+
+/** Fakturaposition aus einem freigegebenen Rapport */
+export const fakturaposition = pgTable('fakturaposition', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  freigabeId: uuid('freigabe_id').notNull().references(() => freigabe.id),
+  rapportId: uuid('rapport_id').notNull().references(() => rapport.id),
+  einsatzId: uuid('einsatz_id').notNull().references(() => einsatz.id),
+  customerId: uuid('customer_id').notNull().references(() => customer.id),
+  datum: d('datum').notNull(),
+  bezeichnung: text('bezeichnung').notNull(),
+  anzahl: numeric('anzahl', { precision: 8, scale: 2, mode: 'number' }).notNull(),
+  ansatz: chfSpalte('ansatz'),
+  betrag: chfSpalte('betrag'),
+  ...audit,
+}, (t) => [uniqueIndex('fakturaposition_rapport_uq').on(t.rapportId), index('fakturaposition_customer_idx').on(t.customerId)]);
+
+/** Faktura (Rechnung an den Kunden, Betrag exkl. MwSt.) */
+export const faktura = pgTable('faktura', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  nr: integer('nr').notNull(),
+  customerId: uuid('customer_id').notNull().references(() => customer.id),
+  datum: d('datum').notNull(),
+  faelligAm: d('faellig_am').notNull(),
+  betrag: chfSpalte('betrag').notNull(),
+  status: text('status').notNull().default('offen'),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [uniqueIndex('faktura_nr_uq').on(t.tenantId, t.nr), index('faktura_customer_idx').on(t.customerId)]);
+
+/** Mahnung: eine Aktion des Mahnwesens für eine oder mehrere Fakturen eines Kunden */
+export const mahnung = pgTable('mahnung', {
+  id: id(),
+  tenantId: tenantId(),
+  branchId: uuid('branch_id').notNull().references(() => branch.id),
+  customerId: uuid('customer_id').notNull().references(() => customer.id),
+  datum: d('datum').notNull(),
+  stufe: integer('stufe').notNull(),
+  versandart: text('versandart').notNull(),
+  empfaenger: text('empfaenger').notNull(),
+  /** Fakturen dieser Aktion mit offenem Betrag zum Zeitpunkt der Mahnung */
+  fakturen: jsonb('fakturen').$type<{ id: string; nr: number; datum: string; faelligAm: string; offen: number }[]>().notNull(),
+  details: t('details'),
+  isTest: boolean('is_test').notNull().default(false),
+  ...audit,
+}, (t) => [index('mahnung_customer_idx').on(t.customerId, t.datum)]);

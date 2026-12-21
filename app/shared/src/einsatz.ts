@@ -249,6 +249,8 @@ export interface Rapport extends Audit {
   kommission: string;
   stundenMa: number;
   stundenKu: number;
+  /** an Lohn und Faktura freigegeben: nicht mehr löschbar */
+  freigegeben: boolean;
 }
 
 /* ---------- Vorschuss (nur Backoffice) ---------- */

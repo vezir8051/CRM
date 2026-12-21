@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me } from '@crm/shared';
+import { isAhvNr, isUid, type Kontakt, type Kostenstelle, type Lohndaten, type Teil, type HistoryZeile, type StartZeile, type Vakanz, type VakanzZeile, type BewerbungZeile, type VerlaufZeile, type Kandidat, type KandidatVorschau, type Kunde, type ListEntry, type Me, type FreigabeZeile, type FreigabeErgebnis, type FreigabeHistoryZeile, type StatistikDef, type StatistikErgebnis, type MahnungZeile } from '@crm/shared';
 
 let app: FastifyInstance;
 const PW = () => process.env.SEED_PASSWORD!;
@@ -597,5 +597,87 @@ describe('Schritt 5: Verleih, Festvermittlung, Korrespondenz', () => {
     expect(r.statusCode).toBe(200);
     expect(r.json().festvermittlung.total).toBe(11900);
     expect(r.json().dokumente).toBe(1);
+  });
+});
+
+describe('Schritt 6: Datenfreigabe, Statistik, Mahnwesen', () => {
+  const post = (cookie: string, url: string, payload: unknown) => app.inject({ method: 'POST', url, headers: { ...H, cookie }, payload: payload as object });
+
+  it('Datenfreigabe: nur Backoffice; erzeugt Lohn- und Fakturapositionen; freigegebener Rapport bleibt', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    expect((await get(vha, '/api/datenfreigabe')).statusCode).toBe(403);
+    const offen = (await get(sme, '/api/datenfreigabe')).json() as FreigabeZeile[];
+    expect(offen.length).toBeGreaterThan(2);
+    const z = offen[0]!;
+    expect(z.diff).toBeCloseTo(z.stundenMa - z.stundenKu, 2);
+    const filter = (await get(sme, `/api/datenfreigabe?filiale=${z.branchId}`)).json() as FreigabeZeile[];
+    expect(filter.every((x) => x.branchId === z.branchId)).toBe(true);
+    const ids = [offen[0]!.rapportId, offen[offen.length - 1]!.rapportId];
+    expect((await post(vha, '/api/datenfreigabe', { rapportIds: ids })).statusCode).toBe(403);
+    const r = await post(sme, '/api/datenfreigabe', { rapportIds: ids });
+    expect(r.statusCode).toBe(200);
+    const e = r.json() as FreigabeErgebnis;
+    expect(e.rapporte).toBe(2);
+    expect(e.lohnpositionen).toBe(2);
+    expect(e.fakturapositionen).toBe(2);
+    expect((await post(sme, '/api/datenfreigabe', { rapportIds: [ids[0]] })).statusCode).toBe(409);
+    expect(((await get(sme, '/api/datenfreigabe')).json() as FreigabeZeile[]).length).toBe(offen.length - 2);
+    const hist = (await get(sme, '/api/datenfreigaben')).json() as FreigabeHistoryZeile[];
+    expect(hist.length).toBe(e.freigaben.length);
+    expect(hist[0]!.erstelltVisum).toBe('SME');
+    const pdf = await get(sme, `/api/datenfreigabe/${hist[0]!.id}/datei`);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    const del = await app.inject({ method: 'DELETE', url: `/api/rapport/${ids[0]}`, headers: { ...H, cookie: sme } });
+    expect(del.statusCode).toBe(409);
+    const db = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await db.connect();
+    const lp = await db.query('SELECT count(*)::int AS n FROM lohnposition WHERE rapport_id = ANY($1)', [ids]);
+    const fp = await db.query('SELECT count(*)::int AS n, sum(betrag)::float8 AS s FROM fakturaposition WHERE rapport_id = ANY($1)', [ids]);
+    await db.end();
+    expect(lp.rows[0].n).toBe(2);
+    expect(fp.rows[0].n).toBe(2);
+  });
+
+  it('Statistik: Liste pro Bereich, Auswertung, Export PDF/Excel/Word mit Protokoll', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    for (const b of ['mitarbeiter', 'kunden', 'allgemein']) {
+      const defs = (await get(vha, `/api/statistik?bereich=${b}`)).json() as StatistikDef[];
+      expect(defs.length).toBe(4);
+      for (const d of defs) expect((await get(vha, `/api/statistik/${d.id}`)).statusCode).toBe(200);
+    }
+    const kl = (await get(vha, '/api/statistik/kandidatenliste')).json() as StatistikErgebnis;
+    expect(kl.zeilen.length).toBeGreaterThan(0);
+    expect((await get(vha, '/api/statistik/gibtsnicht')).statusCode).toBe(404);
+    expect((await get(vha, '/api/statistik/stunden?von=2026-12-31&bis=2026-01-01')).statusCode).toBe(400);
+    const pdf = await get(vha, '/api/statistik/kandidatenliste/export?format=pdf');
+    expect(pdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    for (const f of ['xlsx', 'docx']) {
+      const x = await get(vha, `/api/statistik/kundenliste/export?format=${f}`);
+      expect(x.statusCode).toBe(200);
+      expect(x.headers['content-disposition']).toContain('attachment');
+      expect(x.rawPayload.subarray(0, 2).toString()).toBe('PK');
+    }
+    const db = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await db.connect();
+    const p = await db.query("SELECT count(*)::int AS n FROM audit_log WHERE tabelle = 'statistik'");
+    await db.end();
+    expect(p.rows[0].n).toBeGreaterThanOrEqual(3);
+  });
+
+  it('Mahnwesen History: nur mit Faktura-Recht; Suche nach Fakturanummer und Kunde; Zeitraum', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const sme = (await login('sme@example.com')).cookie;
+    expect((await get(vha, '/api/mahnungen')).statusCode).toBe(403);
+    const alle = (await get(sme, '/api/mahnungen?tage=alle')).json() as MahnungZeile[];
+    const t90 = (await get(sme, '/api/mahnungen?tage=90')).json() as MahnungZeile[];
+    expect(alle.length).toBeGreaterThan(t90.length);
+    const m = alle[0]!;
+    const nr = (await get(sme, `/api/mahnungen?tage=alle&suche=${m.fakturen[0]!.nr}`)).json() as MahnungZeile[];
+    expect(nr.length).toBeGreaterThan(0);
+    expect(nr.every((x) => x.fakturen.some((f) => f.nr === m.fakturen[0]!.nr))).toBe(true);
+    const kunde = (await get(sme, `/api/mahnungen?tage=alle&suche=${encodeURIComponent(m.kunde.slice(0, 6))}`)).json() as MahnungZeile[];
+    expect(kunde.some((x) => x.id === m.id)).toBe(true);
   });
 });

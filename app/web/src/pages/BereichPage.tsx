@@ -25,6 +25,7 @@ import { BewerbungAssistent, BewerbungenHistory } from './Bewerbung';
 import { VerleihHistory, VerleihNeu, VorschussAnsicht } from './Verleih';
 import { FestNeu, VermittlungHistory } from './Vermittlung';
 import { DokumentErstellen, VorlagenAnsicht } from './Korrespondenz';
+import { DatenfreigabeBackoffice, DatenfreigabeHistory, MahnwesenHistory, StatistikAnsicht } from './Schritt6';
 import { KostenstellenAnsicht, LohndatenAnsicht } from './Zeilen';
 import { useTeil } from '@/lib/teil';
 import { ErfassungMutation } from '@/components/felder';
@@ -40,6 +41,10 @@ export function BereichPage() {
   if (haupt.key === 'bewerbung') return u.key === 'bewerbung' ? <BewerbungAssistent /> : <BewerbungenHistory />;
   if (haupt.key === 'verleih') return u.key === 'neu' ? <VerleihNeu /> : u.key === 'vorschuss' ? <VorschussAnsicht /> : <VerleihHistory />;
   if (haupt.key === 'vermittlung') return u.key === 'neu' ? <FestNeu /> : <VermittlungHistory />;
+  if (haupt.key === 'statistik') return <StatistikAnsicht key={u.key} bereich={u.key === 'listen' ? 'allgemein' : u.key === 'kunden' ? 'kunden' : 'mitarbeiter'} />;
+  if (haupt.key === 'sonstiges' && u.key === 'freigabe') return <DatenfreigabeBackoffice />;
+  if (haupt.key === 'sonstiges' && u.key === 'freigabe-history') return <DatenfreigabeHistory />;
+  if (haupt.key === 'faktura') return <MahnwesenHistory />;
   if (haupt.key === 'korrespondenz') return u.key === 'vorlagen' ? <VorlagenAnsicht /> : <DokumentErstellen />;
   return (
     <WorkArea teile={[t(haupt.label)]} ansicht={t(u.label)} knoepfe={false}>

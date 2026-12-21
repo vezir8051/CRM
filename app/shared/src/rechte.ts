@@ -9,13 +9,15 @@ export const RECHTE = [
   /** Lohn- und Bankdaten (nur Backoffice) */
   'lohn.lesen',
   'lohn.schreiben',
+  /** Fakturen und Mahnwesen (Backoffice) */
+  'faktura.lesen',
   'einstellungen.verwalten',
 ] as const;
 export type Recht = (typeof RECHTE)[number];
 
 export const ROLLEN = {
   berater: { label: 'Personalberater/in', rechte: ['kandidat.lesen', 'kandidat.schreiben', 'kunde.lesen', 'kunde.schreiben', 'aktivitaet.schreiben'] },
-  backoffice: { label: 'Backoffice', rechte: ['kandidat.lesen', 'kandidat.schreiben', 'kunde.lesen', 'kunde.schreiben', 'aktivitaet.schreiben', 'lohn.lesen', 'lohn.schreiben'] },
+  backoffice: { label: 'Backoffice', rechte: ['kandidat.lesen', 'kandidat.schreiben', 'kunde.lesen', 'kunde.schreiben', 'aktivitaet.schreiben', 'lohn.lesen', 'lohn.schreiben', 'faktura.lesen'] },
   admin: { label: 'Administration', rechte: ['einstellungen.verwalten'] },
 } as const satisfies Record<string, { label: string; rechte: readonly Recht[] }>;
 export type Rolle = keyof typeof ROLLEN;

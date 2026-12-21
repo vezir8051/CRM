@@ -15,6 +15,7 @@ import { vakanzenRoutes } from './routes/vakanzen';
 import { teileRoutes } from './routes/teile';
 import { verleihRoutes } from './routes/verleih';
 import { dokumenteRoutes } from './routes/dokumente';
+import { schritt6Routes } from './routes/schritt6';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -256,6 +257,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   await vakanzenRoutes(app);
   await verleihRoutes(app);
   await dokumenteRoutes(app);
+  await schritt6Routes(app);
 
   return app;
 }

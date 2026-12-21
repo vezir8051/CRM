@@ -240,7 +240,6 @@ export const TEILE = {
   },
 } as const;
 export type TeilArt = keyof typeof TEILE;
-export type TeilName<A extends TeilArt = TeilArt> = keyof (typeof TEILE)[A] & string;
 /** Teile mit Lohn- und Bankdaten: lesen nur mit lohn.lesen, ändern nur mit lohn.schreiben */
 export const LOHN_TEILE: readonly string[] = ['lohnparameter', 'quellensteuer'];
 

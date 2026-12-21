@@ -28,6 +28,11 @@ export function needEines(req: FastifyRequest, ...rechte: Recht[]) {
 export const like = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
 
 export const veraltet = () => new Problem(409, 'Datensatz wurde inzwischen geändert', 'Bitte neu laden und die Änderung wiederholen.');
+/** Gesperrte Zeile vor der Änderung prüfen: 404, wenn sie fehlt; 409, wenn sie seit dem Laden geändert wurde (m = mutiert am) */
+export function pruefeStand<T extends { m: Date }>(alt: T | undefined, stand: string, name: string): asserts alt is T {
+  if (!alt) throw new Problem(404, `${name} nicht gefunden`);
+  if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
+}
 /** Heute in der Schweiz (JJJJ-MM-TT) */
 export const heute = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich' }).format(new Date());
 

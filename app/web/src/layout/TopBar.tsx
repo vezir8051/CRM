@@ -19,7 +19,6 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
   const loc = useLocation();
   const navigate = useNavigate();
   const { bereich } = useParams();
-  const { data: meNav } = useMe();
   const { data: me } = useMe();
   const setPrefs = useSetPrefs();
   const [info, setInfo] = useState<Info>(null);
@@ -127,7 +126,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
 
       {haupt && (
         <nav aria-label={`${t(haupt.label)} Ansichten`} className="flex items-center gap-x-2 overflow-x-auto border-t border-line bg-surface-2 px-3 py-1.5 text-[13px]">
-          {haupt.unter.filter((u) => !u.recht || can(meNav, u.recht)).map((u, i) => (
+          {haupt.unter.filter((u) => !u.recht || can(me, u.recht)).map((u, i) => (
             <span key={u.key} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
               {i > 0 && <span className="text-line" aria-hidden="true">|</span>}
               <NavLink

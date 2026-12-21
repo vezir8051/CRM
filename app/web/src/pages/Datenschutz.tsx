@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import { fmtDatum, fmtDatumZeit } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { Button, Dialog } from '@/components/ui';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Block, Datum, Zahl } from '@/components/form';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
@@ -26,7 +26,7 @@ export function DatenschutzAnsicht() {
   return (
     <WorkArea teile={['System']} ansicht="Datenschutz" knoepfe={false} meldung={meldung}>
       {!darf ? (
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Der Datenschutz-Bereich ist nur für das Backoffice.</p>
+        <Hinweis>Der Datenschutz-Bereich ist nur für das Backoffice.</Hinweis>
       ) : (
         <>
           <div className="mb-3">

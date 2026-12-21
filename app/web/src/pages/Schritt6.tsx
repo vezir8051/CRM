@@ -11,13 +11,12 @@ import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { chf } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Datum } from '@/components/form';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
 import { Radios } from './StartSchritt4';
 
-const Hinweis = ({ text }: { text: string }) => <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">{text}</p>;
 const Betrag = ({ x }: { x: number | null }) => <span className="whitespace-nowrap tabular-nums">{x === null ? '' : chf(x)}</span>;
 
 /* ---------- Statistik ---------- */

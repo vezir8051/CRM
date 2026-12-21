@@ -9,13 +9,13 @@ import {
   type BewerbungZeile, type HistoryZeile, type Kostenstelle, type Vakanz, type VakanzBeruf, type VakanzZeile,
 } from '@crm/shared';
 import { api } from '@/lib/api';
-import { useEntwurf, verlassenOk } from '@/lib/entwurf';
-import { istKonflikt, useKontakte } from '@/lib/daten';
+import { geaenderteFelder, pruefe, speicherFehler, useEntwurf, verlassenOk } from '@/lib/entwurf';
+import { useKontakte } from '@/lib/daten';
 import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { berufSuchen } from '@/lib/suchtreffer';
-import { cn, IconButton } from '@/components/ui';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { cn, IconButton, Reiter } from '@/components/ui';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, ZeilenFehler, fokusNeueZeile, useErstesFeld } from '@/components/form';
 import { Berater, ErfassungMutation } from '@/components/felder';
 import { DataTable, type Spalte } from '@/components/DataTable';
@@ -52,9 +52,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
   const form = useErstesFeld(neu && !!e.entwurf);
   const [versucht, setVersucht] = useState(false);
 
-  const pruefung = e.entwurf ? SCHEMA.safeParse(e.entwurf) : null;
-  const fehler: Record<string, string> = {};
-  if (pruefung && !pruefung.success) for (const i of pruefung.error.issues) fehler[i.path.join('.')] ??= i.message;
+  const { daten, fehler, pruefen } = pruefe(SCHEMA, e.entwurf, true);
   const sichtbar = Object.fromEntries(Object.entries(fehler).filter(([k]) => versucht || k.split('.')[0]! in e.geaendert));
 
   const setParam = (werte: Record<string, string | null>) => {
@@ -78,12 +76,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
     waehle(v.id, r);
     setMeldung({ art: 'ok', text });
   };
-  const fehlerMeldung = (err: Error) =>
-    setMeldung(
-      istKonflikt(err)
-        ? { art: 'fehler', text: 'Jemand hat die Vakanz inzwischen geändert. Ihre Änderungen sind noch nicht gespeichert.', aktion: { label: 'Neu laden', onClick: () => { setMeldung(null); void detail.refetch(); } } }
-        : { art: 'fehler', text: err.message },
-    );
+  const fehlerMeldung = (err: Error) => setMeldung(speicherFehler(err, 'die Vakanz', () => { setMeldung(null); void detail.refetch(); }));
 
   const m = useMutation({
     mutationFn: (felder: Record<string, unknown>) =>
@@ -99,9 +92,8 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
 
   const speichern = () => {
     setVersucht(true);
-    if (!pruefung?.success) return setMeldung({ art: 'fehler', text: `Bitte prüfen: ${Object.values(fehler)[0]}` });
-    const daten = pruefung.data as Record<string, unknown>;
-    m.mutate(neu ? daten : Object.fromEntries(Object.keys(e.geaendert).filter((k) => k in SCHEMA.shape).map((k) => [k, daten[k]])));
+    if (!daten) return setMeldung(pruefen);
+    m.mutate(neu ? daten : geaenderteFelder(SCHEMA, e.geaendert, daten));
   };
 
   // Vakanz aus der Adresse gehört nicht zu diesem Kunden (anderer Kunde links gewählt): Auswahl aufheben
@@ -149,20 +141,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
         </div>
       )}
 
-      <div role="tablist" aria-label="Vakanz" className="mb-2 flex flex-wrap gap-0.5 border-b border-line">
-        {REITER.map((k) => (
-          <button
-            key={k}
-            role="tab"
-            type="button"
-            aria-selected={reiter === k}
-            onClick={() => setParam({ reiter: k === 'details' ? null : k })}
-            className={cn('-mb-px rounded-t-ui border px-3 py-1.5 text-[13px] font-medium whitespace-nowrap', reiter === k ? 'border-line border-b-bg bg-bg text-fg' : 'border-transparent text-muted hover:text-fg')}
-          >
-            {REITER_LABEL[k]}
-          </button>
-        ))}
-      </div>
+      <Reiter label="Vakanz" reiter={REITER.map((k) => [k, REITER_LABEL[k]] as const)} wert={reiter} onChange={(k) => setParam({ reiter: k === 'details' ? null : k })} className="flex-wrap" knopf="whitespace-nowrap" />
 
       <div role="tabpanel" aria-label={REITER_LABEL[reiter]}>
         {reiter === 'archiv' ? (
@@ -171,9 +150,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
             {sel && !neu && archiv.some((r) => r.id === sel) && <p className="mt-2 text-[12px] text-muted">Zum Bearbeiten den Reiter «Details» wählen; mit Status «Offen» kommt die Vakanz zurück in die Liste.</p>}
           </>
         ) : !v ? (
-          <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">
-            {detail.isError ? detail.error.message : sel ? 'Laden …' : 'Bitte oben eine Vakanz wählen oder mit «Neu» erfassen.'}
-          </p>
+          <Hinweis>{detail.isError ? detail.error.message : sel ? 'Laden …' : 'Bitte oben eine Vakanz wählen oder mit «Neu» erfassen.'}</Hinweis>
         ) : reiter === 'aktivitaeten' ? (
           neu ? <NochNicht /> : <VakanzAktivitaeten id={sel!} />
         ) : reiter === 'kandidaten' ? (
@@ -207,7 +184,7 @@ export function VakanzenAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
 }
 
 function NochNicht() {
-  return <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Erst nach dem Speichern der Vakanz verfügbar.</p>;
+  return <Hinweis>Erst nach dem Speichern der Vakanz verfügbar.</Hinweis>;
 }
 
 function Details({ kundeId, v, set, fehler }: { kundeId: string; v: Entwurf; set: <K extends keyof Entwurf>(k: K, x: Entwurf[K]) => void; fehler: Record<string, string> }) {

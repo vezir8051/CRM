@@ -38,11 +38,6 @@ export function isIban(v: string): boolean {
   return r === 1;
 }
 
-export function maskIban(v: string): string {
-  const s = v.replace(/\s/g, '');
-  return s.length > 8 ? `${s.slice(0, 4)} **** **** ${s.slice(-4)}` : s ? '****' : '';
-}
-
 export const KANTONE = ['AG', 'AI', 'AR', 'BE', 'BL', 'BS', 'FR', 'GE', 'GL', 'GR', 'JU', 'LU', 'NE', 'NW', 'OW', 'SG', 'SH', 'SO', 'SZ', 'TG', 'TI', 'UR', 'VD', 'VS', 'ZG', 'ZH'] as const;
 
 /** Alter in ganzen Jahren an einem Stichtag */

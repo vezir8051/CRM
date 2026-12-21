@@ -98,6 +98,11 @@ export function WorkArea({ teile, ansicht, knoepfe = true, aktionen = {}, lohnin
   );
 }
 
+/** Hinweis statt Inhalt: nichts gewählt, keine Berechtigung, noch keine Daten */
+export function Hinweis({ children, text }: { children?: ReactNode; text?: string }) {
+  return <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">{text ?? children}</p>;
+}
+
 export function Platzhalter({ schritt, children }: { schritt: number | string; children?: ReactNode }) {
   return (
     <div className="rounded-ui border border-dashed border-line bg-surface px-5 py-8 text-center text-muted">

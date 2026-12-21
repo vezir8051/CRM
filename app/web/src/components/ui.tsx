@@ -32,6 +32,33 @@ export function IconButton({ label, className, ...rest }: ButtonHTMLAttributes<H
   );
 }
 
+/** Reiterleiste. className ergänzt die Leiste, knopf die Knöpfe (z.B. kein Umbruch) */
+export function Reiter<K extends string>({ reiter, wert, onChange, label, className, knopf }: {
+  reiter: readonly (readonly [K, ReactNode, ...unknown[]])[];
+  wert: K;
+  onChange: (k: K) => void;
+  label?: string;
+  className?: string;
+  knopf?: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className={cn('mb-2 flex gap-0.5 border-b border-line', className)}>
+      {reiter.map(([k, l]) => (
+        <button
+          key={k}
+          role="tab"
+          type="button"
+          aria-selected={wert === k}
+          onClick={() => onChange(k)}
+          className={cn('-mb-px rounded-t-ui border px-3 py-1.5 text-[13px] font-medium', knopf, wert === k ? 'border-line border-b-bg bg-bg text-fg' : 'border-transparent text-muted hover:text-fg')}
+        >
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Erstes Feld zum Tippen (für den Fokus in Dialogen und nach «Neu») */
 export const ERSTES_FELD = 'input:not([type=checkbox], [type=radio], [type=file], [readonly], [disabled]), select:not([disabled]), textarea:not([disabled])';
 

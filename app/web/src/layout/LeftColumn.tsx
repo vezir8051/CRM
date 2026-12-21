@@ -1,4 +1,5 @@
 /* Linke Spalte (Abschnitt 3.1): Logo, Reiter, Suchfeld, gespeicherte Suchen, Liste, Anzahl mit Status-Punkt */
+import { norm } from '@/lib/format';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,7 +19,6 @@ const TABS: { key: Liste; label: string; alle: string; anzahl: string }[] = [
   { key: 'kontakte', label: 'Kontakte', alle: 'Alle Kontakte', anzahl: 'Anzahl Kontakte' },
 ];
 
-const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export function LeftColumn({ liste, setListe, onPick }: { liste: Liste; setListe: (l: Liste) => void; onPick?: () => void }) {
   const t = useT();

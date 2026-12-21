@@ -9,13 +9,13 @@ import {
   type Spesenzeile, type Vorschuss,
 } from '@crm/shared';
 import { api } from '@/lib/api';
-import { useDatensatz, useKontakte } from '@/lib/daten';
+import { kandName, kundeName, useDatensatz, useKontakte } from '@/lib/daten';
 import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { useVerlassenWarnen } from '@/lib/entwurf';
 import { can, useMe, useSetPrefs } from '@/lib/session';
-import { chf, dokumentOeffnen, useDokumente, useFilialen, zahl, zusatzHochladen } from '@/lib/schritt5';
+import { chf, dokumentOeffnen, useBezugFilter, useDokumente, useFilialen, zahl, zusatzHochladen } from '@/lib/schritt5';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl, fokusNeueZeile } from '@/components/form';
 import { Berater, ErfassungMutation, PlzOrt } from '@/components/felder';
 import { DataTable, type Spalte } from '@/components/DataTable';
@@ -23,8 +23,6 @@ import { NameLink } from '@/components/NameLink';
 import { Radios } from './StartSchritt4';
 import { useBerufe } from './kunde/Vakanzen';
 
-const kandName = (k: Kandidat) => `${k.nachname} ${k.vorname}`.trim();
-const kundeName = (k: Kunde) => (k.ort ? `${k.firma}, ${k.ort}` : k.firma);
 /** Zur Verleih History: der Kandidat des Einsatzes wird aktiv, damit der Einsatz dort in der Liste steht */
 function useZurHistory() {
   const setPrefs = useSetPrefs();
@@ -383,9 +381,7 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
   if (fehltBezug)
     return (
       <WorkArea teile={teile} ansicht="Verleih - Neu" knoepfe={false}>
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">
-          Bitte links einen Kandidaten (MitarbeiterIn) und einen Kunden (Einsatzbetrieb) wählen. Das Formular wird damit vorbelegt.
-        </p>
+        <Hinweis>Bitte links einen Kandidaten (MitarbeiterIn) und einen Kunden (Einsatzbetrieb) wählen. Das Formular wird damit vorbelegt.</Hinweis>
       </WorkArea>
     );
   const ladefehler = kandidat.error ?? kunde.error;
@@ -551,17 +547,13 @@ function EinsatzForm({ einsatz, meldung, setMeldung }: { einsatz: Einsatz | null
 
 /* ---------- Verleih History ---------- */
 
-type Bezug = 'kandidat' | 'kunde' | 'alle';
-
 export function VerleihHistory() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { data: me } = useMe();
   const darf = can(me, 'kandidat.schreiben');
-  const [bezug, setBezug] = useState<Bezug>(me?.prefs.aktiverKandidatId ? 'kandidat' : 'alle');
-  const filter = bezug === 'kandidat' ? `kandidat=${me?.prefs.aktiverKandidatId ?? ''}` : bezug === 'kunde' ? `kunde=${me?.prefs.aktiverKundeId ?? ''}` : '';
-  const aktivFehlt = (bezug === 'kandidat' && !me?.prefs.aktiverKandidatId) || (bezug === 'kunde' && !me?.prefs.aktiverKundeId);
+  const { bezug, setBezug, filter, aktivFehlt } = useBezugFilter();
   const q = useQuery({ queryKey: ['einsaetze', filter], queryFn: () => api<EinsatzZeile[]>(`/einsaetze?${filter}`), enabled: !aktivFehlt });
   const gewaehlt = params.get('einsatz');
   const [druck, setDruck] = useState<EinsatzZeile | null>(null);
@@ -632,7 +624,7 @@ export function VerleihHistory() {
         <Button className="ml-auto" disabled={!darf} onClick={() => navigate('/verleih/neu')}>Neuer Einsatz</Button>
       </div>
       {aktivFehlt ? (
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen {bezug === 'kandidat' ? 'Kandidaten' : 'Kunden'} wählen.</p>
+        <Hinweis>Bitte links einen {bezug === 'kandidat' ? 'Kandidaten' : 'Kunden'} wählen.</Hinweis>
       ) : (
         <DataTable titel="Einsätze" zeilen={q.data ?? []} spalten={spalten} aktionen={aktionen} laedt={q.isLoading} startSort={{ key: 'von', ab: true }} leer="Keine Einsätze" zeileAktiv={(r) => r.id === gewaehlt} />
       )}
@@ -795,13 +787,13 @@ export function VorschussAnsicht() {
   if (!can(me, 'lohn.lesen'))
     return (
       <WorkArea teile={teile} ansicht="Vorschuss" knoepfe={false}>
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Vorschüsse sind Lohndaten und nur für das Backoffice sichtbar.</p>
+        <Hinweis>Vorschüsse sind Lohndaten und nur für das Backoffice sichtbar.</Hinweis>
       </WorkArea>
     );
   if (!kid)
     return (
       <WorkArea teile={teile} ansicht="Vorschuss" knoepfe={false}>
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen Kandidaten wählen.</p>
+        <Hinweis>Bitte links einen Kandidaten wählen.</Hinweis>
       </WorkArea>
     );
   const spalten: Spalte<Vorschuss>[] = [

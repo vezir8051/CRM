@@ -13,12 +13,11 @@ import { useT } from '@/lib/i18n';
 import { can, useMe } from '@/lib/session';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { Wert } from '@/components/form';
-import { cn, Dialog, IconButton } from '@/components/ui';
+import { cn, Dialog, IconButton, Reiter } from '@/components/ui';
 import { WorkArea } from '@/components/WorkArea';
 import { NameLink } from '@/components/NameLink';
 import { StartBewerbungen, StartSuche, StartVakanzen } from './StartSchritt4';
 
-const fmt = new Intl.DateTimeFormat('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const REITER_LABEL: Record<StartReiter, string> = {
   news: 'Daily News',
@@ -39,27 +38,14 @@ export function StartPage() {
   const p = params.get('reiter');
   const reiter: StartReiter = START_REITER.includes(p as StartReiter) ? (p as StartReiter) : 'aktivitaeten';
   if (!me) return null;
-  const letztes = me.login.letztesLogin ? fmt.format(new Date(me.login.letztesLogin)).replace(',', '') : 'erstes Login';
+  const letztes = fmtDatumZeit(me.login.letztesLogin) || 'erstes Login';
   return (
     <WorkArea
       teile={[t('Aktivitäten'), t('Startseite')]}
       ansicht={`${t('Fehlgeschlagene Login-Versuche')} ${me.login.fehlversuche} - ${t('Letztes Login am')} ${letztes}`}
       knoepfe={false}
     >
-      <div role="tablist" aria-label="Startseite" className="mb-2 flex flex-wrap gap-0.5 border-b border-line">
-        {START_REITER.map((k) => (
-          <button
-            key={k}
-            role="tab"
-            type="button"
-            aria-selected={reiter === k}
-            onClick={() => setParams({ reiter: k }, { replace: true })}
-            className={cn('-mb-px rounded-t-ui border px-3 py-1.5 text-[13px] font-medium whitespace-nowrap', reiter === k ? 'border-line border-b-bg bg-bg text-fg' : 'border-transparent text-muted hover:text-fg')}
-          >
-            {t(REITER_LABEL[k])}
-          </button>
-        ))}
-      </div>
+      <Reiter label="Startseite" reiter={START_REITER.map((k) => [k, t(REITER_LABEL[k])] as const)} wert={reiter} onChange={(k) => setParams({ reiter: k }, { replace: true })} className="flex-wrap" knopf="whitespace-nowrap" />
       <div role="tabpanel" aria-label={REITER_LABEL[reiter]}>
         {reiter === 'news' && <News />}
         {reiter === 'aktivitaeten' && <Aktivitaeten />}

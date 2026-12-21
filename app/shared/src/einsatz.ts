@@ -93,7 +93,6 @@ export interface KalkErgebnis {
   selbstkosten: number;
   tarif: number | null;
   marge: number | null;
-  margeProzent: number | null;
   faktor: number | null;
   fehlend: KalkSatz[];
 }
@@ -157,7 +156,6 @@ export function kalkulieren(k: Kalkulation): KalkErgebnis {
   zeilen.push({ key: 'marge', label: 'Marge', satz: tarif && marge !== null ? r2((marge / tarif) * 100) : null, ma: null, ku: marge, fkt: marge === null ? null : fkt(marge), summe: true });
   return {
     zeilen, brutto, selbstkosten, tarif, marge,
-    margeProzent: tarif && marge !== null ? r2((marge / tarif) * 100) : null,
     faktor: tarif !== null && b > 0 ? r3(tarif / b) : null,
     fehlend,
   };
@@ -220,7 +218,6 @@ export interface Einsatz extends EinsatzFelder, Audit {
   kunde: string;
   kandidat: string;
   berater: string;
-  stunden: number;
 }
 
 /** Zeile «Verleih History» und Startseite «Verleih» */
@@ -245,7 +242,6 @@ export interface EinsatzZeile {
   bewilligungBis: string;
   visum: string;
   signatur: string;
-  vertraege: number;
 }
 
 export const EinsaetzeFilter = z.object({

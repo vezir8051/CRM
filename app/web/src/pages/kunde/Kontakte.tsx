@@ -5,11 +5,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { ADRESSAT_FUER, ANREDEN, KontaktFelder, type Kontakt } from '@crm/shared';
 import { api } from '@/lib/api';
-import { useEntwurf, verlassenOk } from '@/lib/entwurf';
-import { istKonflikt, useKontakte } from '@/lib/daten';
+import { geaenderteFelder, pruefe, speicherFehler, useEntwurf, verlassenOk } from '@/lib/entwurf';
+import { useKontakte } from '@/lib/daten';
 import { can, useMe } from '@/lib/session';
 import { cn } from '@/components/ui';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, useErstesFeld } from '@/components/form';
 import { ErfassungMutation } from '@/components/felder';
 
@@ -33,9 +33,7 @@ export function KontakteAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
   const form = useErstesFeld(neu && !!e.entwurf);
   const [versucht, setVersucht] = useState(false);
 
-  const pruefung = e.entwurf ? SCHEMA.safeParse(e.entwurf) : null;
-  const fehler: Record<string, string> = {};
-  if (pruefung && !pruefung.success) for (const i of pruefung.error.issues) fehler[String(i.path[0])] ??= i.message;
+  const { daten, fehler, pruefen } = pruefe(SCHEMA, e.entwurf);
   const zeig = (k: string) => (versucht || k in e.geaendert ? fehler[k] : undefined);
 
   const waehle = (id: string | null) => {
@@ -61,19 +59,13 @@ export function KontakteAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
       waehle(k.id);
       setMeldung({ art: 'ok', text: war ? `Kontakt erfasst als Nr. ${k.nr}.` : 'Gespeichert.' });
     },
-    onError: (err) =>
-      setMeldung(
-        istKonflikt(err)
-          ? { art: 'fehler', text: 'Jemand hat den Kontakt inzwischen geändert. Ihre Änderungen sind noch nicht gespeichert.', aktion: { label: 'Neu laden', onClick: () => { setMeldung(null); void detail.refetch(); } } }
-          : { art: 'fehler', text: err.message },
-      ),
+    onError: (err) => setMeldung(speicherFehler(err, 'den Kontakt', () => { setMeldung(null); void detail.refetch(); })),
   });
 
   const speichern = () => {
     setVersucht(true);
-    if (!pruefung?.success) return setMeldung({ art: 'fehler', text: `Bitte prüfen: ${Object.values(fehler)[0]}` });
-    const daten = pruefung.data as Record<string, unknown>;
-    m.mutate(neu ? daten : Object.fromEntries(Object.keys(e.geaendert).filter((k) => k in SCHEMA.shape).map((k) => [k, daten[k]])));
+    if (!daten) return setMeldung(pruefen);
+    m.mutate(neu ? daten : geaenderteFelder(SCHEMA, e.geaendert, daten));
   };
 
   const k = e.entwurf;
@@ -126,9 +118,7 @@ export function KontakteAnsicht({ kundeId, teile, ansicht }: { kundeId: string; 
         >
           <fieldset disabled={!darf} className="contents">
             {!k ? (
-              <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">
-                {detail.isError ? detail.error.message : sel ? 'Laden …' : 'Bitte links einen Kontakt wählen oder mit «Neu» erfassen.'}
-              </p>
+              <Hinweis>{detail.isError ? detail.error.message : sel ? 'Laden …' : 'Bitte links einen Kontakt wählen oder mit «Neu» erfassen.'}</Hinweis>
             ) : (
               <>
                 <Block titel="Person">

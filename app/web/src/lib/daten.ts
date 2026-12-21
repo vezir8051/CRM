@@ -41,4 +41,7 @@ export function useSpeichern<A extends Art>(art: A) {
   });
 }
 
+export const kandName = (k: Kandidat) => `${k.nachname} ${k.vorname}`.trim();
+export const kundeName = (k: Kunde) => (k.ort ? `${k.firma}, ${k.ort}` : k.firma);
+
 export const istKonflikt = (e: unknown) => e instanceof ApiError && e.status === 409;

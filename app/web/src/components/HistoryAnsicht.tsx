@@ -9,7 +9,7 @@ import { useHistory } from '@/lib/daten';
 import { fmtDatum, fmtDatumZeit } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { DataTable, type Spalte } from './DataTable';
-import { cn, Dialog, IconButton } from './ui';
+import { cn, Dialog, IconButton, Reiter } from './ui';
 import { Wert } from './form';
 
 type Reiter = 'aktivitaet' | 'dokumente' | 'todo';
@@ -74,21 +74,7 @@ export function HistoryAnsicht({ art, id, mitKontakt, reiter }: { art: 'kandidat
   return (
     <>
       {reiter && (
-        <div role="tablist" className="mb-2 flex gap-0.5 border-b border-line">
-          {TABS.map(([k, l, n]) => (
-            <button
-              key={k}
-              role="tab"
-              type="button"
-              aria-selected={tab === k}
-              onClick={() => setTab(k)}
-              className={cn('-mb-px rounded-t-ui border px-3 py-1.5 text-[13px] font-medium', tab === k ? 'border-line border-b-bg bg-bg text-fg' : 'border-transparent text-muted hover:text-fg')}
-            >
-              {l}
-              {n ? <span className="ml-1.5 rounded-full bg-surface-2 px-1.5 text-[11px] tabular-nums">{n}</span> : null}
-            </button>
-          ))}
-        </div>
+        <Reiter reiter={TABS.map(([k, l, n]) => [k, <>{l}{n ? <span className="ml-1.5 rounded-full bg-surface-2 px-1.5 text-[11px] tabular-nums">{n}</span> : null}</>] as const)} wert={tab} onChange={setTab} />
       )}
       {(!reiter || tab === 'aktivitaet') && (
         <DataTable titel="Aktivitäten" zeilen={aktivitaeten} spalten={spalten} aktionen={aktionen} laedt={h.isLoading} startSort={{ key: 'datum', ab: true }} leer="Keine Aktivitäten" />

@@ -1,6 +1,7 @@
 /* Schritt 2: Kandidat und Kunde lesen, erfassen, ändern; Foto; Vorschau; History. Jeder Zugriff wird protokolliert. */
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableName, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   KandidatAendern, KandidatNeu, KundeAendern, KundeNeu,
@@ -28,6 +29,14 @@ export async function nextNr(tx: Tx, tenantId: string, art: string) {
 /** Protokoll (nur Feldnamen, keine Werte) */
 export function protokoll(tx: Tx, a: Auth, aktion: 'lesen' | 'erfassen' | 'aendern' | 'loeschen' | 'exportieren', tabelle: string, datensatzId: string, felder: string[] = []) {
   return tx.insert(auditLog).values({ tenantId: a.tenantId, userId: a.userId, visum: a.visum, aktion, tabelle, datensatzId, felder });
+}
+
+/** Zeile löschen und protokollieren; 404, wenn es sie nicht gibt oder sie nicht sichtbar ist */
+export async function loeschen(tx: Tx, a: Auth, tabelle: PgTable & { id: PgColumn }, id: string, name: string) {
+  const r = await tx.delete(tabelle).where(eq(tabelle.id, id)).returning({ id: tabelle.id });
+  if (!r.length) throw new Problem(404, `${name} nicht gefunden`);
+  await protokoll(tx, a, 'loeschen', getTableName(tabelle), id);
+  return { ok: true };
 }
 
 /** Löschkonzept: Standardfrist ab heute, wenn der Mandant eine Frist in Monaten festgelegt hat (sonst leer) */
@@ -354,13 +363,7 @@ export async function stammdatenRoutes(app: FastifyInstance) {
   app.delete('/api/aktivitaet/:id', async (req) => {
     need(req, 'aktivitaet.schreiben');
     const { id } = IdParam.parse(req.params);
-    const a = req.auth;
-    return withCtx(ctxOf(a), async (tx) => {
-      const r = await tx.delete(activity).where(eq(activity.id, id)).returning({ id: activity.id });
-      if (!r.length) throw new Problem(404, 'Aktivität nicht gefunden');
-      await protokoll(tx, a, 'loeschen', 'activity', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, activity, id, 'Aktivität'));
   });
 
 }

@@ -9,7 +9,7 @@ import {
 import { withCtx, type Tx } from '../db/client';
 import { branch, candidate, candidateBeruf, candidateTeil, contact, customer, customerTeil, kostenstelle, lohndaten } from '../db/schema';
 import { auditNew, ctxOf, IdParam, need, Problem, veraltet } from '../http';
-import { audit, datumNull, nextNr, protokoll } from './stammdaten';
+import { audit, datumNull, loeschen, nextNr, protokoll } from './stammdaten';
 import { bankEntschluesseln, bankVerschluesseln } from '../krypto';
 
 const TeilParam = z.object({ art: z.enum(['kandidat', 'kunde']), id: z.uuid(), teil: z.string().max(40) });
@@ -217,12 +217,7 @@ export async function teileRoutes(app: FastifyInstance) {
   app.delete('/api/kostenstelle/:id', async (req) => {
     need(req, 'kunde.schreiben');
     const { id } = IdParam.parse(req.params);
-    return withCtx(ctxOf(req.auth), async (tx) => {
-      const r = await tx.delete(kostenstelle).where(eq(kostenstelle.id, id)).returning({ id: kostenstelle.id });
-      if (!r.length) throw new Problem(404, 'Kostenstelle nicht gefunden');
-      await protokoll(tx, req.auth, 'loeschen', 'kostenstelle', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, kostenstelle, id, 'Kostenstelle'));
   });
 
   /* ---------- Lohndaten (nur Backoffice) ---------- */
@@ -297,12 +292,7 @@ export async function teileRoutes(app: FastifyInstance) {
   app.delete('/api/lohndaten/:id', async (req) => {
     need(req, 'lohn.schreiben');
     const { id } = IdParam.parse(req.params);
-    return withCtx(ctxOf(req.auth), async (tx) => {
-      const r = await tx.delete(lohndaten).where(eq(lohndaten.id, id)).returning({ id: lohndaten.id });
-      if (!r.length) throw new Problem(404, 'Lohndaten nicht gefunden');
-      await protokoll(tx, req.auth, 'loeschen', 'lohndaten', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, lohndaten, id, 'Lohndaten'));
   });
 }
 

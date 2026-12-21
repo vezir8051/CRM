@@ -4,20 +4,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, History, Printer } from 'lucide-react';
 import {
   BEWERBUNG_ART, BEWERBUNG_QUELLEN, BEWERBUNG_STATUS_LISTE,
-  type BewerbungZeile, type Kandidat, type Kunde, type Vakanz, type VakanzZeile, type VerlaufZeile,
+  type BewerbungZeile, type Vakanz, type VakanzZeile, type VerlaufZeile,
 } from '@crm/shared';
 import { api } from '@/lib/api';
-import { useDatensatz, useKontakte } from '@/lib/daten';
+import { kandName, kundeName, useDatensatz, useKontakte } from '@/lib/daten';
 import { fmtDatum, fmtDatumZeit, heute } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
 import { Button, cn, Dialog, IconButton } from '@/components/ui';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, Mehrzeilig, Raster, Wert } from '@/components/form';
 import { DataTable, type Spalte } from '@/components/DataTable';
 import { NameLink } from '@/components/NameLink';
 
-const kandName = (k: Kandidat) => `${k.nachname} ${k.vorname}`.trim();
-const kundeName = (k: Kunde) => (k.ort ? `${k.firma}, ${k.ort}` : k.firma);
 
 /* ---------- Assistent ---------- */
 
@@ -342,7 +340,7 @@ export function BewerbungenHistory() {
         ))}
       </fieldset>
       {!id ? (
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen {bezug === 'kandidat' ? 'Kandidaten' : 'Kunden'} wählen.</p>
+        <Hinweis>Bitte links einen {bezug === 'kandidat' ? 'Kandidaten' : 'Kunden'} wählen.</Hinweis>
       ) : (
         <DataTable
           titel="Bewerbungen"

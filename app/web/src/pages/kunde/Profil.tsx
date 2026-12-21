@@ -1,7 +1,7 @@
 /* Kunde › Profil: Reiter Umsatz | Kontoauszug | Offene Posten | Gesuchte Berufe | Bonität.
    Die Zahlen kommen aus Faktura und Vakanzen (spätere Schritte); hier nur die Struktur ohne erfundene Werte. */
 import { useState } from 'react';
-import { cn } from '@/components/ui';
+import { cn, Reiter } from '@/components/ui';
 import { Leer } from '@/components/WorkArea';
 
 const REITER = [
@@ -17,20 +17,7 @@ export function KundeProfilAnsicht() {
   const r = REITER.find((x) => x[0] === tab)!;
   return (
     <>
-      <div role="tablist" className="mb-2 flex gap-0.5 overflow-x-auto border-b border-line">
-        {REITER.map(([k, l]) => (
-          <button
-            key={k}
-            role="tab"
-            type="button"
-            aria-selected={tab === k}
-            onClick={() => setTab(k)}
-            className={cn('-mb-px shrink-0 rounded-t-ui border px-3 py-1.5 text-[13px] font-medium whitespace-nowrap', tab === k ? 'border-line border-b-bg bg-bg text-fg' : 'border-transparent text-muted hover:text-fg')}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
+      <Reiter reiter={REITER} wert={tab} onChange={setTab} className="overflow-x-auto" knopf="shrink-0 whitespace-nowrap" />
       <div role="tabpanel" className="overflow-x-auto rounded-ui border border-line bg-surface">
         <table className="w-full text-[13px]">
           <caption className="sr-only">{r[1]}</caption>

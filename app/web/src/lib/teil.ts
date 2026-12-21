@@ -5,8 +5,7 @@ import { z } from 'zod';
 import { teilSchema, type Teil } from '@crm/shared';
 import type { Meldung } from '@/components/WorkArea';
 import { api } from './api';
-import { useEntwurf } from './entwurf';
-import { istKonflikt } from './daten';
+import { geaenderteFelder, pruefe, speicherFehler, useEntwurf } from './entwurf';
 
 export type Daten = Record<string, unknown>;
 
@@ -19,9 +18,7 @@ export function useTeil(art: 'kandidat' | 'kunde', id: string, teil: string) {
   const [versucht, setVersucht] = useState(false);
   const schema = z.object(teilSchema(art, teil)!.shape);
 
-  const pruefung = e.entwurf ? schema.safeParse(e.entwurf) : null;
-  const fehler: Record<string, string> = {};
-  if (pruefung && !pruefung.success) for (const i of pruefung.error.issues) fehler[i.path.join('.')] ??= i.message;
+  const { daten, fehler, pruefen } = pruefe(schema, e.entwurf, true);
   const sichtbar = Object.fromEntries(Object.entries(fehler).filter(([k]) => versucht || k.split('.')[0]! in e.geaendert));
 
   const m = useMutation({
@@ -33,22 +30,13 @@ export function useTeil(art: 'kandidat' | 'kunde', id: string, teil: string) {
       setVersucht(false);
       setMeldung({ art: 'ok', text: 'Gespeichert.' });
     },
-    onError: (err) =>
-      setMeldung(
-        istKonflikt(err)
-          ? { art: 'fehler', text: 'Jemand hat diese Angaben inzwischen geändert. Ihre Änderungen sind noch nicht gespeichert.', aktion: { label: 'Neu laden', onClick: () => { setMeldung(null); void q.refetch(); } } }
-          : { art: 'fehler', text: err.message },
-      ),
+    onError: (err) => setMeldung(speicherFehler(err, 'diese Angaben', () => { setMeldung(null); void q.refetch(); })),
   });
 
   const speichern = () => {
     setVersucht(true);
-    if (!pruefung?.success) {
-      setMeldung({ art: 'fehler', text: `Bitte prüfen: ${Object.values(fehler)[0]}` });
-      return;
-    }
-    const daten = pruefung.data as Daten;
-    m.mutate(Object.fromEntries(Object.keys(e.geaendert).filter((k) => k in schema.shape).map((k) => [k, daten[k]])));
+    if (!daten) return setMeldung(pruefen);
+    m.mutate(geaenderteFelder(schema, e.geaendert, daten));
   };
 
   return { q, entwurf: e.entwurf, set: e.set as (k: string, v: unknown) => void, dirty: e.dirty, fehler: sichtbar, meldung, busy: m.isPending, speichern, audit: q.data?.audit ?? null };

@@ -9,9 +9,9 @@ import { useDatensatz, useKontakte } from '@/lib/daten';
 import { fmtDatum, heute } from '@/lib/format';
 import { useVerlassenWarnen } from '@/lib/entwurf';
 import { can, useMe } from '@/lib/session';
-import { chf, useDokumente, useFilialen, zahl } from '@/lib/schritt5';
+import { chf, useBezugFilter, useDokumente, useFilialen, zahl } from '@/lib/schritt5';
 import { Button, Dialog, IconButton } from '@/components/ui';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, Block, Datum, JaNein, Mehrzeilig, Raster, Text, Wert, Zahl, fokusNeueZeile } from '@/components/form';
 import { Berater, ErfassungMutation } from '@/components/felder';
 import { DataTable, type Spalte } from '@/components/DataTable';
@@ -178,7 +178,7 @@ function FestForm({ fest, meldung, setMeldung }: { fest: Festvermittlung | null;
   if (!fest && (!me?.prefs.aktiverKandidatId || !me?.prefs.aktiverKundeId))
     return (
       <WorkArea teile={teile} ansicht="Festvermittlung - Neu" knoepfe={false}>
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen Kandidaten und einen Kunden wählen. Das Formular wird damit vorbelegt.</p>
+        <Hinweis>Bitte links einen Kandidaten und einen Kunden wählen. Das Formular wird damit vorbelegt.</Hinweis>
       </WorkArea>
     );
   const k = kandidat.data;
@@ -256,9 +256,7 @@ export function VermittlungHistory() {
   const navigate = useNavigate();
   const { data: me } = useMe();
   const darf = can(me, 'kandidat.schreiben');
-  const [bezug, setBezug] = useState<'kandidat' | 'kunde' | 'alle'>(me?.prefs.aktiverKandidatId ? 'kandidat' : 'alle');
-  const filter = bezug === 'kandidat' ? `kandidat=${me?.prefs.aktiverKandidatId ?? ''}` : bezug === 'kunde' ? `kunde=${me?.prefs.aktiverKundeId ?? ''}` : '';
-  const aktivFehlt = (bezug === 'kandidat' && !me?.prefs.aktiverKandidatId) || (bezug === 'kunde' && !me?.prefs.aktiverKundeId);
+  const { bezug, setBezug, filter, aktivFehlt } = useBezugFilter();
   const q = useQuery({ queryKey: ['festvermittlungen', filter], queryFn: () => api<FestZeile[]>(`/festvermittlungen?${filter}`), enabled: !aktivFehlt });
   const [druck, setDruck] = useState<FestZeile | null>(null);
   const docs = useDokumente({ festvermittlung: druck?.id }, !!druck);
@@ -283,7 +281,7 @@ export function VermittlungHistory() {
         <Button className="ml-auto" disabled={!darf} onClick={() => navigate('/vermittlung/neu')}>Neue Festvermittlung</Button>
       </div>
       {aktivFehlt ? (
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen {bezug === 'kandidat' ? 'Kandidaten' : 'Kunden'} wählen.</p>
+        <Hinweis>Bitte links einen {bezug === 'kandidat' ? 'Kandidaten' : 'Kunden'} wählen.</Hinweis>
       ) : (
         <DataTable
           titel="Festvermittlungen"

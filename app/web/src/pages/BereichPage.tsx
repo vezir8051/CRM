@@ -9,7 +9,7 @@ import { can, useMe } from '@/lib/session';
 import { useT } from '@/lib/i18n';
 import { useBearbeitung } from '@/lib/bearbeitung';
 import { useVorschau } from '@/lib/daten';
-import { Platzhalter, WorkArea, type Aktionen } from '@/components/WorkArea';
+import { Hinweis, Platzhalter, WorkArea, type Aktionen } from '@/components/WorkArea';
 import { AktivitaetDialog } from '@/layout/AktivitaetDialog';
 import { HistoryAnsicht } from '@/components/HistoryAnsicht';
 import { KandidatStammdatenForm } from './kandidat/Stammdaten';
@@ -94,7 +94,7 @@ function DatensatzAnsicht({ haupt, u, neu: neuEigen }: { haupt: Hauptpunkt; u: U
   if (!aktivId || (kopf.error instanceof ApiError && kopf.error.status === 404))
     return (
       <WorkArea teile={[t(haupt.label)]} ansicht={t(u.label)} aktionen={{ neu: neuAktion }} lohninfo={art === 'kandidat'}>
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Bitte links einen {wort} wählen oder mit «Neu» erfassen.</p>
+        <Hinweis>Bitte links einen {wort} wählen oder mit «Neu» erfassen.</Hinweis>
       </WorkArea>
     );
   if (!kopf.data) return <div className="p-4 text-muted">Laden …</div>;
@@ -104,7 +104,7 @@ function DatensatzAnsicht({ haupt, u, neu: neuEigen }: { haupt: Hauptpunkt; u: U
   if (u.recht && !can(me, u.recht))
     return (
       <WorkArea teile={teile} ansicht={t(u.label)} knoepfe={false}>
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Diese Angaben sieht nur das Backoffice.</p>
+        <Hinweis>Diese Angaben sieht nur das Backoffice.</Hinweis>
       </WorkArea>
     );
   if (teilSchema(art, u.key)) return <TeilBearbeiten key={kopf.data.id} art={art} id={kopf.data.id} teil={u.key} teile={teile} ansicht={t(u.label)} />;

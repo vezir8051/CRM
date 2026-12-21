@@ -1,12 +1,22 @@
 /* Hilfen für Verleih, Vermittlung und Korrespondenz (Schritt 5) */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { DokumentZeile, Vorlage } from '@crm/shared';
 import { api, ApiError } from './api';
+import { useMe } from './session';
 
 const CHF = new Intl.NumberFormat('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const chf = (x: number | null | undefined) => (x === null || x === undefined ? '' : CHF.format(x));
 
 export const useFilialen = () => useQuery({ queryKey: ['filialen'], queryFn: () => api<{ id: string; name: string }[]>('/filialen'), staleTime: 300_000 });
+
+/** History-Listen: Einträge des aktiven Kandidaten, des aktiven Kunden oder alle */
+export function useBezugFilter() {
+  const { data: me } = useMe();
+  const [bezug, setBezug] = useState<'kandidat' | 'kunde' | 'alle'>(me?.prefs.aktiverKandidatId ? 'kandidat' : 'alle');
+  const id = bezug === 'kandidat' ? me?.prefs.aktiverKandidatId : bezug === 'kunde' ? me?.prefs.aktiverKundeId : null;
+  return { bezug, setBezug, filter: bezug === 'alle' ? '' : `${bezug}=${id ?? ''}`, aktivFehlt: bezug !== 'alle' && !id };
+}
 
 /** Dokumente nach Bezug (leer = alle sichtbaren) */
 export function useDokumente(filter: { kandidat?: string | null; kunde?: string | null; einsatz?: string | null; festvermittlung?: string | null }, enabled = true) {

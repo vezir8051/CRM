@@ -1,4 +1,5 @@
 /* Liste nach Abschnitt 2: Sortieren per Spaltenkopf, Filter, Seitengrösse 25/50/100/200/500, Vor/Zurück, «0 - 25 von N» */
+import { norm } from '@/lib/format';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn, IconButton } from './ui';
@@ -14,7 +15,6 @@ export interface Spalte<R> {
 }
 
 const GROESSEN = [25, 50, 100, 200, 500] as const;
-const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export function DataTable<R extends { id: string }>({ titel, zeilen, spalten, aktionen, leer = 'Keine Einträge', laedt, startSort, zeileAktiv }: {
   titel: string;

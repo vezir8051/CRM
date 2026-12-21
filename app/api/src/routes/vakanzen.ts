@@ -8,7 +8,7 @@ import {
 import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import { activity, appUser, application, applicationVerlauf, candidate, candidateBeruf, contact, customer, kostenstelle, plzKoordinate, vacancy, vacancyBeruf } from '../db/schema';
-import { auditNew, ctxOf, heute, IdParam, like, need, Problem, veraltet } from '../http';
+import { auditNew, ctxOf, heute, IdParam, like, need, Problem, pruefeStand } from '../http';
 import { audit, history, nextNr, protokoll, pruefeBerater } from './stammdaten';
 
 
@@ -238,8 +238,7 @@ export async function vakanzenRoutes(app: FastifyInstance) {
     await pruefeBerater(a, felder.beraterId);
     return withCtx(ctxOf(a), async (tx) => {
       const [alt] = await tx.select({ m: vacancy.mutiertAm, k: vacancy.customerId }).from(vacancy).where(eq(vacancy.id, id)).for('update');
-      if (!alt) throw new Problem(404, 'Vakanz nicht gefunden');
-      if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
+      pruefeStand(alt, stand, 'Vakanz');
       await bezuegePruefen(tx, alt.k, felder);
       await tx.update(vacancy).set({ ...spalten(felder), mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(vacancy.id, id));
       if (felder.berufe) await berufeSpeichern(tx, a, id, felder.berufe);

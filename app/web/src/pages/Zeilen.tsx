@@ -8,9 +8,9 @@ import { api } from '@/lib/api';
 import { istKonflikt } from '@/lib/daten';
 import { fmtDatumZeit } from '@/lib/format';
 import { can, useMe } from '@/lib/session';
-import { Button, cn, Dialog, IconButton } from '@/components/ui';
+import { Button, Dialog, IconButton, Reiter } from '@/components/ui';
 import { DataTable, type Spalte } from '@/components/DataTable';
-import { WorkArea, type Meldung } from '@/components/WorkArea';
+import { Hinweis, WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, JaNein, Raster, Text, Zahl } from '@/components/form';
 
 const chf = new Intl.NumberFormat('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -171,31 +171,13 @@ export function LohndatenAnsicht({ kandidatId, teile, ansicht }: { kandidatId: s
 
   return (
     <WorkArea teile={teile} ansicht={ansicht} lohninfo meldung={z.meldung} aktionen={{ neu: darf && reiter === 'individuell' ? () => { z.speichern.reset(); setEdit({ alt: null }); } : undefined }}>
-      <div role="tablist" className="mb-2 flex gap-0.5 border-b border-line">
-        {(
-          [
-            ['individuell', 'Individuelle Lohndaten'],
-            ['abrechnungen', 'Lohnabrechnungen'],
-          ] as const
-        ).map(([k, l]) => (
-          <button
-            key={k}
-            role="tab"
-            type="button"
-            aria-selected={reiter === k}
-            onClick={() => setReiter(k)}
-            className={cn('-mb-px rounded-t-ui border px-3 py-1.5 text-[13px] font-medium', reiter === k ? 'border-line border-b-bg bg-bg text-fg' : 'border-transparent text-muted hover:text-fg')}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
+      <Reiter reiter={[['individuell', 'Individuelle Lohndaten'], ['abrechnungen', 'Lohnabrechnungen']] as const} wert={reiter} onChange={setReiter} />
       <div className="mb-2 grid max-w-md grid-cols-2 gap-2">
         <Auswahl label="Filiale" value={filiale} onChange={setFiliale} optionen={filialen} leer="Alle" />
         <Auswahl label="Jahr" value={jahr} onChange={setJahr} optionen={jahre.map(String)} leer="Alle" />
       </div>
       {reiter === 'abrechnungen' ? (
-        <p className="rounded-ui border border-line bg-surface px-4 py-6 text-center text-muted">Noch keine Lohnabrechnungen. Sie entstehen mit der Datenfreigabe (Schritt 6).</p>
+        <Hinweis>Noch keine Lohnabrechnungen. Sie entstehen mit der Datenfreigabe (Schritt 6).</Hinweis>
       ) : (
         <DataTable
           titel="Individuelle Lohndaten"

@@ -53,7 +53,6 @@ export interface FreigabeHistoryZeile {
 export const STATISTIK_BEREICHE = ['mitarbeiter', 'kunden', 'allgemein'] as const;
 export type StatistikBereich = (typeof STATISTIK_BEREICHE)[number];
 export const EXPORT_FORMATE = ['pdf', 'xlsx', 'docx'] as const;
-export type ExportFormat = (typeof EXPORT_FORMATE)[number];
 
 export interface StatistikDef {
   id: string;

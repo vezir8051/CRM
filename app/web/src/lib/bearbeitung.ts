@@ -4,8 +4,8 @@ import { useLocation, useNavigate } from 'react-router';
 import { z } from 'zod';
 import { KandidatFelder, KundeFelder, type Kandidat, type Kunde } from '@crm/shared';
 import type { Meldung } from '@/components/WorkArea';
-import { useEntwurf } from './entwurf';
-import { istKonflikt, useDatensatz, useSpeichern } from './daten';
+import { geaenderteFelder, pruefe, speicherFehler, useEntwurf } from './entwurf';
+import { useDatensatz, useSpeichern } from './daten';
 import { useMe } from './session';
 
 type Art = 'kandidat' | 'kunde';
@@ -32,20 +32,15 @@ export function useBearbeitung<A extends Art>(art: A, id: string | null | undefi
   const loc = useLocation();
   const [meldung, setMeldung] = useState<Meldung | null>((loc.state as { meldung?: Meldung } | null)?.meldung ?? null);
 
-  const pruefung = e.entwurf ? SCHEMA[art].safeParse(e.entwurf) : null;
-  const fehler: Record<string, string> = {};
-  if (pruefung && !pruefung.success) for (const i of pruefung.error.issues) fehler[String(i.path[0])] ??= i.message;
+  const { daten, fehler, pruefen } = pruefe(SCHEMA[art], e.entwurf);
   // Fehler erst zeigen, wenn das Feld geändert wurde oder nach einem Speicherversuch
   const [versucht, setVersucht] = useState(false);
   const sichtbareFehler = Object.fromEntries(Object.entries(fehler).filter(([k]) => versucht || k in e.geaendert));
 
   const speichere = () => {
     setVersucht(true);
-    if (!pruefung?.success) {
-      setMeldung({ art: 'fehler', text: `Bitte prüfen: ${Object.values(fehler)[0]}` });
-      return;
-    }
-    const felder = neu ? pruefung.data : Object.fromEntries(Object.keys(e.geaendert).filter((k) => k in SCHEMA[art].shape).map((k) => [k, (pruefung.data as Record<string, unknown>)[k]]));
+    if (!daten) return setMeldung(pruefen);
+    const felder = neu ? daten : geaenderteFelder(SCHEMA[art], e.geaendert, daten);
     speichern.mutate(
       { id: neu ? undefined : id!, stand: neu ? undefined : (original as D).mutiertAm, felder: felder as never },
       {
@@ -56,12 +51,7 @@ export function useBearbeitung<A extends Art>(art: A, id: string | null | undefi
           if (neu) navigate(`/${art}/${ansicht}`, { replace: true, state: { meldung: m } });
           else setMeldung(m);
         },
-        onError: (err) =>
-          setMeldung(
-            istKonflikt(err)
-              ? { art: 'fehler', text: 'Jemand hat den Datensatz inzwischen geändert. Ihre Änderungen sind noch nicht gespeichert.', aktion: { label: 'Neu laden', onClick: () => { setMeldung(null); void q.refetch(); } } }
-              : { art: 'fehler', text: err.message },
-          ),
+        onError: (err) => setMeldung(speicherFehler(err, 'den Datensatz', () => { setMeldung(null); void q.refetch(); })),
       },
     );
   };

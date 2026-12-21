@@ -12,9 +12,9 @@ import {
 import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import { appUser, branch, candidate, contact, customer, einsatz, festvermittlung, kostenstelle, rapport, regelwert, vorlage, vorschuss } from '../db/schema';
-import { auditNew, ctxOf, heute, IdParam, need, needEines, Problem, veraltet } from '../http';
+import { auditNew, ctxOf, heute, IdParam, need, needEines, Problem, pruefeStand } from '../http';
 import { aktivitaet, dokumentAusVorlage } from './dokumente';
-import { audit, nextNr, protokoll, pruefeBerater } from './stammdaten';
+import { audit, loeschen, nextNr, protokoll, pruefeBerater } from './stammdaten';
 
 const name = (n: string | null, v: string | null) => `${n ?? ''} ${v ?? ''}`.trim();
 
@@ -72,7 +72,6 @@ async function einsatzLaden(tx: Tx, id: string): Promise<Einsatz> {
     .where(eq(einsatz.id, id));
   if (!r) throw new Problem(404, 'Einsatz nicht gefunden', 'Er existiert nicht oder gehört zu einer anderen Filiale.');
   const e = r.e;
-  const [s] = await tx.select({ s: sql<number>`coalesce(sum(${rapport.stundenMa}), 0)::float8` }).from(rapport).where(eq(rapport.einsatzId, id));
   return {
     id: e.id, nr: e.nr, branchId: e.branchId, filiale: r.filiale, kundeId: e.customerId, kunde: r.ort ? `${r.firma}, ${r.ort}` : r.firma,
     kandidatId: e.candidateId, kandidat: name(r.cn, r.cv), ab: e.ab, abZeit: e.abZeit, endeVoraussichtlich: e.endeVoraussichtlich ?? '',
@@ -80,7 +79,7 @@ async function einsatzLaden(tx: Tx, id: string): Promise<Einsatz> {
     einsatzdauer: e.einsatzdauer as Einsatz['einsatzdauer'], kontaktId: e.contactId, meldenBei: e.meldenBei, kostenstelleId: e.kostenstelleId, plz: e.plz,
     arbeitsort: e.arbeitsort, kanton: e.kanton as Einsatz['kanton'], arbeitszeit: e.arbeitszeit, beschaeftigungsgrad: e.beschaeftigungsgrad, gav: e.gav, lohnklasse: e.lohnklasse,
     kalkulation: { ...e.kalkulation, kumuliert: e.kalkulation.kumuliert ?? false }, spesen: e.spesen, beraterId: e.beraterId, berater: r.berater ?? '', beraterAnteil: e.beraterAnteil,
-    signatur: e.signatur as Einsatz['signatur'], stunden: s?.s ?? 0, ...audit(e),
+    signatur: e.signatur as Einsatz['signatur'], ...audit(e),
   };
 }
 
@@ -91,7 +90,6 @@ async function einsatzZeilen(tx: Tx, wo: SQL | undefined): Promise<EinsatzZeile[
       visum: appUser.visum,
       sMa: sql<number>`(SELECT coalesce(sum(r.stunden_ma), 0)::float8 FROM rapport r WHERE r.einsatz_id = ${einsatz.id})`,
       sKu: sql<number>`(SELECT coalesce(sum(r.stunden_ku), 0)::float8 FROM rapport r WHERE r.einsatz_id = ${einsatz.id})`,
-      vertraege: sql<number>`(SELECT count(*)::int FROM dokument d WHERE d.einsatz_id = ${einsatz.id} AND d.typ <> 'Zusatzdokument')`,
     })
     .from(einsatz)
     .innerJoin(customer, eq(customer.id, einsatz.customerId))
@@ -106,7 +104,6 @@ async function einsatzZeilen(tx: Tx, wo: SQL | undefined): Promise<EinsatzZeile[
       id: e.id, nr: e.nr, von: e.ab, bis: e.kuendigungAm ?? e.endeVoraussichtlich ?? '', kundeId: e.customerId, firma: r.firma, kandidatId: e.candidateId,
       name: name(r.cn, r.cv), einsatzAls: e.einsatzAls, gav: e.gav, lohn: e.kalkulation.basislohn, tarif: k.tarif, marge: k.marge, faktor: k.faktor,
       stundenMa: r.sMa, stundenKu: r.sKu, bewilligung: r.bw, bewilligungBis: r.bwBis ?? '', visum: r.visum ?? e.erfasstVisum, signatur: e.signatur,
-      vertraege: r.vertraege,
     };
   });
 }
@@ -261,8 +258,7 @@ export async function verleihRoutes(app: FastifyInstance) {
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
       const [alt] = await tx.select({ m: regelwert.mutiertAm }).from(regelwert).where(eq(regelwert.id, id)).for('update');
-      if (!alt) throw new Problem(404, 'Regelwert nicht gefunden');
-      if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
+      pruefeStand(alt, stand, 'Regelwert');
       const { gueltigBis, ...rest } = felder;
       const [r] = await tx
         .update(regelwert)
@@ -277,13 +273,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   app.delete('/api/regelwert/:id', async (req) => {
     needEines(req, 'einstellungen.verwalten', 'lohn.schreiben');
     const { id } = IdParam.parse(req.params);
-    const a = req.auth;
-    return withCtx(ctxOf(a), async (tx) => {
-      const r = await tx.delete(regelwert).where(eq(regelwert.id, id)).returning({ id: regelwert.id });
-      if (!r.length) throw new Problem(404, 'Regelwert nicht gefunden');
-      await protokoll(tx, a, 'loeschen', 'regelwert', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, regelwert, id, 'Regelwert'));
   });
 
   /* ---------- Einsatz ---------- */
@@ -352,8 +342,7 @@ export async function verleihRoutes(app: FastifyInstance) {
     await pruefeBerater(a, felder.beraterId);
     return withCtx(ctxOf(a), async (tx) => {
       const [alt] = await tx.select({ m: einsatz.mutiertAm, k: einsatz.customerId }).from(einsatz).where(eq(einsatz.id, id)).for('update');
-      if (!alt) throw new Problem(404, 'Einsatz nicht gefunden');
-      if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
+      pruefeStand(alt, stand, 'Einsatz');
       await bezuegePruefen(tx, a, alt.k, felder);
       await tx.update(einsatz).set({ ...einsatzSpalten(felder), mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(einsatz.id, id));
       await protokoll(tx, a, 'aendern', 'einsatz', id, Object.keys(felder));
@@ -368,10 +357,7 @@ export async function verleihRoutes(app: FastifyInstance) {
     return withCtx(ctxOf(a), async (tx) => {
       const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(rapport).where(eq(rapport.einsatzId, id));
       if (n && n.n > 0) throw new Problem(409, 'Einsatz hat Rapporte', 'Ein Einsatz mit erfassten Stunden kann nicht gelöscht werden. Bitte zuerst die Rapporte löschen.');
-      const r = await tx.delete(einsatz).where(eq(einsatz.id, id)).returning({ id: einsatz.id });
-      if (!r.length) throw new Problem(404, 'Einsatz nicht gefunden');
-      await protokoll(tx, a, 'loeschen', 'einsatz', id);
-      return { ok: true };
+      return loeschen(tx, a, einsatz, id, 'Einsatz');
     });
   });
 
@@ -461,13 +447,7 @@ export async function verleihRoutes(app: FastifyInstance) {
   app.delete('/api/vorschuss/:id', async (req) => {
     need(req, 'lohn.schreiben');
     const { id } = IdParam.parse(req.params);
-    const a = req.auth;
-    return withCtx(ctxOf(a), async (tx) => {
-      const r = await tx.delete(vorschuss).where(eq(vorschuss.id, id)).returning({ id: vorschuss.id });
-      if (!r.length) throw new Problem(404, 'Vorschuss nicht gefunden');
-      await protokoll(tx, a, 'loeschen', 'vorschuss', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, vorschuss, id, 'Vorschuss'));
   });
 
   /* ---------- Festvermittlung ---------- */
@@ -523,8 +503,7 @@ export async function verleihRoutes(app: FastifyInstance) {
     await pruefeBerater(a, felder.beraterId);
     return withCtx(ctxOf(a), async (tx) => {
       const [alt] = await tx.select({ m: festvermittlung.mutiertAm, k: festvermittlung.customerId }).from(festvermittlung).where(eq(festvermittlung.id, id)).for('update');
-      if (!alt) throw new Problem(404, 'Festvermittlung nicht gefunden');
-      if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
+      pruefeStand(alt, stand, 'Festvermittlung');
       await bezuegePruefen(tx, a, alt.k, felder);
       await tx.update(festvermittlung).set({ ...festSpalten(felder), mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(festvermittlung.id, id));
       await protokoll(tx, a, 'aendern', 'festvermittlung', id, Object.keys(felder));
@@ -535,12 +514,6 @@ export async function verleihRoutes(app: FastifyInstance) {
   app.delete('/api/festvermittlung/:id', async (req) => {
     need(req, 'kandidat.schreiben', 'kunde.schreiben');
     const { id } = IdParam.parse(req.params);
-    const a = req.auth;
-    return withCtx(ctxOf(a), async (tx) => {
-      const r = await tx.delete(festvermittlung).where(eq(festvermittlung.id, id)).returning({ id: festvermittlung.id });
-      if (!r.length) throw new Problem(404, 'Festvermittlung nicht gefunden');
-      await protokoll(tx, a, 'loeschen', 'festvermittlung', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, festvermittlung, id, 'Festvermittlung'));
   });
 }

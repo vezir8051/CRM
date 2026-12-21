@@ -1,7 +1,7 @@
 /* Schritt 5: Korrespondenz. Vorlagen (Platzhalter), Dokumente erstellen (PDF), Dokumentablage, Zusatzdokumente.
    Jedes erstellte Dokument schreibt eine Aktivität (Abschnitt 8). */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { and, desc, eq, getTableColumns, inArray, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, type SQL } from 'drizzle-orm';
 import {
   DokumentErstellen, DokumenteFilter, kalkulieren, honorarRechnen, UPLOAD_MAX, UPLOAD_TYPEN, VorlageAendern, vorlageErraten, VorlageFelder,
   type DokumentZeile, type Vorlage, type VorlageFuer,
@@ -9,10 +9,10 @@ import {
 import type { Auth } from '../auth/session';
 import { withCtx, type Tx } from '../db/client';
 import { activity, appUser, branch, candidate, contact, customer, dokument, einsatz, festvermittlung, vorlage } from '../db/schema';
-import { auditNew, ctxOf, dateiname, heute, IdParam, need, Problem, veraltet } from '../http';
+import { auditNew, ctxOf, dateiname, heute, IdParam, need, Problem, pruefeStand } from '../http';
 import { chf, datumCh, fuellen, textPdf } from '../pdf';
 import { DOCX, docxFuellen, docxText } from '../word';
-import { audit, nextNr, protokoll } from './stammdaten';
+import { audit, loeschen, nextNr, protokoll } from './stammdaten';
 
 
 // Ohne die Word-Datei selbst: die Liste bleibt klein
@@ -266,8 +266,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
     const a = req.auth;
     return withCtx(ctxOf(a), async (tx) => {
       const [alt] = await tx.select({ m: vorlage.mutiertAm, inhalt: vorlage.inhalt }).from(vorlage).where(eq(vorlage.id, id)).for('update');
-      if (!alt) throw new Problem(404, 'Vorlage nicht gefunden');
-      if (alt.m.toISOString() !== new Date(stand).toISOString()) throw veraltet();
+      pruefeStand(alt, stand, 'Vorlage');
       // Neuer Text ersetzt eine Word-Datei
       const ohneWord = felder.inhalt !== undefined && felder.inhalt !== alt.inhalt ? { datei: null, dateiname: '' } : {};
       const [r] = await tx.update(vorlage).set({ ...felder, ...ohneWord, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(vorlage.id, id)).returning();
@@ -295,13 +294,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
   app.delete('/api/vorlage/:id', async (req) => {
     need(req, 'kunde.schreiben');
     const { id } = IdParam.parse(req.params);
-    const a = req.auth;
-    return withCtx(ctxOf(a), async (tx) => {
-      const r = await tx.delete(vorlage).where(eq(vorlage.id, id)).returning({ id: vorlage.id });
-      if (!r.length) throw new Problem(404, 'Vorlage nicht gefunden');
-      await protokoll(tx, a, 'loeschen', 'vorlage', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, vorlage, id, 'Vorlage'));
   });
 
   /* ---------- Dokumente ---------- */
@@ -357,13 +350,7 @@ export async function dokumenteRoutes(app: FastifyInstance) {
   app.delete('/api/dokument/:id', async (req) => {
     need(req, 'kandidat.schreiben');
     const { id } = IdParam.parse(req.params);
-    const a = req.auth;
-    return withCtx(ctxOf(a), async (tx) => {
-      const r = await tx.delete(dokument).where(eq(dokument.id, id)).returning({ id: dokument.id });
-      if (!r.length) throw new Problem(404, 'Dokument nicht gefunden');
-      await protokoll(tx, a, 'loeschen', 'dokument', id);
-      return { ok: true };
-    });
+    return withCtx(ctxOf(req.auth), (tx) => loeschen(tx, req.auth, dokument, id, 'Dokument'));
   });
 
   /** Zusatzdokument zum Einsatz hochladen (PDF, JPEG, PNG bis 5 MB); Name im Kopf x-dateiname */
@@ -395,15 +382,6 @@ export async function dokumenteRoutes(app: FastifyInstance) {
       await aktivitaet(tx, a, { branchId: e.branchId, candidateId: e.candidateId, customerId: e.customerId, contactId: e.contactId }, 'Dokument', `Zusatzdokument zu Einsatz ${e.nr}`, name);
       await protokoll(tx, a, 'erfassen', 'dokument', d!.id);
       return (await dokumentZeilen(tx, eq(dokument.id, d!.id)))[0]!;
-    });
-  });
-
-  /** Für Einsatz-Dokumente: passende Vorlagen nach Typ */
-  app.get('/api/vorlagen/typen', async (req) => {
-    need(req, 'kandidat.lesen');
-    return withCtx(ctxOf(req.auth), async (tx) => {
-      const r = await tx.selectDistinct({ typ: vorlage.typ }).from(vorlage).where(inArray(vorlage.fuer, ['einsatz', 'festvermittlung']));
-      return r.map((x) => x.typ);
     });
   });
 }

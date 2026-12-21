@@ -1,5 +1,26 @@
 /* Bearbeitungsstand eines Datensatzes: Entwurf, geänderte Felder, Speichern mit Konfliktprüfung */
 import { useEffect, useMemo, useState } from 'react';
+import type { z } from 'zod';
+import type { Meldung } from '@/components/WorkArea';
+import { istKonflikt } from './daten';
+
+/** Entwurf im Browser prüfen. tief: Fehler pro Pfad («berufe.0.beruf»), sonst pro Feld */
+export function pruefe(schema: z.ZodObject, entwurf: object | undefined, tief = false) {
+  const p = entwurf ? schema.safeParse(entwurf) : null;
+  const fehler: Record<string, string> = {};
+  if (p && !p.success) for (const i of p.error.issues) fehler[tief ? i.path.join('.') : String(i.path[0])] ??= i.message;
+  return { daten: p?.success ? (p.data as Record<string, unknown>) : null, fehler, pruefen: { art: 'fehler', text: `Bitte prüfen: ${Object.values(fehler)[0]}` } as Meldung };
+}
+
+/** Nur die geänderten Felder des Schemas (für eine Änderung) */
+export const geaenderteFelder = (schema: z.ZodObject, geaendert: object, daten: Record<string, unknown>) =>
+  Object.fromEntries(Object.keys(geaendert).filter((k) => k in schema.shape).map((k) => [k, daten[k]]));
+
+/** Meldung nach einem Fehler beim Speichern; bei einem Konflikt mit «Neu laden» */
+export const speicherFehler = (err: Error, was: string, neuLaden: () => void): Meldung =>
+  istKonflikt(err)
+    ? { art: 'fehler', text: `Jemand hat ${was} inzwischen geändert. Ihre Änderungen sind noch nicht gespeichert.`, aktion: { label: 'Neu laden', onClick: neuLaden } }
+    : { art: 'fehler', text: err.message };
 
 /** Anzahl Formulare mit ungespeicherten Änderungen */
 let offen = 0;

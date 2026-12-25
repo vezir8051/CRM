@@ -457,6 +457,7 @@ describe('Schritt 4: Vakanzen, Bewerbung, Suche', () => {
     const liste = (await get(vha, '/api/plz')).json() as { plz: string; kanton: string; orte: string[] }[];
     expect(liste.length).toBeGreaterThan(3000);
     expect(liste.find((z) => z.plz === '8400')).toEqual({ plz: '8400', kanton: 'ZH', orte: ['Winterthur'] });
+    expect(liste.find((z) => z.plz === '3000')).toEqual({ plz: '3000', kanton: 'BE', orte: ['Bern'] });
     expect(liste.find((z) => z.plz === '8640')!.orte).toEqual(['Hurden', 'Rapperswil SG']);
     expect((await app.inject({ method: 'GET', url: '/api/plz' })).statusCode).toBe(401);
   });
@@ -927,6 +928,7 @@ describe('Schritt 7: Datenschutz (Abschnitt 9)', () => {
     const pdf = await get(sme, `/api/kandidat/${kand.id}/auskunft`);
     expect(pdf.statusCode).toBe(200);
     expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.headers['content-disposition']).toContain('inline');
     expect(pdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
     expect((await get(vha, '/api/protokoll')).statusCode).toBe(403);
     const p = (await get(sme, `/api/protokoll?tage=1&datensatz=${kand.id}`)).json() as ProtokollZeile[];

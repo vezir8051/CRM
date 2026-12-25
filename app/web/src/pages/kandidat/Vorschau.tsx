@@ -43,7 +43,7 @@ export function KandidatVorschauAnsicht({ v }: { v: KandidatVorschau }) {
         </Raster>
         {ds && (
           <div className="mt-2 flex flex-wrap gap-2">
-            <a className="inline-flex h-8 items-center rounded-ui border border-line bg-surface px-3 text-[13px] font-medium hover:bg-surface-2" href={`/api/kandidat/${k.id}/auskunft`} download>
+            <a className="inline-flex h-8 items-center rounded-ui border border-line bg-surface px-3 text-[13px] font-medium hover:bg-surface-2" href={`/api/kandidat/${k.id}/auskunft`} target="_blank" rel="noopener">
               Auskunft (PDF)
             </a>
             <Button onClick={() => navigate(`/system/datenschutz?ansicht=protokoll&datensatz=${k.id}`)}>Zugriffsprotokoll</Button>

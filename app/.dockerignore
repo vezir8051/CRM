@@ -6,3 +6,4 @@
 **/*.log
 **/*.tsbuildinfo
 **/coverage
+desktop

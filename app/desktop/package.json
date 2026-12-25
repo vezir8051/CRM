@@ -1,0 +1,53 @@
+{
+  "name": "rapport-crm-desktop",
+  "productName": "Rapport CRM",
+  "version": "0.1.0",
+  "description": "Rapport CRM als Desktop-Software (Demo mit erfundenen Testdaten)",
+  "author": "Rapport CRM",
+  "private": true,
+  "type": "module",
+  "main": "out/main.mjs",
+  "scripts": {
+    "bauen": "node bauen.mjs",
+    "start": "node bauen.mjs && electron .",
+    "paket": "node bauen.mjs --win && node paket.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.25.0",
+    "pg": "^8.23.1"
+  },
+  "build": {
+    "appId": "ch.rapport-crm.desktop",
+    "productName": "Rapport CRM",
+    "asar": false,
+    "npmRebuild": false,
+    "files": [
+      "out/**",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "de",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "out/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Rapport-CRM-Demo-Setup-${version}.exe",
+      "shortcutName": "Rapport CRM"
+    },
+    "publish": null
+  }
+}

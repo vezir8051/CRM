@@ -184,7 +184,7 @@ function Aktivitaeten() {
           ))}
         </fieldset>
         <span className="ml-auto flex items-center">
-          <IconButton label={filterOffen ? 'Filter ausblenden' : 'Filter einblenden'} aria-expanded={filterOffen} onClick={() => setFilterOffen((x) => !x)} className={cn(aktiv && 'text-accent')}>
+          <IconButton label={filterOffen ? 'Filter ausblenden' : 'Filter einblenden'} aria-expanded={filterOffen} onClick={() => setFilterOffen((x) => !x)} className={cn(aktiv && 'text-accent!')}>
             <Filter size={16} />
           </IconButton>
           <a

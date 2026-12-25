@@ -233,7 +233,7 @@ export async function datenschutzRoutes(app: FastifyInstance) {
     const pdf = await textPdf({ titel: r.titel, text: r.text, fuss: `${r.titel} · ${datumCh(heute())} · vertraulich`, test: r.test });
     return reply
       .header('content-type', 'application/pdf')
-      .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${r.titel} ${heute()}.pdf`)}`)
+      .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(`${r.titel} ${heute()}.pdf`)}`)
       .header('cache-control', 'private, no-store')
       .header('x-content-type-options', 'nosniff')
       .send(pdf);

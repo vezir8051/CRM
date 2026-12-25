@@ -850,6 +850,8 @@ plz;kanton;e;n;orte
 2952;JU;2579189;1250752;Cornol
 2953;JU;2582296;1251260;Fregiécourt|Pleujouse
 2954;JU;2582356;1249874;Asuel
+# 3000: Ergänzung, nicht aus swisstopo. PLZ der Post ohne eigenes Gebiet (z. B. «3000 Bern 65»). Koordinaten berechnet: Mittelwert der Berner PLZ 3004 bis 3027.
+3000;BE;2598926;1199587;Bern
 3004;BE;2600552;1202327;Bern
 3005;BE;2600827;1198852;Bern
 3006;BE;2602266;1199134;Bern

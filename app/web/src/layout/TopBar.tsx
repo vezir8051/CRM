@@ -154,7 +154,7 @@ const TEXTE: Record<Exclude<Info, null>, { titel: string; text: React.ReactNode 
     titel: 'Infoboard',
     text: (
       <ul className="list-disc space-y-1.5 pl-5">
-        <li>Schritt 1: Grundgerüst mit Anmeldung, Listen, Menü und Testdaten.</li>
+        <li>Kandidaten, Kunden, Bewerbungen, Verleih, Festvermittlung, Korrespondenz und Auswertungen sind in Betrieb.</li>
         <li>Alle Daten in dieser Umgebung sind erfundene Testdaten.</li>
       </ul>
     ),
@@ -172,6 +172,7 @@ const TEXTE: Record<Exclude<Info, null>, { titel: string; text: React.ReactNode 
             ['Esc', 'Suche leeren / Dialog schliessen'],
             ['Alt+1 / 2 / 3', 'Kandidaten / Kunden / Kontakte'],
             ['Alt+A', 'Neue Aktivität'],
+            ['Ctrl+S', 'Speichern'],
           ].map(([k, v]) => (
             <tr key={k} className="border-b border-line last:border-0">
               <td className="py-1.5 pr-4 font-mono whitespace-nowrap">{k}</td>

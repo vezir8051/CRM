@@ -5,8 +5,7 @@
 import { BrowserWindow, Menu, Tray, app, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer as httpServer, request as httpAnfrage } from 'node:http';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -30,6 +29,8 @@ let tray = null;
 let api = null;
 let suchStopp = null; // Server: stoppt die Antwort auf die Netzsuche
 let weiterleiter = null; // Client: leitet das Fenster an den Server-PC weiter
+let startLauf = null; // der laufende Start: beim Beenden wird er abgewartet, nie mittendrin verlassen
+let neuWahl = false; // «Verbindung ändern»: nach dem Beenden neu wählen
 let ziel = null; // Client: Adresse des Server-PCs (URL)
 let netzOffen = true; // Server: dürfen die anderen PCs zugreifen (Windows-Firewall)?
 let geheim = null;
@@ -89,12 +90,17 @@ const erreichbar = (url) => fetch(`${url}/api/health`, { signal: AbortSignal.tim
 
 /** Adressen dieses PCs im Büronetz (ohne Docker, WSL und andere virtuelle Netze) */
 function netzAdressen() {
-  const a = [];
-  for (const [name, liste] of Object.entries(networkInterfaces())) {
-    if (/vethernet|wsl|docker|virtual|vmware|hyper-v|loopback|bluetooth|tailscale|zerotier/i.test(name)) continue;
-    for (const n of liste ?? []) if (n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.')) a.push(n.address);
-  }
-  return a;
+  const sammeln = (ohne) => {
+    const a = [];
+    for (const [name, liste] of Object.entries(networkInterfaces())) {
+      if (ohne.test(name)) continue;
+      for (const n of liste ?? []) if (n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.')) a.push(n.address);
+    }
+    return a;
+  };
+  const a = sammeln(/vethernet|wsl|docker|virtual|vmware|hyper-v|loopback|bluetooth|tailscale|zerotier/i);
+  // Hängt die Netzkarte an einem Hyper-V-Switch, heisst auch das echte Büronetz «vEthernet (…)»: dann nur die sicher internen weglassen
+  return a.length ? a : sammeln(/\((wsl|default switch|docker|nat)|loopback|bluetooth/i);
 }
 
 /** Passwörter und Schlüssel: beim ersten Start zufällig erzeugt, nur im Benutzerordner, nie im Code */
@@ -115,20 +121,27 @@ function geheimnisse() {
 // ---------- Server: Datenbank, Programm-Server, Freigabe im Netz ----------
 
 async function datenbankStarten(g) {
+  // Einrichten in einem Zwischenordner, erst nach Erfolg umbenennen: Ein Abbruch mittendrin (Absturz, Strom weg)
+  // hinterlässt so nie eine halbe Datenbank, die als fertig gilt.
+  const neu = `${dbOrdner}.neu`;
+  const pw = join(daten, 'pw.tmp');
+  rmSync(neu, { recursive: true, force: true });
+  rmSync(pw, { force: true });
   if (!existsSync(join(dbOrdner, 'PG_VERSION'))) {
     status('Datenbank wird eingerichtet (nur beim ersten Start) …');
-    const pw = join(daten, 'pw.tmp');
+    rmSync(dbOrdner, { recursive: true, force: true });
     writeFileSync(pw, g.pgSuper, { mode: 0o600 });
-    const basis = ['-D', dbOrdner, '-U', 'postgres', '-A', 'scram-sha-256', '--pwfile', pw, '-E', 'UTF8', '--locale=C'];
+    const basis = ['-D', neu, '-U', 'postgres', '-A', 'scram-sha-256', '--pwfile', pw, '-E', 'UTF8', '--locale=C'];
     try {
       // Deutsche Sortierung (ä bei a). Geht das auf einem Computer nicht, dann ohne.
       await lauf(pgProgramm('initdb'), [...basis, '--locale-provider=icu', '--icu-locale=de-CH']).catch(() => {
-        rmSync(dbOrdner, { recursive: true, force: true });
+        rmSync(neu, { recursive: true, force: true });
         return lauf(pgProgramm('initdb'), basis);
       });
     } finally {
       rmSync(pw, { force: true });
     }
+    renameSync(neu, dbOrdner);
   }
   // Läuft sie noch von einem Absturz her? Dann sauber stoppen.
   if (await pgCtl(['status']).then(() => true, () => false)) await pgCtl(['stop', '-m', 'fast', '-w']);
@@ -152,8 +165,6 @@ async function datenbankStarten(g) {
 }
 
 async function serverStarten(g, dbUrl) {
-  // Der Port ist fest: Die anderen PCs und die Firewall-Freigabe kennen genau diesen.
-  if (await belegt(PORT)) throw new Error(`Der Port ${PORT} ist auf diesem PC schon belegt. Läuft Rapport CRM schon, zum Beispiel unter einem anderen Windows-Benutzer?`);
   api = spawn(process.execPath, [join(hier, 'api-start.mjs')], {
     env: {
       ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'development', // development: Cookie ohne «Secure», solange die Verbindung nicht verschlüsselt ist
@@ -185,27 +196,29 @@ async function firewallFreigeben() {
   if (await steht()) return true;
   const { response } = await frage({
     type: 'info', title: 'Freigabe in der Windows-Firewall', message: 'Zugriff für die anderen PCs im Büro erlauben',
-    detail: 'Damit sich die anderen PCs verbinden können, braucht es eine Freigabe in der Windows-Firewall. Sie gilt nur für das eigene Netz.\n\nWindows fragt gleich nach der Erlaubnis: bitte mit «Ja» bestätigen. Dafür braucht es ein Konto mit Administrator-Rechten.',
+    detail: 'Damit sich die anderen PCs verbinden können, braucht es eine Freigabe in der Windows-Firewall. Sie gilt für Geräte im gleichen Netz wie dieser PC, auch in einem fremden Netz: Den Server-PC darum nicht in fremde Netze mitnehmen (zum Beispiel Hotel-WLAN).\n\nWindows fragt gleich nach der Erlaubnis: bitte mit «Ja» bestätigen. Dafür braucht es ein Konto mit Administrator-Rechten.',
     buttons: ['Freigeben', 'Später'], defaultId: 0, cancelId: 1,
   });
   let grund = 'Die Freigabe wurde auf später verschoben.';
   if (response === 0) {
-    const ps = (text) => `'${text.replace(/'/g, "''")}'`;
+    const powershell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const kodiert = (text) => Buffer.from(text, 'utf16le').toString('base64');
     const regel = (art, port) => `netsh advfirewall firewall add rule name="${FIREWALL_REGEL}" dir=in action=allow protocol=${art} localport=${port} remoteip=localsubnet program="$e" | Out-Null`;
     // Zuerst alle eingehenden Regeln für genau dieses Programm weg (auch Sperren von Windows), dann die zwei Freigaben
     const innen = [
-      `$e = ${ps(exe)}`, 'netsh advfirewall firewall delete rule name=all dir=in program="$e" | Out-Null',
+      // Pfade kodiert einsetzen: so kann kein Zeichen im Benutzernamen (Apostroph, $ …) das Skript verändern
+      `$e = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${kodiert(exe)}'))`, 'netsh advfirewall firewall delete rule name=all dir=in program="$e" | Out-Null',
       regel('TCP', PORT), 'if ($LASTEXITCODE -ne 0) { exit 2 }', regel('UDP', SUCH_PORT), 'if ($LASTEXITCODE -ne 0) { exit 3 }', 'exit 0',
     ].join('\n');
     const aussen = [
       'try {',
-      `  $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${kodiert(innen)}'`,
+      `  $ps = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${kodiert(powershell)}'))`,
+      `  $p = Start-Process -FilePath $ps -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${kodiert(innen)}'`,
       '  exit $p.ExitCode',
       '} catch { exit 1223 }', // abgelehnt oder keine Administrator-Rechte
     ].join('\n');
     const code = await new Promise((ok) => {
-      const p = spawn(join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', kodiert(aussen)], { windowsHide: true, stdio: 'ignore' });
+      const p = spawn(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', kodiert(aussen)], { windowsHide: true, stdio: 'ignore' });
       p.on('error', () => ok(-1));
       p.on('exit', (c) => ok(c ?? -1));
     });
@@ -219,37 +232,60 @@ async function firewallFreigeben() {
   }
   await frage({
     type: 'warning', title: 'Rapport CRM', message: 'Die anderen PCs können sich noch nicht verbinden',
-    detail: `${grund}\n\nDieser PC arbeitet vorerst allein. Beim nächsten Start fragt das Programm wieder.`,
+    detail: `${grund}\n\nDieser PC arbeitet vorerst allein. Rapport CRM beenden und neu starten: dann fragt das Programm wieder.`,
     buttons: ['Verstanden'],
   });
   return false;
 }
 
+/** Zwischen den Schritten des Starts: Wird gerade beendet, hier aufhören (der laufende Schritt ist dann sauber fertig) */
+class Abbruch extends Error {}
+const weiter = () => { if (amBeenden || schluss) throw new Abbruch('Start abgebrochen'); };
+
 async function alsServer() {
   await fensterOeffnen();
+  // Der Port ist fest: Die anderen PCs und die Firewall-Freigabe kennen genau diesen. Darum zuerst prüfen.
+  if (await belegt(PORT)) throw new Error(`Der Port ${PORT} ist auf diesem PC schon belegt. Läuft Rapport CRM schon, zum Beispiel unter einem anderen Windows-Benutzer?`);
   netzOffen = await firewallFreigeben();
+  weiter();
   geheim = geheimnisse();
   status('Datenbank startet …');
   const db = await datenbankStarten(geheim);
+  weiter();
   status('Tabellen werden geprüft …');
   await knoten('db/migrate.mjs', { DATABASE_URL_OWNER: db.owner });
+  weiter();
   await knoten('db/seed.mjs', { DATABASE_URL_OWNER: db.owner, SEED_PASSWORD: geheim.seedPasswort, SEED_NUR_LEER: 'ja', DEMO_KLEIN: 'ja' });
+  weiter();
   status('Programm startet …');
   adresse = await serverStarten(geheim, db.app);
-  if (netzOffen) suchStopp = antworter(() => ({ id: einstellung.id, name: hostname(), port: PORT, version: app.getVersion() }), protokoll);
+  weiter();
+  if (!netzOffen) return; // ohne Freigabe wie ein Einzelplatz: kein Symbol, keine Antwort auf die Netzsuche
+  suchStopp = antworter(() => ({ id: einstellung.id, name: hostname(), port: PORT, version: app.getVersion() }), protokoll);
   trayZeigen();
 }
 
 // ---------- Client: Verbindung zum Server-PC ----------
 
-/** Hat der Server eine neue Adresse bekommen (DHCP)? Im Netz nach seiner Kennung suchen und das Ziel nachführen. */
+/** Hat der Server eine neue Adresse bekommen (DHCP)? Im Netz nach seiner Kennung suchen.
+ *  Die Kennung ist kein Echtheitsnachweis (den bringt erst die verschlüsselte Verbindung). Darum vorsichtig:
+ *  nur suchen, wenn die bisherige Adresse wirklich nicht antwortet, nie von selbst umstellen (Rückfrage),
+ *  und nichts übernehmen, wenn sich mehrere Geräte mit derselben Kennung melden. */
 let sucheLaeuft = false;
+let abgelehnt = ''; // neue Adresse, die der Benutzer in dieser Sitzung nicht wollte: nicht nochmals fragen
 async function serverWiederfinden() {
-  if (sucheLaeuft || !einstellung.serverId) return false;
+  if (sucheLaeuft || schluss || !einstellung.serverId) return false;
   sucheLaeuft = true;
   try {
+    if (await erreichbar(einstellung.adresse)) return false;
     const neu = (await suchen()).find((s) => s.id === einstellung.serverId);
-    if (!neu || neu.adresse === einstellung.adresse) return false;
+    if (!neu || neu.mehrdeutig || neu.adresse === einstellung.adresse || neu.adresse === abgelehnt || !await erreichbar(neu.adresse)) return false;
+    const { response } = await frage({
+      type: 'question', title: 'Server unter neuer Adresse', message: `Der Server «${einstellung.name}» antwortet nicht mehr unter der bisherigen Adresse.`,
+      detail: `Im Büronetz meldet sich ein Server mit derselben Kennung unter ${new URL(neu.adresse).host} (bisher ${new URL(einstellung.adresse).host}).\n\nDas ist normal, wenn der Server-PC vom Router eine neue Adresse bekommen hat. Im Zweifel am Server-PC nachsehen: «Hilfe › Adresse für andere PCs».`,
+      buttons: ['Mit neuer Adresse verbinden', 'Nicht verbinden'], defaultId: 0, cancelId: 1,
+    });
+    if (response !== 0) { abgelehnt = neu.adresse; return false; }
     einstellung.adresse = neu.adresse;
     ziel = new URL(neu.adresse);
     speichern();
@@ -259,25 +295,35 @@ async function serverWiederfinden() {
   }
 }
 
-/** Leitet alle Anfragen des Fensters an den Server-PC weiter. Das Fenster bleibt so auf einer Adresse dieses PCs:
- *  nötig für die Zwischenablage, und Anmeldung und Einstellungen im Fenster bleiben, wenn der Server eine neue Adresse bekommt. */
+/** Leitet alle Verbindungen des Fensters unverändert an den Server-PC weiter. Das Fenster bleibt so auf einer Adresse
+ *  dieses PCs: nötig für die Zwischenablage, und Anmeldung und Einstellungen im Fenster bleiben, wenn der Server eine
+ *  neue Adresse bekommt. Nur wenn der Server gar nicht erreichbar ist, antwortet die Weiterleitung selbst (502). */
 function weiterleiten() {
-  return httpServer((anfrage, antwort) => {
-    const p = httpAnfrage({ host: ziel.hostname, port: ziel.port || 80, method: anfrage.method, path: anfrage.url, headers: anfrage.headers }, (vom) => {
-      antwort.writeHead(vom.statusCode ?? 502, vom.headers);
-      vom.pipe(antwort);
-    });
-    p.on('error', () => {
+  return createServer((vomFenster) => {
+    let verbunden = false;
+    const zumServer = createConnection({ host: ziel.hostname, port: Number(ziel.port) || 80 });
+    const trennen = () => { vomFenster.destroy(); zumServer.destroy(); };
+    const nichtDa = () => {
+      zumServer.destroy();
       serverWiederfinden().catch(() => {});
-      if (antwort.headersSent) { antwort.destroy(); return; }
-      const seite = (anfrage.headers.accept ?? '').includes('text/html');
-      antwort.writeHead(502, { 'content-type': seite ? 'text/html; charset=utf-8' : 'application/problem+json', 'cache-control': 'no-store' });
-      antwort.end(seite
-        ? '<!doctype html><meta charset="utf-8"><title>Rapport CRM</title><body style="font-family:Segoe UI,system-ui,sans-serif;padding:40px;color:#1f2937"><h2 style="color:#176b6b">Der Server ist nicht erreichbar</h2><p>Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?</p><p><a href="/">Erneut versuchen</a></p></body>'
-        : JSON.stringify({ status: 502, title: 'Der Server ist nicht erreichbar' }));
-    });
-    antwort.on('close', () => p.destroy());
-    anfrage.pipe(p);
+      // Die Anfrage des Fensters abwarten und sagen, was los ist (Seite oder Fehlermeldung für die Web-App)
+      const fertig = setTimeout(trennen, 5000);
+      vomFenster.once('data', (kopf) => {
+        clearTimeout(fertig);
+        const seite = /\r\naccept:[^\r\n]*text\/html/i.test(kopf.toString('latin1'));
+        const inhalt = seite
+          ? '<!doctype html><meta charset="utf-8"><title>Rapport CRM</title><body style="font-family:Segoe UI,system-ui,sans-serif;padding:40px;color:#1f2937"><h2 style="color:#176b6b">Der Server ist nicht erreichbar</h2><p>Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?</p><p><a href="/">Erneut versuchen</a></p></body>'
+          : JSON.stringify({ status: 502, title: 'Der Server ist nicht erreichbar' });
+        vomFenster.end(`HTTP/1.1 502 Bad Gateway\r\ncontent-type: ${seite ? 'text/html; charset=utf-8' : 'application/problem+json'}\r\ncontent-length: ${Buffer.byteLength(inhalt)}\r\ncache-control: no-store\r\nconnection: close\r\n\r\n${inhalt}`);
+      });
+    };
+    const zuLang = setTimeout(() => { if (!verbunden) nichtDa(); }, 5000);
+    zumServer.once('connect', () => { verbunden = true; clearTimeout(zuLang); vomFenster.pipe(zumServer); zumServer.pipe(vomFenster); });
+    zumServer.on('error', () => { clearTimeout(zuLang); if (verbunden) trennen(); else nichtDa(); });
+    vomFenster.on('error', trennen);
+    // Geht eine Seite zu, die andere auch: so bleibt keine Anfrage im Fenster hängen
+    zumServer.on('close', () => { if (verbunden) vomFenster.destroy(); });
+    vomFenster.on('close', () => { clearTimeout(zuLang); zumServer.destroy(); });
   });
 }
 
@@ -286,7 +332,9 @@ async function alsClient() {
   status(`Verbindung zum Server «${einstellung.name}» …`);
   for (;;) {
     if (await erreichbar(einstellung.adresse)) break;
+    weiter();
     if (await serverWiederfinden()) continue;
+    weiter();
     const { response } = await frage({
       type: 'warning', title: 'Rapport CRM', message: `Der Server «${einstellung.name}» ist nicht erreichbar.`,
       detail: 'Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?',
@@ -294,7 +342,9 @@ async function alsClient() {
     });
     if (response === 1) return neuEinrichten();
     if (response === 2) return app.quit();
+    abgelehnt = ''; // «Erneut versuchen»: auch eine vorher abgelehnte neue Adresse wieder anbieten
   }
+  weiter();
   ziel = new URL(einstellung.adresse);
   const port = await freierPort(PORT);
   weiterleiter = weiterleiten();
@@ -338,7 +388,14 @@ const vonEinrichtung = (e) => {
   const inhalt = einrichtung?.fenster.webContents;
   if (!inhalt || !einrichtung.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== einrichtung.url) throw new Error('Nicht erlaubt');
 };
-ipcMain.handle('einrichtung:server', (e) => { vonEinrichtung(e); einrichtung.fertig({ art: 'server' }); });
+ipcMain.handle('einrichtung:server', async (e, trotzdem) => {
+  vonEinrichtung(e);
+  // Läuft im Büronetz schon ein Server? Dann nachfragen statt einen zweiten einrichten.
+  const schonDa = trotzdem === true ? [] : await suchen();
+  if (schonDa.length) return schonDa;
+  einrichtung?.fertig({ art: 'server' });
+  return [];
+});
 ipcMain.handle('einrichtung:suchen', (e) => { vonEinrichtung(e); return suchen(); });
 ipcMain.handle('einrichtung:verbinden', async (e, eingabe) => {
   vonEinrichtung(e);
@@ -351,11 +408,10 @@ ipcMain.handle('einrichtung:verbinden', async (e, eingabe) => {
   return '';
 });
 
-/** Menü «Verbindung ändern»: Auswahl löschen und neu starten. Die Datenbank auf diesem PC bleibt liegen. */
+/** «Verbindung ändern»: beenden und beim Neustart neu wählen. Die Auswahl wird erst gelöscht, wenn das Beenden
+ *  wirklich durchgeht (nicht bei «Bleiben» wegen ungespeicherter Änderungen). Die Datenbank dieses PCs bleibt liegen. */
 function neuEinrichten() {
-  delete einstellung.art;
-  speichern();
-  app.relaunch();
+  neuWahl = true;
   app.quit();
 }
 
@@ -363,17 +419,25 @@ function neuEinrichten() {
 
 async function aufraeumen() {
   schluss = true;
+  await startLauf?.catch(() => {}); // einen laufenden Start abwarten (Datenbank einrichten, Testdaten): nie mittendrin verlassen
   suchStopp?.();
   weiterleiter?.close();
-  weiterleiter?.closeAllConnections();
   tray?.destroy();
   api?.kill();
   if (pgLaeuft) await pgCtl(['stop', '-m', 'fast', '-w']).catch((e) => protokoll(e.message));
 }
 
 function fehlerEnde(e) {
-  if (schluss) return;
+  if (schluss || amBeenden || e instanceof Abbruch) return;
   protokoll(e.stack ?? e.message);
+  // Server lässt sich nicht starten: Weg zurück zur Auswahl anbieten, sonst käme bei jedem Start derselbe Fehler
+  if (istServer() && !bereit) {
+    frage({
+      type: 'error', title: 'Rapport CRM', message: 'Rapport CRM konnte nicht als Server starten',
+      detail: `${e.message}\n\nProtokoll: ${protokollDatei}`, buttons: ['Verbindung ändern', 'Beenden'], defaultId: 1, cancelId: 1,
+    }).then(({ response }) => (response === 0 ? neuEinrichten() : app.quit()), () => app.quit());
+    return;
+  }
   dialog.showErrorBox('Rapport CRM konnte nicht starten', `${e.message}\n\nProtokoll: ${protokollDatei}`);
   app.quit();
 }
@@ -422,7 +486,7 @@ function adresseZeigen() {
 }
 
 async function beenden() {
-  if (istServer() && bereit) {
+  if (istServer() && bereit && netzOffen) {
     const { response } = await frage({
       type: 'question', title: 'Rapport CRM', message: 'Server beenden?',
       detail: 'Die anderen PCs können dann nicht mehr arbeiten, bis Rapport CRM auf diesem PC wieder läuft.',
@@ -439,7 +503,10 @@ function menue() {
       { label: 'Verbindung ändern …', enabled: !!einstellung.art, click: async () => {
         const { response } = await frage({
           type: 'question', title: 'Verbindung ändern', message: 'Neu wählen, ob dieser PC der Server ist oder sich mit einem Server verbindet?',
-          detail: 'Das Programm startet dafür neu. Die Daten bleiben erhalten.', buttons: ['Neu wählen', 'Abbrechen'], defaultId: 1, cancelId: 1,
+          detail: istServer()
+            ? 'Dieser PC ist dann nicht mehr der Server: Die anderen PCs können nicht mehr arbeiten, bis wieder ein Server läuft.\n\nDie Datenbank dieses PCs bleibt gespeichert. Sichtbar ist sie nur, wenn dieser PC der Server ist. Das Programm startet neu.'
+            : 'Das Programm startet dafür neu.',
+          buttons: ['Neu wählen', 'Abbrechen'], defaultId: 1, cancelId: 1,
         });
         if (response === 0) neuEinrichten();
       } },
@@ -483,7 +550,7 @@ function trayZeigen() {
 async function fensterZeigen() {
   if (einrichtung) return einrichtung.fenster.focus();
   if (fenster) { if (fenster.isMinimized()) fenster.restore(); fenster.show(); return fenster.focus(); }
-  if (!bereit) return undefined;
+  if (!bereit || schluss) return undefined;
   await fensterOeffnen();
   return fenster?.loadURL(adresse).catch(() => {});
 }
@@ -508,7 +575,7 @@ function fensterOeffnen() {
       type: 'question', buttons: ['Bleiben', 'Verlassen'], defaultId: 0, cancelId: 0,
       message: 'Es gibt ungespeicherte Änderungen.', detail: 'Wirklich verlassen? Die Änderungen gehen verloren.',
     });
-    if (wahl === 1) e.preventDefault(); else amBeenden = false;
+    if (wahl === 1) e.preventDefault(); else { amBeenden = false; neuWahl = false; }
   });
   // Rechtsklick wie im Browser
   inhalt.on('context-menu', (_e, p) => {
@@ -522,13 +589,13 @@ function fensterOeffnen() {
     fenster = null;
     if (schluss || amBeenden) return;
     // Server: läuft im Hintergrund weiter. Sonst (oder mitten im Start): Programm beenden.
-    if (!(istServer() && bereit)) { app.quit(); return; }
+    if (!(istServer() && bereit && netzOffen)) { app.quit(); return; }
     if (!einstellung.hinweis) {
       einstellung.hinweis = true;
       speichern();
       frage({
         type: 'info', title: 'Rapport CRM', message: 'Der Server läuft weiter',
-        detail: 'Die anderen PCs können weiterarbeiten. Das Symbol von Rapport CRM ist unten rechts bei der Uhr: Klick öffnet das Fenster, Rechtsklick › «Server beenden» beendet das Programm.',
+        detail: 'Die anderen PCs können weiterarbeiten.\n\nFenster wieder öffnen: Rapport CRM einfach nochmals starten. Oder das Symbol von Rapport CRM unten rechts bei der Uhr anklicken (eventuell hinter dem Pfeil «^»). Rechtsklick auf das Symbol › «Server beenden» beendet das Programm.',
         buttons: ['Verstanden'],
       });
     }
@@ -549,7 +616,8 @@ async function start() {
     speichern();
     menue();
   }
-  await (istServer() ? alsServer() : alsClient());
+  startLauf = istServer() ? alsServer() : alsClient();
+  await startLauf;
   if (schluss || !adresse) return;
   bereit = true;
   if (!fenster) return; // Fenster während des Starts geschlossen: das Programm beendet sich
@@ -581,7 +649,11 @@ if (!app.requestSingleInstanceLock()) {
     if (raeumtAuf) return;
     raeumtAuf = true;
     // exit statt quit: Ein zweites quit mitten im ersten verpufft (wenn das Aufräumen sofort fertig ist, wie beim Client)
-    aufraeumen().finally(() => { fertig = true; app.exit(0); });
+    aufraeumen().finally(() => {
+      fertig = true;
+      if (neuWahl) { delete einstellung.art; speichern(); app.relaunch(); }
+      app.exit(0);
+    });
   });
   app.whenReady().then(start).catch(fehlerEnde);
 }

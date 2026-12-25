@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('rapport', {
-  alsServer: () => ipcRenderer.invoke('einrichtung:server'),
+  alsServer: (trotzdem) => ipcRenderer.invoke('einrichtung:server', trotzdem === true),
   suchen: () => ipcRenderer.invoke('einrichtung:suchen'),
   verbinden: (adresse) => ipcRenderer.invoke('einrichtung:verbinden', adresse),
 });

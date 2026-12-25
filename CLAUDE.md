@@ -68,10 +68,14 @@ Fertig und getestet:
 - Sperren greifen: Verleih, Vermittlung (Kunde › Konditionen), Vorschuss, Lohn (Kandidat › Lohnparameter).
 - Klick links übernimmt Firma oder Kandidat in «Verleih – Neu», «Festvermittlung – Neu» und «Bewerbung».
 - Als App installierbar (`web/public/manifest.webmanifest`, Symbole): eigenes Fenster und Symbol. Bewusst ohne Offline-Speicher.
-- **Desktop-Demo** (`app/desktop/`, eigenes Paket ausserhalb der Workspaces): Electron-Fenster, eingebautes PostgreSQL 16,
+- **Desktop-Software** (`app/desktop/`, eigenes Paket ausserhalb der Workspaces): Electron-Fenster, eingebautes PostgreSQL 16,
   API und Web-App in einer Installationsdatei für Windows. Daten und Schlüssel liegen in `%APPDATA%\Rapport CRM`.
-  GitHub baut und prüft sie bei jeder Änderung in `app/desktop/` auf Windows (`.github/workflows/desktop-demo.yml`,
-  Test `desktop/test/rauch.cjs`). Releases kann eine Claude-Sitzung nicht anlegen: Download über «Artifacts» beim Lauf.
+  Erster Start fragt «Dieser PC ist der Server» oder «Mit Server verbinden» (gleiches Büronetz). Server: API auf Port 47311
+  im Netz, Netzsuche über UDP 47312, Freigabe in der Windows-Firewall (Geräte im gleichen Netz), läuft ohne Fenster weiter.
+  Client: keine Datenbank, das Fenster arbeitet über eine Weiterleitung auf 127.0.0.1 mit dem Server-PC.
+  GitHub baut und prüft bei jeder Änderung in `app/desktop/` auf Windows (`.github/workflows/desktop-demo.yml`,
+  Test `desktop/test/rauch.cjs` mit Server und Client auf einem Rechner). Releases kann eine Claude-Sitzung nicht anlegen:
+  Download über «Artifacts» beim Lauf.
 
 Offen:
 - **Plan Offerten und Verträge** (gezeigt, OK steht aus): 1. Führung «Das fehlt» im Formular, 2. Offerte als eigenes
@@ -79,8 +83,11 @@ Offen:
   Honorar), 4. Vorlagen-Kontrolle.
 - **Lohnsperre:** hält heute auch die Faktura zurück, weil die Freigabe beides zusammen macht. Entscheid steht aus.
 - **«Keine Mahnung verschicken»** blockiert nichts: es gibt noch keinen Mahnlauf.
-- **Eine Datenbank für alle (gleiches Büro):** Schritt 2 Auswahl beim ersten Start «Dieser PC ist der Server» oder
-  «Mit Server verbinden», Schritt 3 Speicherort und Sicherung, Schritt 4 eigene Benutzer, Verschlüsselung, Zertifikat.
+- **Desktop, nächste Schritte:** Schritt 3 Speicherort der Daten wählbar und «Sicherung erstellen», Schritt 4 eigene
+  Benutzer, verschlüsselte Verbindung (heute HTTP im Büronetz: nur Testdaten), Zertifikat für die Installationsdatei.
+  Vor echten Daten ausserdem: Login-Sperre nicht nur pro Konto (ein PC kann heute alle Konten sperren), und der
+  Server muss sich ausweisen (heute kann sich ein Gerät im Netz als Server ausgeben; der Client fragt darum nach,
+  bevor er auf eine neue Adresse wechselt).
 - **Hosting:** Wunsch ist ein eigener Server im Betrieb mit eigenem VPN fürs Handy und Sicherung auf Datenträger im
   täglichen Wechsel (`app/HOSTING.md`, Abschnitt 7). Gerät und Router sind offen.
 - **Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig und werden am Schluss geändert

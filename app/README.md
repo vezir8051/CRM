@@ -26,12 +26,21 @@ Braucht Docker Desktop (offen) und Git. Teile: `live.ps1`, `docker-compose.live.
 **Test-Notizen:** In der Demo unten rechts «Pin setzen» (oder Alt+N), Stelle anklicken, Notiz schreiben. «Notizen» →
 «Alle kopieren» gibt alles als Text. Die Notizen liegen nur im Browser. Produktion baut ohne `VITE_NOTIZEN`, dann ist der Code nicht enthalten.
 
-## Desktop-Demo (Windows-Software)
+## Desktop-Software für Windows (Demo)
 
-Der Ordner `desktop/` macht aus dem CRM ein eigenes Programm: eigenes Fenster, eingebaute Datenbank, alles auf dem
-Computer. Nur erfundene Testdaten. Beim ersten Start entstehen Passwörter und Schlüssel im Benutzerordner
-(`%APPDATA%\Rapport CRM`), dort liegt auch die Datenbank. Die Anmeldung zeigt das Programm beim Start
-(Menü «Hilfe › Demo-Anmeldung zeigen»).
+Der Ordner `desktop/` macht aus dem CRM ein eigenes Programm mit eigenem Fenster. Nur erfundene Testdaten.
+
+Beim ersten Start wählt man:
+
+- **Dieser PC ist der Server:** Die Datenbank liegt auf diesem PC (`%APPDATA%\Rapport CRM`, dort entstehen beim ersten
+  Start auch Passwörter und Schlüssel). Die anderen PCs im gleichen Büronetz greifen über Port 47311 zu. Windows fragt
+  einmal nach der Freigabe in der Firewall (für Geräte im gleichen Netz: den Server-PC nicht in fremde Netze mitnehmen). Das Programm läuft weiter, wenn das Fenster zu ist
+  (Symbol bei der Uhr). Der PC muss eingeschaltet und der Windows-Benutzer angemeldet sein.
+- **Mit Server verbinden:** Der PC sucht den Server im Büronetz (oder man gibt die Adresse ein) und arbeitet mit dessen
+  Daten. Er hat keine eigene Datenbank.
+
+Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen. Die Demo-Anmeldung zeigt der Server-PC unter
+«Hilfe › Demo-Anmeldung zeigen». Die Verbindung im Büronetz ist noch nicht verschlüsselt: keine echten Daten erfassen.
 
 ```
 cd desktop
@@ -40,9 +49,9 @@ npm run start     # bauen und starten (Linux: nicht als root, PostgreSQL verweig
 npm run paket     # Windows-Installationsdatei nach dist/ (braucht curl und cabextract)
 ```
 
-GitHub baut die Installationsdatei bei jeder Änderung in `desktop/` und prüft sie auf einem Windows-Rechner
-(Actions › «Desktop-Demo»). Die geprüfte Datei liegt beim Lauf unter «Artifacts». Sie ist noch nicht signiert:
-Windows fragt beim Installieren nach («Weitere Informationen» › «Trotzdem ausführen»).
+GitHub baut die Installationsdatei bei jeder Änderung in `desktop/` und prüft sie auf einem Windows-Rechner mit einem
+Server und einem Client (Actions › «Desktop-Demo»). Die geprüfte Datei liegt beim Lauf unter «Artifacts». Sie ist noch
+nicht signiert: Windows fragt beim Installieren nach («Weitere Informationen» › «Trotzdem ausführen»).
 
 ## Lokal starten
 

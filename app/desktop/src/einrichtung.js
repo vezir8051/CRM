@@ -4,11 +4,11 @@ const meldung = new URLSearchParams(location.search).get('meldung');
 if (meldung) { $('meldung').textContent = meldung; $('meldung').hidden = false; }
 
 async function verbinden(adresse, knopf) {
-  $('fehler').textContent = '';
+  for (const feld of document.querySelectorAll('.fehler')) feld.textContent = '';
   if (knopf) knopf.disabled = true;
   const fehler = await window.rapport.verbinden(adresse).catch(() => 'Verbindung fehlgeschlagen.');
   if (knopf) knopf.disabled = false;
-  if (fehler) $('fehler').textContent = fehler;
+  if (fehler) for (const feld of document.querySelectorAll('.fehler')) feld.textContent = fehler;
 }
 
 async function suchen() {
@@ -29,7 +29,24 @@ async function suchen() {
   }
 }
 
-$('server').addEventListener('click', () => { $('server').disabled = true; window.rapport.alsServer(); });
+// «Server»: Zuerst prüft das Programm, ob im Büronetz schon ein Server läuft. Wenn ja, nachfragen.
+$('server').addEventListener('click', async () => {
+  $('server').disabled = true;
+  $('client').disabled = true;
+  $('pruefung').textContent = 'Es wird geprüft, ob im Büronetz schon ein Server läuft …';
+  const schonDa = await window.rapport.alsServer(false).catch(() => []);
+  $('pruefung').textContent = '';
+  if (!schonDa.length) return; // das Hauptprogramm macht weiter und schliesst dieses Fenster
+  const s = schonDa[0];
+  $('start').hidden = true;
+  $('doppelt').hidden = false;
+  $('doppeltText').textContent = `Im Büronetz läuft schon der Server «${s.name}». Nur ein PC im Büro ist der Server.`;
+  $('doppeltVerbinden').textContent = `Mit «${s.name}» verbinden`;
+  $('doppeltVerbinden').onclick = () => verbinden(s.adresse, $('doppeltVerbinden'));
+  $('doppeltVerbinden').focus();
+});
+$('trotzdem').addEventListener('click', () => { $('trotzdem').disabled = true; window.rapport.alsServer(true); });
+$('doppeltZurueck').addEventListener('click', () => { $('doppelt').hidden = true; $('start').hidden = false; $('server').disabled = false; $('client').disabled = false; });
 $('client').addEventListener('click', () => { $('start').hidden = true; $('suche').hidden = false; suchen(); });
 $('zurueck').addEventListener('click', () => { $('suche').hidden = true; $('start').hidden = false; });
 $('nochmal').addEventListener('click', suchen);

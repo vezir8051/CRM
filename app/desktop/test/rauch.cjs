@@ -1,9 +1,11 @@
-// Rauchtest für das Desktop-Programm, mit Server und Client auf einem Computer:
-// Server einrichten, anmelden, Daten lesen · Client findet den Server, verbindet sich, sieht dieselben Daten,
-// schreibt etwas, der Server sieht es · Server läuft ohne Fenster weiter · beenden, neu starten.
+// Rauchtest für das Desktop-Programm, mit Server und Clients auf einem Computer:
+// Server einrichten, anmelden, Daten lesen · Client findet den Server, sieht dieselben Daten, schreibt, der Server
+// sieht es · Server läuft ohne Fenster weiter · Server weg und wieder da · neue Adresse · Absturz · beenden.
 // Aufruf: node rauch.cjs <Programm> [App-Ordner] [weitere Startoptionen]     (braucht npm ci in app/desktop)
 //   Windows, installiert:  node rauch.cjs "%LOCALAPPDATA%\Programs\rapport-crm-desktop\Rapport CRM.exe"
 //   Aus dem Quellcode:     node rauch.cjs node_modules/electron/dist/electron . --no-sandbox
+// Der Test arbeitet in eigenen Ordnern (nicht in den Daten des Benutzers) und räumt sie am Schluss weg.
+// Unter Windows legt er die Firewall-Freigabe «Rapport CRM Server» für das Programm an (Administrator-Abfrage).
 const { _electron } = require('playwright-core');
 const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
@@ -13,90 +15,170 @@ const path = require('path');
 const [programm, ...optionen] = process.argv.slice(2);
 if (!programm || !fs.existsSync(programm)) { console.error(`Programm nicht gefunden: ${programm}`); process.exit(2); }
 
+// Ordnername mit Leerzeichen: wie der echte Datenordner «Rapport CRM»
+const basis = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'rapport test-'));
+const serverOrdner = path.join(basis, 'server');
+const clientOrdner = path.join(basis, 'client');
+const handOrdner = path.join(basis, 'hand');
+
 let ok = 0;
 const fehler = [];
-const laufend = []; // { e, pid, ordner, zu }: die PID gleich merken, nach dem Ende gibt Playwright sie nicht mehr her
-let serverDaten = '';
+const laufend = []; // { e, pid, ordner, zu }
 const pruef = (name, gut, info = '') => {
   if (gut) ok++; else fehler.push(`${name} ${info}`);
   console.log(`${gut ? 'PASS' : 'FAIL'} ${name} ${info}`);
 };
-const ende = (datei, zeilen) => { try { return fs.readFileSync(path.join(serverDaten, datei), 'utf8').trim().split('\n').slice(-zeilen).join('\n'); } catch { return '(keine Datei)'; } };
+const ende = (datei, zeilen) => { try { return fs.readFileSync(path.join(serverOrdner, datei), 'utf8').trim().split('\n').slice(-zeilen).map((z) => z.slice(0, 200)).join('\n'); } catch { return '(keine Datei)'; } };
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const APP = /^http:\/\/127\.0\.0\.1:\d+\//;
+const ps = (befehl) => `${spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', befehl], { encoding: 'utf8', timeout: 60000 }).stdout ?? ''}`.trim().replace(/\s+/g, ' ');
+/** Windows: alle Firewall-Regeln für das Programm, z. B. «Rapport CRM Server/Allow/Inbound,…» (sprachunabhängig) */
+const firewallRegeln = () => ps(`(Get-NetFirewallApplicationFilter -Program '${programm.replace(/'/g, "''")}' -ErrorAction SilentlyContinue | Get-NetFirewallRule | ForEach-Object { $_.DisplayName + '/' + $_.Action + '/' + $_.Direction }) -join ','`);
 
-const startOptionen = (datenOrdner) => [...optionen, ...(datenOrdner ? [`--user-data-dir=${datenOrdner}`] : [])];
-/** Programm starten. datenOrdner leer = normaler Ordner des Benutzers (Server), sonst eigener Ordner (Client). */
-async function starten(datenOrdner = '') {
-  const e = await _electron.launch({ executablePath: programm, args: startOptionen(datenOrdner), timeout: 120000 });
-  const eintrag = { e, pid: e.process().pid, ordner: datenOrdner, zu: false };
+const startOptionen = (ordner) => [...optionen, `--user-data-dir=${ordner}`];
+/** Programm mit eigenem Datenordner starten */
+async function starten(ordner) {
+  fs.mkdirSync(ordner, { recursive: true });
+  const e = await _electron.launch({ executablePath: programm, args: startOptionen(ordner), timeout: 120000 });
+  const eintrag = { e, pid: 0, ordner, zu: false };
   laufend.push(eintrag);
   e.on('close', () => { eintrag.zu = true; });
-  // Dialoge würden den Test anhalten: Aufrufe nur merken. Die Firewall-Frage wird mit «Freigeben» beantwortet.
+  // Die echte Nummer des Hauptprogramms (unter Windows startet Playwright es über eine Hülle)
+  eintrag.pid = await e.evaluate(() => process.pid);
+  // Dialoge würden den Test anhalten: Aufrufe nur merken. Antwort: der letzte Knopf (Schliessen, Abbrechen, Beenden),
+  // ausser bei der Firewall-Frage (steuerbar, Vorgabe «Freigeben») und bei «Server unter neuer Adresse» (verbinden).
   await e.evaluate(({ dialog }) => {
     global.__dialoge = [];
-    dialog.showMessageBox = async (...a) => { const o = a[a.length - 1]; global.__dialoge.push(o); return { response: /Firewall/.test(o.title ?? '') ? 0 : (o.buttons?.length ?? 1) - 1 }; };
+    global.__firewall = 0;
+    dialog.showMessageBox = async (...a) => {
+      const o = a[a.length - 1];
+      global.__dialoge.push(o);
+      if (o.type === 'error') await new Promise((r) => setTimeout(r, 3000)); // Zeit, damit der Test die Meldung lesen kann
+      if (/Firewall/.test(o.title ?? '')) return { response: global.__firewall };
+      if (/neuer Adresse/.test(o.title ?? '')) return { response: 0 };
+      return { response: (o.buttons?.length ?? 1) - 1 };
+    };
     dialog.showErrorBox = (titel, text) => { global.__dialoge.push({ fehler: `${titel}: ${text}` }); };
   });
-  eintrag.ordner = await e.evaluate(({ app }) => app.getPath('userData'));
+  const echt = await e.evaluate(({ app }) => app.getPath('userData'));
+  if (fs.realpathSync.native(echt) !== fs.realpathSync.native(ordner)) throw new Error(`Datenordner ist ${echt}, erwartet ${ordner}`);
   return e;
 }
 const dialoge = (e) => e.evaluate(() => global.__dialoge);
-const ordner = (e) => e.evaluate(({ app }) => app.getPath('userData'));
 const beenden = async (e) => { await e.evaluate(({ app }) => app.quit()).catch(() => {}); await e.waitForEvent('close', { timeout: 60000 }).catch(() => {}); };
-
-/** Fenster mit dem CRM (nicht das Einrichtungsfenster) */
-async function hauptFenster(e, ms) {
-  const bis = Date.now() + ms;
-  while (Date.now() < bis) {
-    for (const w of e.windows()) if (APP.test(w.url())) return w;
-    const hat = (await dialoge(e).catch(() => [])).find((d) => d.fehler);
-    if (hat) throw new Error(hat.fehler);
+/** Auf einen Dialog warten (statt fest zu schlafen) */
+async function warteDialog(e, treffer, ms = 20000) {
+  for (const bis = Date.now() + ms; ;) {
+    const d = (await dialoge(e).catch(() => [])).find(treffer);
+    if (d || Date.now() > bis) return d;
+    await warte(200);
+  }
+}
+/** Warten, bis eine Prüfung stimmt (statt fest zu schlafen) */
+async function bis(pruefung, ms = 20000) {
+  for (const schluss = Date.now() + ms; ;) {
+    const wert = await pruefung().catch(() => undefined);
+    if (wert || Date.now() > schluss) return wert;
     await warte(300);
   }
-  throw new Error('Das Fenster mit dem CRM ist nicht erschienen.');
+}
+
+/** Fenster mit dem CRM (nicht das Einrichtungsfenster). Ein Fehler-Dialog des Programms bricht ab. */
+async function hauptFenster(e, ms) {
+  for (const schluss = Date.now() + ms; ;) {
+    const w = e.windows().find((x) => APP.test(x.url()));
+    if (w) return w;
+    const f = (await dialoge(e).catch(() => [])).find((d) => d.fehler || d.type === 'error');
+    if (f) throw new Error(f.fehler ?? `${f.message}: ${f.detail}`);
+    if (Date.now() > schluss) throw new Error(`Das Fenster mit dem CRM ist nicht erschienen. Offen: ${e.windows().map((x) => x.url().slice(0, 60)).join(', ') || 'nichts'}`);
+    await warte(300);
+  }
 }
 /** Einrichtungsfenster (erster Start) */
 async function einrichtung(e) {
-  const bis = Date.now() + 60000;
-  while (Date.now() < bis) {
-    for (const w of e.windows()) if (/einrichtung\.html/.test(w.url())) return w;
-    await warte(200);
-  }
-  throw new Error('Das Einrichtungsfenster ist nicht erschienen.');
+  const w = await bis(async () => e.windows().find((x) => /einrichtung\.html/.test(x.url())), 60000);
+  if (!w) throw new Error('Das Einrichtungsfenster ist nicht erschienen.');
+  return w;
 }
 /** Aufruf der API aus dem Fenster heraus, wie es die Web-App macht */
 const api = (w, methode, pfad, daten) => w.evaluate(async ([m, p, d]) => {
   const r = await fetch(p, { method: m, headers: { 'x-requested-with': 'crm', ...(d ? { 'content-type': 'application/json' } : {}) }, body: d ? JSON.stringify(d) : undefined });
   return { status: r.status, daten: await r.json().catch(() => null) };
-}, [methode, pfad, daten]);
+}, [methode, pfad, daten]).catch((x) => ({ status: 0, daten: null, fehler: x.message }));
 const holen = (w, pfad) => api(w, 'GET', pfad);
+const direkt = (url) => fetch(url, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
+const dbGestoppt = () => bis(async () => !fs.existsSync(path.join(serverOrdner, 'datenbank', 'postmaster.pid')), 15000);
 
 /** Auch nach einem Fehler bleibt nichts zurück: Programme, dann die Datenbank (sie läuft als eigener Prozess) */
 async function aufraeumen() {
-  for (const { e, pid, ordner, zu } of [...laufend].reverse()) {
-    if (!zu) await Promise.race([beenden(e), warte(70000)]);
-    try { if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); else process.kill(pid, 'SIGKILL'); } catch { /* schon beendet */ }
-    try {
-      const db = Number(fs.readFileSync(path.join(ordner, 'datenbank', 'postmaster.pid'), 'utf8').split('\n')[0]);
-      if (db) { process.kill(db, 'SIGINT'); console.log(`Datenbank ${db} nachträglich gestoppt`); await warte(3000); }
-    } catch { /* keine Datenbank mehr */ }
+  for (const x of [...laufend].reverse()) {
+    if (!x.zu) await Promise.race([beenden(x.e), warte(70000)]);
+    // Nur beenden, was noch läuft: Alte Nummern vergibt das System neu
+    if (!x.zu && x.pid) { try { if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(x.pid), '/T', '/F'], { stdio: 'ignore' }); else process.kill(x.pid, 'SIGKILL'); } catch { /* schon beendet */ } }
   }
+  try {
+    const db = Number(fs.readFileSync(path.join(serverOrdner, 'datenbank', 'postmaster.pid'), 'utf8').split('\n')[0]);
+    if (db) { process.kill(db, 'SIGINT'); console.log(`Datenbank ${db} nachträglich gestoppt`); await warte(3000); }
+  } catch { /* keine Datenbank mehr */ }
 }
 
 (async () => {
+  const netz = Object.values(os.networkInterfaces()).flat().find((n) => n && n.family === 'IPv4' && !n.internal)?.address;
+  let server;
+  let sw;
+
+  // ---------- Port besetzt: klare Meldung mit Weg zurück zur Auswahl, noch bevor etwas eingerichtet wird ----------
+  const besetzt = require('net').createServer((c) => c.destroy());
+  await new Promise((r) => besetzt.listen(47311, '127.0.0.1', r));
+  server = await starten(path.join(basis, 'besetzt'));
+  await server.evaluate(() => { global.__firewall = 1; });
+  await (await einrichtung(server)).click('#server');
+  const meldung = await warteDialog(server, (d) => d.type === 'error', 30000);
+  pruef('Port besetzt: verständliche Meldung mit «Verbindung ändern»', !!meldung && /schon belegt/.test(meldung.detail) && meldung.buttons.includes('Verbindung ändern'), meldung?.detail?.slice(0, 60));
+  pruef('Port besetzt: nichts eingerichtet', !fs.existsSync(path.join(basis, 'besetzt', 'datenbank')) && !fs.existsSync(path.join(basis, 'besetzt', 'schluessel')));
+  await server.waitForEvent('close', { timeout: 30000 }).catch(() => {});
+  await new Promise((r) => besetzt.close(r));
+
+  // ---------- Beenden mitten in der Einrichtung: nichts Halbes bleibt zurück ----------
+  server = await starten(serverOrdner);
+  await server.evaluate(() => { global.__firewall = 1; });
+  await (await einrichtung(server)).click('#server');
+  await bis(async () => fs.existsSync(`${path.join(serverOrdner, 'datenbank')}.neu`) || fs.existsSync(path.join(serverOrdner, 'datenbank')), 60000);
+  await beenden(server);
+  pruef('Abbruch beim Einrichten: keine laufende Datenbank, kein Passwort in einer Datei',
+    !fs.existsSync(path.join(serverOrdner, 'datenbank', 'postmaster.pid')) && !fs.existsSync(path.join(serverOrdner, 'pw.tmp')));
+  fs.rmSync(path.join(serverOrdner, 'einstellung.json'), { force: true }); // der nächste Start fragt wieder
+
+  // ---------- Windows: Firewall-Freigabe auf «Später» ----------
+  if (process.platform === 'win32') {
+    server = await starten(serverOrdner);
+    const ew0 = await einrichtung(server);
+    await server.evaluate(() => { global.__firewall = 1; });
+    await ew0.click('#server');
+    sw = await hauptFenster(server, 240000);
+    pruef('Ohne Freigabe: Hinweis, dass sich die anderen PCs noch nicht verbinden können', !!(await warteDialog(server, (d) => /noch nicht verbinden/.test(d.message ?? ''))));
+    pruef('Ohne Freigabe: Programm läuft auf diesem PC', await direkt(`${new URL(sw.url()).origin}/api/health`));
+    pruef('Ohne Freigabe: im Netz nicht erreichbar', !!netz && !(await direkt(`http://${netz}:47311/api/health`)), `${netz}`);
+    pruef('Ohne Freigabe: Windows hat keine Regel angelegt', firewallRegeln() === '', firewallRegeln());
+    const zu = server.waitForEvent('close', { timeout: 60000 }).then(() => true, () => false);
+    await sw.close();
+    pruef('Ohne Freigabe: Fenster zu beendet das Programm (kein Server im Hintergrund)', await zu);
+    await dbGestoppt();
+    // Auswahl löschen: Der nächste Start fragt wieder. Die Datenbank bleibt (wie nach einem Update von Version 0.1.0).
+    fs.rmSync(path.join(serverOrdner, 'einstellung.json'));
+  }
+
   // ---------- Server ----------
   const t0 = Date.now();
-  let server = await starten();
-  serverDaten = await ordner(server);
+  server = await starten(serverOrdner);
   await (await einrichtung(server)).click('#server');
-  let sw = await hauptFenster(server, 240000);
+  sw = await hauptFenster(server, 240000);
   pruef('Server: eingerichtet, Datenbank läuft, Fenster offen', true, `${Math.round((Date.now() - t0) / 1000)} s`);
   await sw.waitForSelector('input[type=password]', { timeout: 30000 });
-  await warte(1500);
-  const zugang = (await dialoge(server)).find((d) => /Passwort: \S+/.test(d.detail ?? ''));
+  const zugang = await warteDialog(server, (d) => /Passwort: \S+/.test(d.detail ?? ''));
   pruef('Server: Demo-Anmeldung wird gezeigt', !!zugang);
-  pruef('Server: Adresse für andere PCs wird gezeigt', (await dialoge(server)).some((d) => /Adresse für andere PCs/.test(d.title ?? '')));
+  if (!zugang) throw new Error('Der Dialog «Demo-Anmeldung» fehlt.');
+  pruef('Server: Adresse für andere PCs wird gezeigt', (await dialoge(server)).some((d) => /Adresse für andere PCs/.test(d.title ?? '') && d.type === 'info'));
   const passwort = zugang.detail.match(/Passwort: (\S+)/)[1];
   const anmelden = async (w) => {
     await w.locator('input').first().fill('adm@example.com');
@@ -109,33 +191,33 @@ async function aufraeumen() {
   const kandidaten = (await holen(sw, '/api/liste/kandidaten')).daten;
   pruef('Server: Testdaten aus der eingebauten Datenbank', Array.isArray(kandidaten) && kandidaten.length === 5, `${kandidaten?.length} Kandidaten`);
   pruef('Server: Fenstertitel', (await sw.title()) === 'Rapport CRM');
-  const netz = Object.values(os.networkInterfaces()).flat().find((n) => n && n.family === 'IPv4' && !n.internal)?.address;
-  const port = new URL(sw.url()).port;
-  pruef('Server: im Netz erreichbar (nicht nur auf diesem PC)', !!netz && await fetch(`http://${netz}:${port}/api/health`, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false), `${netz}:${port}`);
+  pruef('Server: Fenster auf dem festen Port 47311', new URL(sw.url()).port === '47311', sw.url());
+  // Vom selben Rechner aus: zeigt, dass der Server ins Netz hört. Ob ein anderer PC durch die Firewall kommt, zeigt nur ein zweiter PC.
+  pruef('Server: hört im Netz (nicht nur auf diesem PC)', !!netz && await direkt(`http://${netz}:47311/api/health`), `${netz}:47311`);
   if (process.platform === 'win32') {
-    const regel = spawnSync('netsh', ['advfirewall', 'firewall', 'show', 'rule', 'name=Rapport CRM Server', 'verbose'], { encoding: 'utf8' });
-    const text = `${regel.stdout}`;
-    pruef('Server: Firewall-Freigabe eingetragen (nur eigenes Netz)', regel.status === 0 && text.includes('47311') && text.includes('47312') && /LocalSubnet/i.test(text), text.replace(/\s+/g, ' ').slice(0, 300));
-    pruef('Server: Firewall-Frage wurde gezeigt', (await dialoge(server)).some((d) => /Firewall/.test(d.title ?? '')));
+    const regeln = firewallRegeln();
+    pruef('Server: Firewall-Freigabe für das Programm, keine Sperre von Windows', regeln.split(',').filter((r) => r === 'Rapport CRM Server/Allow/Inbound').length === 2 && !/\/Block\//i.test(regeln), regeln);
+    const netsh = `${spawnSync('netsh', ['advfirewall', 'firewall', 'show', 'rule', 'name=Rapport CRM Server', 'verbose'], { encoding: 'utf8' }).stdout}`;
+    pruef('Server: Freigabe nur für Port 47311/47312 und das gleiche Netz', netsh.includes('47311') && netsh.includes('47312') && /LocalSubnet/i.test(netsh), netsh.replace(/\s+/g, ' ').slice(0, 300));
   }
 
-  // ---------- Client (zweites Programm mit eigenem Datenordner) ----------
-  const clientOrdner = fs.mkdtempSync(path.join(os.tmpdir(), 'rapport-client-'));
+  // ---------- Client 1: will auch Server sein, das Programm merkt, dass schon einer läuft ----------
   let client = await starten(clientOrdner);
-  pruef('Client: eigener Datenordner', (await ordner(client)) !== serverDaten);
   const ew = await einrichtung(client);
-  await ew.click('#client');
-  await ew.waitForSelector('[data-server]', { timeout: 20000 });
-  pruef('Client: findet den Server im Netz (genau 1 Eintrag)', (await ew.locator('[data-server]').count()) === 1, await ew.locator('[data-server]').first().innerText().then((t) => t.replace(/\s+/g, ' ')));
-  await ew.locator('[data-server]').first().click();
+  await ew.click('#server');
+  await ew.waitForSelector('#doppelt:not([hidden])', { timeout: 20000 }).catch(() => {});
+  pruef('Client: «Server» gewählt, obwohl schon einer läuft: das Programm fragt nach', /läuft schon der Server/.test(await ew.locator('#doppeltText').innerText()), (await ew.locator('#doppeltText').innerText()).slice(0, 80));
+  await ew.click('#doppeltVerbinden');
   let cw = await hauptFenster(client, 60000);
-  pruef('Client: Fenster arbeitet über diesen PC (sichere Adresse)', APP.test(cw.url()) && cw.url() !== sw.url(), cw.url());
+  pruef('Client: Fenster arbeitet über diesen PC (sichere Adresse)', new URL(cw.url()).origin !== new URL(sw.url()).origin, cw.url());
   pruef('Client: keine eigene Datenbank', !fs.existsSync(path.join(clientOrdner, 'datenbank')));
   await cw.waitForSelector('input[type=password]', { timeout: 30000 });
+  const hinweis = await warteDialog(client, (d) => /Demo-Anmeldung/.test(d.title ?? ''));
+  pruef('Client: Demo-Anmeldung verweist auf den Server-PC, zeigt kein Passwort', !!hinweis && /zeigt der Server-PC/.test(hinweis.detail) && !hinweis.detail.includes(passwort));
   pruef('Client: Anmeldung mit dem Passwort des Servers', (await anmelden(cw)).daten?.user?.visum === 'ADM');
   const beimClient = (await holen(cw, '/api/liste/kandidaten')).daten;
   pruef('Client: sieht dieselben Kandidaten', JSON.stringify(beimClient) === JSON.stringify(kandidaten));
-  pruef('Client: Zwischenablage geht (sichere Adresse)', await cw.evaluate(() => window.isSecureContext));
+  pruef('Client: Zwischenablage geht (sichere Adresse)', await cw.evaluate(() => window.isSecureContext && !!navigator.clipboard));
 
   // Schreiben am Client, lesen am Server: eine Datenbank
   const marke = `Rauchtest ${Date.now()}`;
@@ -143,8 +225,12 @@ async function aufraeumen() {
   const geschrieben = await api(cw, 'POST', '/api/aktivitaet', { art: 'Sonstiges', datum: new Date().toISOString(), kurzinfo: marke, candidateId: id });
   pruef('Client: schreibt in die Datenbank des Servers', geschrieben.status === 200 && !!geschrieben.daten?.id, `Status ${geschrieben.status}`);
   pruef('Server: sieht den Eintrag des Clients', JSON.stringify((await holen(sw, `/api/kandidat/${id}/history`)).daten).includes(marke));
-  await api(sw, 'DELETE', `/api/aktivitaet/${geschrieben.daten?.id}`);
-  pruef('Client: Eintrag ist nach dem Löschen am Server weg', !JSON.stringify((await holen(cw, `/api/kandidat/${id}/history`)).daten).includes(marke));
+  const weg = await api(sw, 'DELETE', `/api/aktivitaet/${geschrieben.daten?.id}`);
+  const danach = await holen(cw, `/api/kandidat/${id}/history`);
+  pruef('Client: Eintrag ist nach dem Löschen am Server weg', weg.status === 200 && danach.status === 200 && !JSON.stringify(danach.daten).includes(marke), `Löschen ${weg.status}, Abruf ${danach.status}`);
+  // Zu grosse Anfrage: Die Antwort des Servers (413) kommt unverändert beim Client an, nicht «Server nicht erreichbar»
+  const zuGross = await api(cw, 'POST', '/api/aktivitaet', { art: 'Sonstiges', datum: new Date().toISOString(), kurzinfo: 'x'.repeat(400000), candidateId: id });
+  pruef('Client: Antworten des Servers kommen unverändert an (zu grosse Anfrage: 413)', zuGross.status === 413, `Status ${zuGross.status}`);
 
   // ---------- Server ohne Fenster ----------
   await sw.close();
@@ -152,33 +238,37 @@ async function aufraeumen() {
   pruef('Server: läuft weiter, wenn das Fenster zu ist', (await holen(cw, '/api/me')).status === 200);
   // Programm nochmals starten: das laufende zeigt sein Fenster wieder
   const wieder = server.waitForEvent('window', { timeout: 30000 });
-  spawnSync(programm, startOptionen(''), { timeout: 30000, stdio: 'ignore' });
+  spawnSync(programm, startOptionen(serverOrdner), { timeout: 30000, stdio: 'ignore' });
   pruef('Server: erneuter Start zeigt das Fenster wieder', !!(await wieder.catch(() => null)));
+
+  // ---------- Server weg, während der Client läuft, und wieder da ----------
+  await beenden(server);
+  pruef('Server: Datenbank beim Beenden gestoppt', await dbGestoppt());
+  const ohne = await holen(cw, '/api/me');
+  pruef('Client: Server weg gibt eine klare Meldung (502)', ohne.status === 502 && /nicht erreichbar/.test(ohne.daten?.title ?? ''), `Status ${ohne.status} ${ohne.fehler ?? ''}`);
+  server = await starten(serverOrdner);
+  sw = await hauptFenster(server, 120000);
+  pruef('Server, zweiter Start: keine Einrichtung mehr, Daten und Anmeldung bleiben', (await bis(async () => (await holen(sw, '/api/me')).status === 200)) === true);
+  pruef('Client: arbeitet ohne Neustart weiter, sobald der Server wieder läuft', (await bis(async () => (await holen(cw, '/api/me')).status === 200)) === true);
   await beenden(client);
 
-  // ---------- Beenden und neu starten ----------
-  await beenden(server);
-  await warte(2000);
-  pruef('Server: Datenbank beim Beenden gestoppt', !fs.existsSync(path.join(serverDaten, 'datenbank', 'postmaster.pid')));
-  server = await starten();
-  sw = await hauptFenster(server, 120000);
-  await warte(2500);
-  pruef('Server, zweiter Start: keine Einrichtung mehr, Daten und Anmeldung bleiben', (await holen(sw, '/api/me')).status === 200);
-  // Der Server hat eine neue Adresse bekommen: Der Client hat noch die alte und findet ihn über die Kennung wieder
+  // ---------- Der Server hat eine neue Adresse bekommen ----------
+  // Der Client hat noch die alte Adresse. Er findet den Server über die Kennung und fragt nach, bevor er wechselt.
   const datei = path.join(clientOrdner, 'einstellung.json');
   const gemerkt = JSON.parse(fs.readFileSync(datei, 'utf8'));
   fs.writeFileSync(datei, JSON.stringify({ ...gemerkt, adresse: 'http://127.0.0.1:9' }));
   client = await starten(clientOrdner);
   cw = await hauptFenster(client, 60000);
-  await warte(2000);
-  pruef('Client, zweiter Start: findet den Server unter neuer Adresse, Anmeldung bleibt', (await holen(cw, '/api/me')).status === 200, JSON.parse(fs.readFileSync(datei, 'utf8')).adresse);
+  pruef('Client: neue Adresse des Servers nur nach Rückfrage', (await dialoge(client)).some((d) => /neuer Adresse/.test(d.title ?? '')));
+  pruef('Client: verbindet sich unter der neuen Adresse, Anmeldung bleibt', (await bis(async () => (await holen(cw, '/api/me')).status === 200)) === true, JSON.parse(fs.readFileSync(datei, 'utf8')).adresse);
   await beenden(client);
 
-  // Zweiter Client: Adresse von Hand eingeben
-  const handOrdner = fs.mkdtempSync(path.join(os.tmpdir(), 'rapport-hand-'));
+  // ---------- Client 2: Server aus der Liste sehen, Adresse von Hand eingeben ----------
   client = await starten(handOrdner);
   const hw = await einrichtung(client);
   await hw.click('#client');
+  await hw.waitForSelector('[data-server]', { timeout: 20000 }).catch(() => {});
+  pruef('Client: findet den Server im Netz (genau 1 Eintrag)', (await hw.locator('[data-server]').count()) === 1, await hw.locator('[data-server]').first().innerText().then((t) => t.replace(/\s+/g, ' '), () => ''));
   await hw.fill('#adresse', 'kein-solcher-rechner.invalid');
   await hw.click('#hand button');
   await hw.waitForFunction(() => document.getElementById('fehler').textContent !== '', null, { timeout: 30000 }).catch(() => {});
@@ -186,38 +276,37 @@ async function aufraeumen() {
   await hw.fill('#adresse', '127.0.0.1');
   await hw.click('#hand button');
   cw = await hauptFenster(client, 60000);
-  await cw.waitForSelector('input[type=password]', { timeout: 30000 });
   pruef('Client: Adresse von Hand verbindet', (await holen(cw, '/api/health')).daten?.ok === true);
   await beenden(client);
 
-  // Absturz: Das Hauptprogramm wird hart beendet. Der nächste Start muss trotzdem gehen.
-  const hart = laufend.find((x) => x.e === server);
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(hart.pid), '/F'], { stdio: 'ignore' }); else process.kill(hart.pid, 'SIGKILL');
-  await warte(4000);
-  server = await starten();
+  // ---------- Absturz: Das Hauptprogramm endet hart. Der nächste Start muss trotzdem gehen. ----------
+  const hart = server.waitForEvent('close', { timeout: 30000 }).catch(() => {});
+  await server.evaluate(() => process.kill(process.pid, 'SIGKILL')).catch(() => {});
+  await hart;
+  // Der Programm-Server beendet sich von selbst, wenn das Hauptprogramm weg ist: Der Port wird frei
+  pruef('Absturz: Programm-Server beendet sich von selbst', (await bis(async () => !(await direkt('http://127.0.0.1:47311/api/health')), 15000)) === true);
+  server = await starten(serverOrdner);
   sw = await hauptFenster(server, 120000);
-  await warte(2000);
-  pruef('Server: startet nach einem Absturz wieder', (await holen(sw, '/api/me')).status === 200);
+  pruef('Absturz: Server startet danach wieder', (await bis(async () => (await holen(sw, '/api/me')).status === 200)) === true);
   await beenden(server);
-  await warte(2000);
-  pruef('Server: Datenbank am Schluss gestoppt', !fs.existsSync(path.join(serverDaten, 'datenbank', 'postmaster.pid')));
-})().catch((x) => { fehler.push(`Abbruch: ${x.message}`); }).finally(async () => {
+  pruef('Server: Datenbank am Schluss gestoppt', await dbGestoppt());
+})().catch((x) => { fehler.push(`Abbruch: ${x.message.split('\n')[0]}`); }).finally(async () => {
   await aufraeumen();
   const sortierung = /provider:\s+icu/.test(ende('protokoll.log', 400)) ? 'deutsch (ICU)' : 'einfach (C)';
-  // Windows: Zustand der Firewall und alle Regeln für das Programm (zeigt, ob Windows selbst Sperren angelegt hat)
-  let firewall = '';
-  if (process.platform === 'win32') {
-    const ps = (befehl) => `${spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', befehl], { encoding: 'utf8', timeout: 60000 }).stdout ?? ''}`.trim().replace(/\s+/g, ' ');
-    firewall = ` Firewall an: ${ps("(Get-NetFirewallProfile | ForEach-Object { $_.Name + '=' + $_.Enabled }) -join ','")}. Regeln: ${ps(`(Get-NetFirewallApplicationFilter -Program '${programm.replace(/'/g, "''")}' -ErrorAction SilentlyContinue | Get-NetFirewallRule | ForEach-Object { $_.DisplayName + '/' + $_.Action + '/' + $_.Direction }) -join ','`)}.`;
-  }
+  const firewall = process.platform === 'win32' ? ` Firewall an: ${ps("(Get-NetFirewallProfile | ForEach-Object { $_.Name + '=' + $_.Enabled }) -join ','")}. Regeln: ${firewallRegeln()}.` : '';
   console.log(`\n${ok} PASS, ${fehler.length} FAIL. Sortierung der Datenbank: ${sortierung}.${firewall}`);
+  // GitHub zeigt diese Zeilen als Meldung beim Lauf an (je Meldung nur wenige Tausend Zeichen: darum einzeln)
+  const melden = (art, titel, text) => { if (process.env.GITHUB_ACTIONS) console.log(`::${art} title=${titel}::${text.slice(0, 3500).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`); };
   if (fehler.length) {
-    const bericht = `${fehler.join('\n')}\n${firewall}\n--- protokoll.log ---\n${ende('protokoll.log', 40)}\n--- datenbank.log ---\n${ende('datenbank.log', 25)}`;
-    console.log(bericht);
-    // GitHub zeigt diese Zeile als Fehlermeldung beim Lauf an
-    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Rauchtest Desktop::${bericht.replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`);
-  } else if (process.env.GITHUB_ACTIONS) {
-    console.log(`::notice title=Rauchtest Desktop::${ok} Prüfungen bestanden (Server und Client). Sortierung der Datenbank: ${sortierung}.${firewall}`);
+    const protokoll = ende('protokoll.log', 30);
+    const datenbank = ende('datenbank.log', 20);
+    console.log(`${fehler.join('\n')}\n--- protokoll.log ---\n${protokoll}\n--- datenbank.log ---\n${datenbank}`);
+    melden('error', 'Rauchtest Desktop', `${ok} bestanden, ${fehler.length} Fehler:\n${fehler.join('\n')}\n${firewall}`);
+    melden('error', 'Rauchtest Desktop: protokoll.log', protokoll);
+    melden('error', 'Rauchtest Desktop: datenbank.log', datenbank);
+  } else {
+    melden('notice', 'Rauchtest Desktop', `${ok} Prüfungen bestanden (Server und Clients). Sortierung der Datenbank: ${sortierung}.${firewall}`);
   }
+  try { fs.rmSync(basis, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* Windows gibt Dateien manchmal spät frei */ }
   process.exit(fehler.length ? 1 : 0);
 });

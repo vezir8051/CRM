@@ -1,7 +1,7 @@
 {
   "name": "rapport-crm-desktop",
   "productName": "Rapport CRM",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rapport CRM als Desktop-Software (Demo mit erfundenen Testdaten)",
   "author": "Rapport CRM",
   "private": true,

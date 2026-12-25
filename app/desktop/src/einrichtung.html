@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Rapport CRM einrichten</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px 32px; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color: #1f2937; background: #fff; }
+  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; color: #176b6b; }
+  p { margin: 0 0 16px; color: #4b5563; }
+  .wahl { display: block; width: 100%; margin: 0 0 12px; padding: 14px 16px; text-align: left; font: inherit; color: inherit;
+          background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; cursor: pointer; }
+  .wahl:hover, .wahl:focus-visible { border-color: #176b6b; outline: 2px solid #176b6b33; }
+  .wahl b { display: block; font-weight: 600; color: #111827; }
+  .wahl span { color: #4b5563; font-size: 14px; }
+  .knopf { padding: 8px 14px; font: inherit; color: #fff; background: #176b6b; border: 0; border-radius: 6px; cursor: pointer; }
+  .knopf.leise { color: #176b6b; background: #fff; border: 1px solid #176b6b; }
+  .knopf:disabled { opacity: .5; cursor: default; }
+  input { flex: 1; padding: 8px 10px; font: inherit; border: 1px solid #cbd5e1; border-radius: 6px; }
+  input:focus-visible { outline: 2px solid #176b6b55; border-color: #176b6b; }
+  .zeile { display: flex; gap: 8px; align-items: center; }
+  .klein { font-size: 14px; color: #4b5563; }
+  .fehler { color: #b91c1c; min-height: 22px; margin: 10px 0 0; }
+  .meldung { padding: 10px 12px; margin-bottom: 16px; color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; }
+  label { display: block; margin: 18px 0 6px; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Rapport CRM einrichten</h1>
+
+<div id="meldung" class="meldung" hidden></div>
+
+<section id="start">
+  <p>Wo liegen die Daten? Alle PCs im Büro arbeiten mit derselben Datenbank.</p>
+  <button class="wahl" id="server" type="button">
+    <b>Dieser PC ist der Server</b>
+    <span>Die Datenbank liegt auf diesem PC. Die anderen PCs verbinden sich mit ihm. Nur ein PC im Büro ist der Server.
+      Er muss eingeschaltet sein und Rapport CRM muss laufen, damit die anderen arbeiten können.</span>
+  </button>
+  <button class="wahl" id="client" type="button">
+    <b>Mit Server verbinden</b>
+    <span>Ein anderer PC im Büro ist der Server. Dieser PC arbeitet mit dessen Daten.</span>
+  </button>
+  <p class="klein">Demo mit erfundenen Testdaten. Die Verbindung im Büronetz ist noch nicht verschlüsselt: keine echten Daten erfassen.</p>
+</section>
+
+<section id="suche" hidden>
+  <p id="stand">Server wird im Büronetz gesucht …</p>
+  <div id="liste"></div>
+  <div class="zeile"><button class="knopf leise" id="nochmal" type="button">Erneut suchen</button>
+    <button class="knopf leise" id="zurueck" type="button">Zurück</button></div>
+  <label for="adresse">Nicht gefunden? Adresse des Servers eingeben</label>
+  <form class="zeile" id="hand">
+    <input id="adresse" placeholder="z. B. 192.168.1.20" autocomplete="off" spellcheck="false">
+    <button class="knopf" type="submit">Verbinden</button>
+  </form>
+  <p class="klein" style="margin-top:8px">Die Adresse zeigt der Server-PC im Menü «Hilfe › Adresse für andere PCs».</p>
+  <p class="fehler" id="fehler"></p>
+</section>
+
+<script src="einrichtung.js"></script>
+</body>
+</html>

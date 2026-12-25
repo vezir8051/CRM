@@ -7,6 +7,7 @@ services:
     volumes:
       - ./web/src:/app/web/src:ro
       - ./web/index.html:/app/web/index.html:ro
+      - ./web/public:/app/web/public:ro
       - ./shared/src:/app/shared/src:ro
       - ./api/src:/app/api/src:ro
       - ./api/drizzle:/app/api/drizzle:ro

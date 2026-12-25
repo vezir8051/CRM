@@ -65,6 +65,7 @@ Fertig und getestet:
 - GAV-Sätze wählbar mit Lohnklassen, Word-Vorlagen mit Platzhaltern (auch `{{firma.name}}`).
 - Sperren greifen: Verleih, Vermittlung (Kunde › Konditionen), Vorschuss, Lohn (Kandidat › Lohnparameter).
 - Klick links übernimmt Firma oder Kandidat in «Verleih – Neu», «Festvermittlung – Neu» und «Bewerbung».
+- Als App installierbar (`web/public/manifest.webmanifest`, Symbole): eigenes Fenster und Symbol. Bewusst ohne Offline-Speicher.
 
 Offen:
 - **Plan Offerten und Verträge** (gezeigt, OK steht aus): 1. Führung «Das fehlt» im Formular, 2. Offerte als eigenes

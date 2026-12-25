@@ -106,7 +106,10 @@ und jederzeit auch am Handy öffnen.
 Pflichten, die damit beim Betrieb liegen (vor echten Daten): verschlüsselte Festplatte, tägliches verschlüsseltes
 Backup an einen zweiten Ort mit getesteter Wiederherstellung, Updates, Zugriffsschutz zum Gerät, `DATA_KEY` an zwei Orten gesichert.
 
-Offen: welches Gerät, welcher Router (WireGuard möglich?), wer macht Backup und Updates.
+Backup (Angabe vom 25.12.2026): tägliche Sicherung auf einen eigenen Datenträger im Wechsel, pro Wochentag ein eigener.
+Dazu nötig: Sicherung verschlüsselt, mindestens ein Datenträger ausser Haus, Wiederherstellung einmal getestet.
+
+Offen: welches Gerät, welcher Router (WireGuard möglich?), wer wechselt die Datenträger und macht Updates.
 
 **Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig (Testbenutzer `@example.com`, erzeugtes Passwort).
 Sie werden am Schluss nochmals geändert: eigene Benutzer mit echter E-Mail und eigenem Passwort, Testbenutzer weg.

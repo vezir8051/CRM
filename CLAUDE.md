@@ -83,7 +83,12 @@ Offen:
   Honorar), 4. Vorlagen-Kontrolle.
 - **Lohnsperre:** hält heute auch die Faktura zurück, weil die Freigabe beides zusammen macht. Entscheid steht aus.
 - **«Keine Mahnung verschicken»** blockiert nichts: es gibt noch keinen Mahnlauf.
-- **Desktop, nächste Schritte:** Schritt 3 Speicherort der Daten wählbar und «Sicherung erstellen», Schritt 4 eigene
+- **Desktop Schritt 3 (begonnen, pausiert; OK des Auftraggebers liegt vor):** nur am Server-PC, Fenster «Daten und
+  Sicherung». (1) Speicherort der Datenbank wählbar (keine Netzlaufwerke, keine Wechseldatenträger). (2) Sicherung als
+  EINE verschlüsselte Datei: Server kurz anhalten, Datenbank-Ordner + Schlüssel packen (pg_dump ist nicht im Paket),
+  AES-256-GCM mit Passwort (scrypt), Datei danach prüfen. (3) Sicherung einspielen: erst in neuen Ordner entpacken,
+  dann tauschen, alte Daten als Kopie behalten. Noch kein Code im Repository.
+- **Desktop, danach:** Schritt 4 eigene
   Benutzer, verschlüsselte Verbindung (heute HTTP im Büronetz: nur Testdaten), Zertifikat für die Installationsdatei.
   Vor echten Daten ausserdem: Login-Sperre nicht nur pro Konto (ein PC kann heute alle Konten sperren), und der
   Server muss sich ausweisen (heute kann sich ein Gerät im Netz als Server ausgeben; der Client fragt darum nach,

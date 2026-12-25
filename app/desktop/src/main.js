@@ -125,23 +125,29 @@ async function datenbankStarten(g) {
   // hinterlässt so nie eine halbe Datenbank, die als fertig gilt.
   const neu = `${dbOrdner}.neu`;
   const pw = join(daten, 'pw.tmp');
-  rmSync(neu, { recursive: true, force: true });
+  const weg = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }; // Windows gibt Dateien manchmal spät frei (Virenscanner)
+  rmSync(neu, weg);
   rmSync(pw, { force: true });
   if (!existsSync(join(dbOrdner, 'PG_VERSION'))) {
     status('Datenbank wird eingerichtet (nur beim ersten Start) …');
-    rmSync(dbOrdner, { recursive: true, force: true });
+    rmSync(dbOrdner, weg);
     writeFileSync(pw, g.pgSuper, { mode: 0o600 });
     const basis = ['-D', neu, '-U', 'postgres', '-A', 'scram-sha-256', '--pwfile', pw, '-E', 'UTF8', '--locale=C'];
     try {
       // Deutsche Sortierung (ä bei a). Geht das auf einem Computer nicht, dann ohne.
       await lauf(pgProgramm('initdb'), [...basis, '--locale-provider=icu', '--icu-locale=de-CH']).catch(() => {
-        rmSync(neu, { recursive: true, force: true });
+        rmSync(neu, weg);
         return lauf(pgProgramm('initdb'), basis);
       });
     } finally {
       rmSync(pw, { force: true });
     }
-    renameSync(neu, dbOrdner);
+    for (let i = 0; ; i++) {
+      try { renameSync(neu, dbOrdner); break; } catch (e) {
+        if (i >= 40 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
   }
   // Läuft sie noch von einem Absturz her? Dann sauber stoppen.
   if (await pgCtl(['status']).then(() => true, () => false)) await pgCtl(['stop', '-m', 'fast', '-w']);
@@ -175,9 +181,13 @@ async function serverStarten(g, dbUrl) {
   });
   let ausgabe = '';
   for (const kanal of [api.stdout, api.stderr]) kanal.on('data', (d) => { ausgabe = (ausgabe + d).slice(-600); protokoll(d); });
-  api.on('exit', () => { if (!schluss) fehlerEnde(new Error(`Der Server des Programms wurde beendet.\n${ausgabe.trim()}`)); });
+  const beendet = () => new Error(`Der Server des Programms wurde beendet.\n${ausgabe.trim()}`);
+  // Im Betrieb: melden und beenden. Beim Start meldet es die Schleife unten (eine Meldung, kein Warten).
+  api.on('exit', () => { if (!schluss && bereit) fehlerEnde(beendet()); });
   const url = `http://127.0.0.1:${PORT}`;
   for (let i = 0; i < 150; i++) {
+    weiter();
+    if (api.exitCode !== null || api.signalCode) throw beendet();
     if (await erreichbar(url)) return url;
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -272,20 +282,23 @@ async function alsServer() {
  *  nur suchen, wenn die bisherige Adresse wirklich nicht antwortet, nie von selbst umstellen (Rückfrage),
  *  und nichts übernehmen, wenn sich mehrere Geräte mit derselben Kennung melden. */
 let sucheLaeuft = false;
-let abgelehnt = ''; // neue Adresse, die der Benutzer in dieser Sitzung nicht wollte: nicht nochmals fragen
+let abgelehnt = false; // «Nicht verbinden» gewählt: in dieser Sitzung nicht mehr von selbst fragen
+let mehrdeutig = false; // zwei Adressen melden sich mit der Kennung des Servers
 async function serverWiederfinden() {
-  if (sucheLaeuft || schluss || !einstellung.serverId) return false;
+  if (sucheLaeuft || abgelehnt || schluss || !einstellung.serverId) return false;
   sucheLaeuft = true;
   try {
     if (await erreichbar(einstellung.adresse)) return false;
     const neu = (await suchen()).find((s) => s.id === einstellung.serverId);
-    if (!neu || neu.mehrdeutig || neu.adresse === einstellung.adresse || neu.adresse === abgelehnt || !await erreichbar(neu.adresse)) return false;
+    mehrdeutig = !!neu?.mehrdeutig;
+    if (mehrdeutig) protokoll(`Netzsuche: Zwei Adressen melden sich mit der Kennung des Servers (eine davon ${neu.adresse}). Nichts übernommen.`);
+    if (!neu || mehrdeutig || neu.adresse === einstellung.adresse || !await erreichbar(neu.adresse)) return false;
     const { response } = await frage({
       type: 'question', title: 'Server unter neuer Adresse', message: `Der Server «${einstellung.name}» antwortet nicht mehr unter der bisherigen Adresse.`,
-      detail: `Im Büronetz meldet sich ein Server mit derselben Kennung unter ${new URL(neu.adresse).host} (bisher ${new URL(einstellung.adresse).host}).\n\nDas ist normal, wenn der Server-PC vom Router eine neue Adresse bekommen hat. Im Zweifel am Server-PC nachsehen: «Hilfe › Adresse für andere PCs».`,
-      buttons: ['Mit neuer Adresse verbinden', 'Nicht verbinden'], defaultId: 0, cancelId: 1,
+      detail: `Im Büronetz meldet sich ein Server mit derselben Kennung unter ${new URL(neu.adresse).host} (bisher ${new URL(einstellung.adresse).host}).\n\nDas kommt vor, wenn der Server-PC vom Router eine neue Adresse bekommen hat. Bitte am Server-PC nachsehen, ob die Adresse stimmt: «Hilfe › Adresse für andere PCs». Ist der Server-PC nur ausgeschaltet, «Nicht verbinden» wählen.\n\nNach «Nicht verbinden» fragt das Programm erst nach einem Neustart wieder.`,
+      buttons: ['Mit neuer Adresse verbinden', 'Nicht verbinden'], defaultId: 1, cancelId: 1,
     });
-    if (response !== 0) { abgelehnt = neu.adresse; return false; }
+    if (response !== 0) { abgelehnt = true; return false; }
     einstellung.adresse = neu.adresse;
     ziel = new URL(neu.adresse);
     speichern();
@@ -297,7 +310,9 @@ async function serverWiederfinden() {
 
 /** Leitet alle Verbindungen des Fensters unverändert an den Server-PC weiter. Das Fenster bleibt so auf einer Adresse
  *  dieses PCs: nötig für die Zwischenablage, und Anmeldung und Einstellungen im Fenster bleiben, wenn der Server eine
- *  neue Adresse bekommt. Nur wenn der Server gar nicht erreichbar ist, antwortet die Weiterleitung selbst (502). */
+ *  neue Adresse bekommt. Nur wenn der Server gar nicht erreichbar ist, antwortet die Weiterleitung selbst (502).
+ *  Bekannte Grenze: Lehnt der Server eine zu grosse Anfrage ab, bevor sie ganz gesendet ist, sieht das Fenster
+ *  manchmal nur einen Verbindungsfehler. Die Web-App prüft Grössen darum schon vor dem Senden. */
 function weiterleiten() {
   return createServer((vomFenster) => {
     let verbunden = false;
@@ -318,7 +333,13 @@ function weiterleiten() {
       });
     };
     const zuLang = setTimeout(() => { if (!verbunden) nichtDa(); }, 5000);
-    zumServer.once('connect', () => { verbunden = true; clearTimeout(zuLang); vomFenster.pipe(zumServer); zumServer.pipe(vomFenster); });
+    zumServer.once('connect', () => {
+      verbunden = true;
+      clearTimeout(zuLang);
+      zumServer.setKeepAlive(true, 10000); // merkt, wenn der Server-PC ohne Abschied verschwindet (Standby, Kabel weg)
+      vomFenster.pipe(zumServer);
+      zumServer.pipe(vomFenster);
+    });
     zumServer.on('error', () => { clearTimeout(zuLang); if (verbunden) trennen(); else nichtDa(); });
     vomFenster.on('error', trennen);
     // Geht eine Seite zu, die andere auch: so bleibt keine Anfrage im Fenster hängen
@@ -337,12 +358,15 @@ async function alsClient() {
     weiter();
     const { response } = await frage({
       type: 'warning', title: 'Rapport CRM', message: `Der Server «${einstellung.name}» ist nicht erreichbar.`,
-      detail: 'Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?',
+      detail: mehrdeutig
+        ? 'Im Büronetz melden sich zwei Adressen mit der Kennung des Servers. Bitte «Verbindung ändern» wählen und die Adresse vom Server-PC eintippen (dort: «Hilfe › Adresse für andere PCs»).'
+        : 'Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?',
       buttons: ['Erneut versuchen', 'Verbindung ändern', 'Beenden'], defaultId: 0, cancelId: 2,
     });
     if (response === 1) return neuEinrichten();
     if (response === 2) return app.quit();
-    abgelehnt = ''; // «Erneut versuchen»: auch eine vorher abgelehnte neue Adresse wieder anbieten
+    abgelehnt = false; // «Erneut versuchen»: sofort wieder suchen und eine vorher abgelehnte neue Adresse wieder anbieten
+    sucheLaeuft = false;
   }
   weiter();
   ziel = new URL(einstellung.adresse);
@@ -651,8 +675,13 @@ if (!app.requestSingleInstanceLock()) {
     // exit statt quit: Ein zweites quit mitten im ersten verpufft (wenn das Aufräumen sofort fertig ist, wie beim Client)
     aufraeumen().finally(() => {
       fertig = true;
-      if (neuWahl) { delete einstellung.art; speichern(); app.relaunch(); }
-      app.exit(0);
+      try {
+        if (neuWahl) { delete einstellung.art; speichern(); app.relaunch(); }
+      } catch (x) {
+        protokoll(x.message);
+      } finally {
+        app.exit(0); // in jedem Fall: sonst bliebe das Programm unsichtbar liegen und sperrte jeden neuen Start
+      }
     });
   });
   app.whenReady().then(start).catch(fehlerEnde);

@@ -57,7 +57,7 @@ export function suchen(ms = 1500, nur = null) {
         const a = JSON.parse(text.toString());
         if (a.rapport !== 1 || typeof a.id !== 'string' || !Number.isInteger(a.port) || a.port < 1 || a.port > 65535) return;
         const id = a.id.slice(0, 64);
-        const eintrag = { id, name: String(a.name ?? von.address).slice(0, 60), version: String(a.version ?? '').slice(0, 20), adresse: `http://${von.address}:${a.port}`, mehrdeutig: false };
+        const eintrag = { id, name: String(a.name ?? von.address).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60) || von.address, version: String(a.version ?? '').slice(0, 20), adresse: `http://${von.address}:${a.port}`, mehrdeutig: false };
         const alt = gefunden.get(id);
         if (!alt) { gefunden.set(id, eintrag); return; }
         if (alt.adresse === eintrag.adresse || von.address.startsWith('127.')) return; // gleiche Antwort nochmals, oder derselbe PC über 127.0.0.1

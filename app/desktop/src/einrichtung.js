@@ -22,7 +22,12 @@ async function suchen() {
     const k = document.createElement('button');
     k.type = 'button'; k.className = 'wahl'; k.dataset.server = s.id;
     const b = document.createElement('b'); b.textContent = s.name;
-    const t = document.createElement('span'); t.textContent = s.adresse.replace('http://', '');
+    const t = document.createElement('span');
+    // Zwei Geräte melden sich als derselbe Server: nicht raten, die Adresse soll vom Server-PC kommen
+    t.textContent = s.mehrdeutig
+      ? 'Zwei Geräte melden sich als dieser Server. Adresse am Server-PC nachsehen (Hilfe › Adresse für andere PCs) und unten eintippen.'
+      : s.adresse.replace('http://', '');
+    k.disabled = !!s.mehrdeutig;
     k.append(b, t);
     k.addEventListener('click', () => verbinden(s.adresse, k));
     $('liste').append(k);
@@ -37,14 +42,12 @@ $('server').addEventListener('click', async () => {
   const schonDa = await window.rapport.alsServer(false).catch(() => []);
   $('pruefung').textContent = '';
   if (!schonDa.length) return; // das Hauptprogramm macht weiter und schliesst dieses Fenster
-  const s = schonDa[0];
   $('start').hidden = true;
   $('doppelt').hidden = false;
-  $('doppeltText').textContent = `Im Büronetz läuft schon der Server «${s.name}». Nur ein PC im Büro ist der Server.`;
-  $('doppeltVerbinden').textContent = `Mit «${s.name}» verbinden`;
-  $('doppeltVerbinden').onclick = () => verbinden(s.adresse, $('doppeltVerbinden'));
-  $('doppeltVerbinden').focus();
+  $('doppeltText').textContent = `Im Büronetz läuft schon ein Server («${schonDa[0].name}»). Nur ein PC im Büro ist der Server.`;
 });
+// Kein direktes Verbinden von hier: Die Liste zeigt Name und Adresse, dort wird gewählt
+$('doppeltZeigen').addEventListener('click', () => { $('doppelt').hidden = true; $('suche').hidden = false; suchen(); });
 $('trotzdem').addEventListener('click', () => { $('trotzdem').disabled = true; window.rapport.alsServer(true); });
 $('doppeltZurueck').addEventListener('click', () => { $('doppelt').hidden = true; $('start').hidden = false; $('server').disabled = false; $('client').disabled = false; });
 $('client').addEventListener('click', () => { $('start').hidden = true; $('suche').hidden = false; suchen(); });

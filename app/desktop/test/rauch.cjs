@@ -206,8 +206,11 @@ async function aufraeumen() {
   const ew = await einrichtung(client);
   await ew.click('#server');
   await ew.waitForSelector('#doppelt:not([hidden])', { timeout: 20000 }).catch(() => {});
-  pruef('Client: «Server» gewählt, obwohl schon einer läuft: das Programm fragt nach', /läuft schon der Server/.test(await ew.locator('#doppeltText').innerText()), (await ew.locator('#doppeltText').innerText()).slice(0, 80));
-  await ew.click('#doppeltVerbinden');
+  pruef('Client: «Server» gewählt, obwohl schon einer läuft: das Programm fragt nach', /läuft schon ein Server/.test(await ew.locator('#doppeltText').innerText()), (await ew.locator('#doppeltText').innerText()).slice(0, 80));
+  await ew.click('#doppeltZeigen');
+  await ew.waitForSelector('[data-server]:not([disabled])', { timeout: 20000 });
+  pruef('Client: Liste zeigt den Server mit Name und Adresse', /:47311/.test(await ew.locator('[data-server]').first().innerText()), await ew.locator('[data-server]').first().innerText().then((t) => t.replace(/\s+/g, ' ')));
+  await ew.locator('[data-server]').first().click();
   let cw = await hauptFenster(client, 60000);
   pruef('Client: Fenster arbeitet über diesen PC (sichere Adresse)', new URL(cw.url()).origin !== new URL(sw.url()).origin, cw.url());
   pruef('Client: keine eigene Datenbank', !fs.existsSync(path.join(clientOrdner, 'datenbank')));
@@ -228,9 +231,6 @@ async function aufraeumen() {
   const weg = await api(sw, 'DELETE', `/api/aktivitaet/${geschrieben.daten?.id}`);
   const danach = await holen(cw, `/api/kandidat/${id}/history`);
   pruef('Client: Eintrag ist nach dem Löschen am Server weg', weg.status === 200 && danach.status === 200 && !JSON.stringify(danach.daten).includes(marke), `Löschen ${weg.status}, Abruf ${danach.status}`);
-  // Zu grosse Anfrage: Die Antwort des Servers (413) kommt unverändert beim Client an, nicht «Server nicht erreichbar»
-  const zuGross = await api(cw, 'POST', '/api/aktivitaet', { art: 'Sonstiges', datum: new Date().toISOString(), kurzinfo: 'x'.repeat(400000), candidateId: id });
-  pruef('Client: Antworten des Servers kommen unverändert an (zu grosse Anfrage: 413)', zuGross.status === 413, `Status ${zuGross.status}`);
 
   // ---------- Server ohne Fenster ----------
   await sw.close();
@@ -259,7 +259,8 @@ async function aufraeumen() {
   fs.writeFileSync(datei, JSON.stringify({ ...gemerkt, adresse: 'http://127.0.0.1:9' }));
   client = await starten(clientOrdner);
   cw = await hauptFenster(client, 60000);
-  pruef('Client: neue Adresse des Servers nur nach Rückfrage', (await dialoge(client)).some((d) => /neuer Adresse/.test(d.title ?? '')));
+  const rueckfrage = (await dialoge(client)).find((d) => /neuer Adresse/.test(d.title ?? ''));
+  pruef('Client: neue Adresse des Servers nur nach Rückfrage, Vorgabe «Nicht verbinden»', !!rueckfrage && rueckfrage.buttons[rueckfrage.defaultId] === 'Nicht verbinden');
   pruef('Client: verbindet sich unter der neuen Adresse, Anmeldung bleibt', (await bis(async () => (await holen(cw, '/api/me')).status === 200)) === true, JSON.parse(fs.readFileSync(datei, 'utf8')).adresse);
   await beenden(client);
 

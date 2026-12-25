@@ -89,6 +89,28 @@ Login über HTTPS mit sicherem Cookie, Antwortzeit Kandidatenliste unter 1 s.
 3. Domain (z. B. eigene Firmen-Domain)?
 4. Reicht ein Rechenzentrum mit Backup am zweiten Ort, oder braucht es Betrieb an zwei Orten?
 
+## 7. Variante D: eigener Server im Betrieb (Wunsch vom 25.12.2026)
+
+Wunsch: das CRM für die eigene Personalvermittlung intern betreiben, ohne Vertrag mit einem Hosting-Anbieter,
+und jederzeit auch am Handy öffnen.
+
+| Punkt | Lösung ohne Drittfirma |
+|---|---|
+| Gerät | Ein Rechner, der immer läuft (Mini-PC oder kleiner Server), im eigenen Büro in der Schweiz |
+| Software | Der vorhandene Container (`Dockerfile`) und PostgreSQL, gestartet mit Docker; startet nach Stromausfall von selbst |
+| Zugriff im Büro | Über das eigene Netz (WLAN/LAN) |
+| Zugriff von unterwegs (Handy) | Eigenes VPN (WireGuard auf dem Router oder dem Server). Das CRM selbst ist nicht offen im Internet |
+| Ohne Internet am Handy | Nicht vorgesehen. Das Handy braucht die Verbindung zum Server (WLAN oder VPN) |
+| Datenschutz | Kein Auftragsbearbeiter, Daten bleiben im Haus. Dafür liegt die Datensicherheit ganz beim Betrieb (DSG Art. 8) |
+
+Pflichten, die damit beim Betrieb liegen (vor echten Daten): verschlüsselte Festplatte, tägliches verschlüsseltes
+Backup an einen zweiten Ort mit getesteter Wiederherstellung, Updates, Zugriffsschutz zum Gerät, `DATA_KEY` an zwei Orten gesichert.
+
+Offen: welches Gerät, welcher Router (WireGuard möglich?), wer macht Backup und Updates.
+
+**Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig (Testbenutzer `@example.com`, erzeugtes Passwort).
+Sie werden am Schluss nochmals geändert: eigene Benutzer mit echter E-Mail und eigenem Passwort, Testbenutzer weg.
+
 ## Quellen (21.12.2026, nicht vollständig geprüft)
 
 - Exoscale PostgreSQL: https://exoscale.com/dbaas/postgresql, DPA: https://www.exoscale.com/dpa/

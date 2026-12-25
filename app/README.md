@@ -26,6 +26,24 @@ Braucht Docker Desktop (offen) und Git. Teile: `live.ps1`, `docker-compose.live.
 **Test-Notizen:** In der Demo unten rechts «Pin setzen» (oder Alt+N), Stelle anklicken, Notiz schreiben. «Notizen» →
 «Alle kopieren» gibt alles als Text. Die Notizen liegen nur im Browser. Produktion baut ohne `VITE_NOTIZEN`, dann ist der Code nicht enthalten.
 
+## Desktop-Demo (Windows-Software)
+
+Der Ordner `desktop/` macht aus dem CRM ein eigenes Programm: eigenes Fenster, eingebaute Datenbank, alles auf dem
+Computer. Nur erfundene Testdaten. Beim ersten Start entstehen Passwörter und Schlüssel im Benutzerordner
+(`%APPDATA%\Rapport CRM`), dort liegt auch die Datenbank. Die Anmeldung zeigt das Programm beim Start
+(Menü «Hilfe › Demo-Anmeldung zeigen»).
+
+```
+cd desktop
+npm ci
+npm run start     # bauen und starten (Linux: nicht als root, PostgreSQL verweigert das)
+npm run paket     # Windows-Installationsdatei nach dist/ (braucht curl und cabextract)
+```
+
+GitHub baut die Installationsdatei bei jeder Änderung in `desktop/` und prüft sie auf einem Windows-Rechner
+(Actions › «Desktop-Demo»). Die geprüfte Datei liegt beim Lauf unter «Artifacts». Sie ist noch nicht signiert:
+Windows fragt beim Installieren nach («Weitere Informationen» › «Trotzdem ausführen»).
+
 ## Lokal starten
 
 1. PostgreSQL 16 oder neuer. Rollen und Datenbank anlegen (Passwörter selbst wählen):

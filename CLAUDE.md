@@ -48,6 +48,8 @@ npm run db:seed            # Testdaten neu (nach Tests wieder ausführen)
 VITE_NOTIZEN=1 npx -w web vite build             # Web mit Pin-Werkzeug bauen
 WEB_DIST=../web/dist npm run start -w api        # API liefert das Web aus, Port 3001
 cd api && npm run generate -- --name xyz         # neue Migration (--custom für eigenes SQL)
+cd desktop && npm run start                      # Desktop-Programm bauen und starten (nicht als root)
+cd desktop && npm run paket                      # Windows-Installationsdatei nach desktop/dist/ (braucht curl, cabextract)
 ```
 
 - PostgreSQL in der Sandbox bei Bedarf starten: `pg_ctlcluster 16 main start`.
@@ -66,6 +68,10 @@ Fertig und getestet:
 - Sperren greifen: Verleih, Vermittlung (Kunde › Konditionen), Vorschuss, Lohn (Kandidat › Lohnparameter).
 - Klick links übernimmt Firma oder Kandidat in «Verleih – Neu», «Festvermittlung – Neu» und «Bewerbung».
 - Als App installierbar (`web/public/manifest.webmanifest`, Symbole): eigenes Fenster und Symbol. Bewusst ohne Offline-Speicher.
+- **Desktop-Demo** (`app/desktop/`, eigenes Paket ausserhalb der Workspaces): Electron-Fenster, eingebautes PostgreSQL 16,
+  API und Web-App in einer Installationsdatei für Windows. Daten und Schlüssel liegen in `%APPDATA%\Rapport CRM`.
+  GitHub baut und prüft sie bei jeder Änderung in `app/desktop/` auf Windows (`.github/workflows/desktop-demo.yml`,
+  Test `desktop/test/rauch.cjs`). Releases kann eine Claude-Sitzung nicht anlegen: Download über «Artifacts» beim Lauf.
 
 Offen:
 - **Plan Offerten und Verträge** (gezeigt, OK steht aus): 1. Führung «Das fehlt» im Formular, 2. Offerte als eigenes
@@ -73,6 +79,8 @@ Offen:
   Honorar), 4. Vorlagen-Kontrolle.
 - **Lohnsperre:** hält heute auch die Faktura zurück, weil die Freigabe beides zusammen macht. Entscheid steht aus.
 - **«Keine Mahnung verschicken»** blockiert nichts: es gibt noch keinen Mahnlauf.
+- **Eine Datenbank für alle (gleiches Büro):** Schritt 2 Auswahl beim ersten Start «Dieser PC ist der Server» oder
+  «Mit Server verbinden», Schritt 3 Speicherort und Sicherung, Schritt 4 eigene Benutzer, Verschlüsselung, Zertifikat.
 - **Hosting:** Wunsch ist ein eigener Server im Betrieb mit eigenem VPN fürs Handy und Sicherung auf Datenträger im
   täglichen Wechsel (`app/HOSTING.md`, Abschnitt 7). Gerät und Router sind offen.
 - **Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig und werden am Schluss geändert

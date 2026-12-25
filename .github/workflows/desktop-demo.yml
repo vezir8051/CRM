@@ -1,0 +1,60 @@
+# Baut die Installationsdatei der Desktop-Demo und prüft sie auf einem echten Windows-Rechner:
+# installieren, starten, anmelden, Daten lesen, beenden, neu starten.
+# Die geprüfte Installationsdatei liegt danach beim Lauf unter «Artifacts».
+name: Desktop-Demo
+
+on:
+  push:
+    branches: [claude/personnel-placement-crm-m4ijar]
+    paths: ['app/desktop/**', '.github/workflows/desktop-demo.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update && sudo apt-get install -y cabextract
+      - run: npm ci
+        working-directory: app
+      - run: npm ci
+        working-directory: app/desktop
+      - run: npm run paket
+        working-directory: app/desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rapport-CRM-Demo-Setup
+          path: app/desktop/dist/*.exe
+          retention-days: 30
+
+  pruefen:
+    needs: bauen
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: Rapport-CRM-Demo-Setup, path: setup }
+      - name: Installieren (still)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem setup -Filter *.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $programm = "$env:LOCALAPPDATA\Programs\rapport-crm-desktop\Rapport CRM.exe"
+          if (-not (Test-Path $programm)) {
+            $da = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
+            Write-Output "::error title=Installation::Programm nicht gefunden. Vorhanden: $da"
+            exit 1
+          }
+      - name: Rauchtest
+        shell: pwsh
+        working-directory: app/desktop
+        run: |
+          npm ci --ignore-scripts
+          node test/rauch.cjs "$env:LOCALAPPDATA\Programs\rapport-crm-desktop\Rapport CRM.exe"

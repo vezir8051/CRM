@@ -1,8 +1,8 @@
 // Rauchtest für das Desktop-Programm: starten, anmelden, Daten lesen, beenden, neu starten.
-// Aufruf: node rauch.cjs <Programm> [App-Ordner] [weitere Startoptionen]     (braucht das npm-Paket playwright)
+// Aufruf: node rauch.cjs <Programm> [App-Ordner] [weitere Startoptionen]     (braucht npm ci in app/desktop)
 //   Windows, installiert:  node rauch.cjs "%LOCALAPPDATA%\Programs\rapport-crm-desktop\Rapport CRM.exe"
 //   Aus dem Quellcode:     node rauch.cjs node_modules/electron/dist/electron . --no-sandbox
-const { _electron } = require('playwright');
+const { _electron } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 

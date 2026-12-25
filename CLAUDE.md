@@ -1,0 +1,79 @@
+# Rapport CRM: Regeln und Stand
+
+Web-App für Personalvermittlung und Personalverleih in der Schweiz. Der Auftraggeber baut sie für seine
+eigene Personalvermittlung. Er ist kein Programmierer.
+
+## Wo was liegt
+
+- `app/` ist das Produkt **Rapport CRM** (npm workspaces: `shared/` zod-Schemas und Typen, `api/` Fastify + Drizzle + PostgreSQL 16, `web/` React + Vite + Tailwind).
+- `src/` im Hauptordner ist eine ältere Demo (PersoCRM auf Vercel). Nicht anfassen, ausser es wird verlangt.
+- `docs/architektur/` Architektur und ADRs, `docs/regelwerk/` GAV-Sätze mit Quellen.
+- `app/HOSTING.md` Hosting-Plan, `app/DATENSCHUTZ.md` Prüfbericht, `app/README.md` Start und Demo.
+- Arbeitszweig: `claude/personnel-placement-crm-m4ijar`. Nur dorthin pushen. Kein Pull Request ohne Auftrag.
+
+## So wird gearbeitet
+
+- Antworten auf Deutsch in einfacher Sprache, kurze Sätze. Schweizer Schreibweise: kein ß, «Guillemets».
+- Genau das Verlangte bauen, keine Zusatzfunktionen. Bei Unklarheit 1 kurze Frage.
+- **Am Layout nichts ändern** und nichts entfernen, ausser es wird verlangt. Es gefällt so.
+- Ziel ist wenig Tippen: Klicks, Vorbelegung, Auswahl statt Freitext.
+- Bei grösseren Aufgaben zuerst einen Plan zeigen und auf das OK warten.
+- Am Schluss kurz sagen, was sich geändert hat. Keine Screenshots schicken, ausser sie werden verlangt.
+- Listen: sortierbar, filterbar, Seitengrösse wählbar. Datensätze tragen Erfassung und Mutation mit Datum und Visum.
+
+## Pins (Test-Notizen)
+
+Der Auftraggeber testet in der Demo und setzt Pins. Beginnt eine Nachricht mit «Test-Notizen Rapport CRM»,
+gilt der Skill `pins-fixen` (`.claude/skills/pins-fixen/SKILL.md`): nur die markierten Stellen ändern, prüfen,
+ein Commit, pushen, kurze Antwort pro Notiz.
+
+## Datenschutz (hart)
+
+- Nur erfundene Testdaten, als Test markiert. Keine echt aussehenden AHV-Nummern oder IBAN
+  (Tests: `756.0000.0000.0x`, CH-IBAN mit Nullen als Bankteil).
+- Echte Kandidaten erst, wenn Hosting, Sicherung und die Bewilligung nach AVG stehen.
+- Keine Geheimnisse im Code, in Umgebungsvariablen im Repo oder im Chat erfragen. `app/.env` nie einchecken.
+- Keine erfundenen Schweizer Sätze, GAV-Regeln oder Aufbewahrungsfristen. GAV-Werte nur aus den
+  Bundesratsbeschlüssen (SECO) mit Quelle; berechnete Werte als berechnet kennzeichnen.
+- Vorlagen liefert der Auftraggeber (Word, leer, ohne echte Personen). Keine Vorlagen aus fremden Systemen.
+- Trennung nach Mandant und Filiale läuft über RLS in PostgreSQL (`crm_owner`, `crm_app` ohne BYPASSRLS).
+
+## Befehle (im Ordner `app/`)
+
+```
+npm run typecheck          # alle drei Pakete
+cd api && npx vitest run   # API-Tests (brauchen die lokale Datenbank)
+npm run db:migrate         # Migrationen
+npm run db:seed            # Testdaten neu (nach Tests wieder ausführen)
+VITE_NOTIZEN=1 npx -w web vite build             # Web mit Pin-Werkzeug bauen
+WEB_DIST=../web/dist npm run start -w api        # API liefert das Web aus, Port 3001
+cd api && npm run generate -- --name xyz         # neue Migration (--custom für eigenes SQL)
+```
+
+- PostgreSQL in der Sandbox bei Bedarf starten: `pg_ctlcluster 16 main start`.
+- Testbenutzer (`@example.com`, Passwort = `SEED_PASSWORD` in `app/.env`): `vha` Berater Zürich, `lbr` Berater Bern,
+  `sme` Backoffice, `adm` Administration.
+- Browser-Tests mit Playwright gegen Port 3001. Nach einem neuen Web-Build den Server neu starten.
+- Die Demo beim Auftraggeber (`app/live.cmd`, Windows + Docker) holt jeden Push auf den Arbeitszweig von selbst.
+  Die erste Zeile der Commit-Meldung sieht er im Fenster: verständlich auf Deutsch schreiben.
+
+## Stand (25.12.2026)
+
+Fertig und getestet:
+- Schritte 1 bis 7 des Auftrags: Grundgerüst, Kandidat, Kunde, Startseite, Vakanzen, Bewerbung, Suche, Verleih,
+  Festvermittlung, Korrespondenz, Datenfreigabe, Statistik, Mahnwesen History, Datenschutz.
+- GAV-Sätze wählbar mit Lohnklassen, Word-Vorlagen mit Platzhaltern (auch `{{firma.name}}`).
+- Sperren greifen: Verleih, Vermittlung (Kunde › Konditionen), Vorschuss, Lohn (Kandidat › Lohnparameter).
+- Klick links übernimmt Firma oder Kandidat in «Verleih – Neu», «Festvermittlung – Neu» und «Bewerbung».
+
+Offen:
+- **Plan Offerten und Verträge** (gezeigt, OK steht aus): 1. Führung «Das fehlt» im Formular, 2. Offerte als eigenes
+  Dokument, daraus mit einem Klick Einsatz oder Festvermittlung, 3. wählen statt tippen (Vakanz, Arbeitszeit, Garantie,
+  Honorar), 4. Vorlagen-Kontrolle.
+- **Lohnsperre:** hält heute auch die Faktura zurück, weil die Freigabe beides zusammen macht. Entscheid steht aus.
+- **«Keine Mahnung verschicken»** blockiert nichts: es gibt noch keinen Mahnlauf.
+- **Hosting:** Wunsch ist ein eigener Server im Betrieb mit eigenem VPN fürs Handy und Sicherung auf Datenträger im
+  täglichen Wechsel (`app/HOSTING.md`, Abschnitt 7). Gerät und Router sind offen.
+- **Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig und werden am Schluss geändert
+  (eigene Benutzer statt Testbenutzer).
+- Der Auftraggeber macht selbst: Outlook/Entra-Registrierung, Platzhalter in seinen Word-Vorlagen.

@@ -10,6 +10,7 @@ import { can, useMe, useSetPrefs } from '@/lib/session';
 import { cn, Dialog, IconButton, Menu } from '@/components/ui';
 import { AktivitaetDialog } from './AktivitaetDialog';
 import { DokumentListe } from '@/pages/Korrespondenz';
+import { PasswortDialog } from '@/pages/Benutzer';
 
 type Info = 'infoboard' | 'direkthilfe' | 'handbuch' | 'kurzbefehle' | 'sms' | 'mail' | null;
 
@@ -24,6 +25,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
   const [info, setInfo] = useState<Info>(null);
   const [aktivitaet, setAktivitaet] = useState(false);
   const [dokumente, setDokumente] = useState(false);
+  const [passwort, setPasswort] = useState(false);
   const { haupt } = findMenu(bereich);
 
   // Alt+A: neue Aktivität
@@ -111,6 +113,8 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
             items={[
               { label: t('Regelwerk (Lohn-Kalkulation)'), onSelect: () => navigate('/system/regelwerk') },
               ...(can(me, 'datenschutz.verwalten') ? [{ label: t('Datenschutz'), onSelect: () => navigate('/system/datenschutz') }] : []),
+              ...(can(me, 'einstellungen.verwalten') ? [{ label: t('Benutzer'), onSelect: () => navigate('/system/benutzer') }] : []),
+              { label: t('Passwort ändern'), onSelect: () => setPasswort(true) },
               { label: `${t('Design')}: ${t('Modern')}`, checked: p?.design !== 'klassisch', onSelect: () => setPrefs.mutate({ design: 'modern' }) },
               { label: `${t('Design')}: ${t('Klassisch')}`, checked: p?.design === 'klassisch', onSelect: () => setPrefs.mutate({ design: 'klassisch' }) },
               { label: `${t('Darstellung')}: ${t('Hell')}`, checked: p?.darstellung === 'hell', onSelect: () => setPrefs.mutate({ darstellung: 'hell' }) },
@@ -144,6 +148,7 @@ export function TopBar({ onOpenList }: { onOpenList: () => void }) {
       <Dialog open={dokumente} onClose={() => setDokumente(false)} title={t('Dokumente')} wide>
         {dokumente && <DokumentListe filter={{ kandidat: dokKandidat, kunde: dokKandidat ? null : p?.aktiverKundeId }} titel={dokKandidat ? 'Dokumente des aktiven Kandidaten' : p?.aktiverKundeId ? 'Dokumente des aktiven Kunden' : 'Alle Dokumente'} mitBezug />}
       </Dialog>
+      <PasswortDialog open={passwort} onClose={() => setPasswort(false)} />
       <AktivitaetDialog open={aktivitaet} onClose={() => setAktivitaet(false)} key={aktivitaet ? loc.key : 'zu'} />
     </header>
   );

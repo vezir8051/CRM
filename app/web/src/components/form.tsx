@@ -61,7 +61,7 @@ export function Text({ label, value, onChange, fehler, hinweis, className, disab
   /** id einer <datalist> mit Vorschlägen */
   liste?: string;
   onChange: (v: string) => void;
-  type?: 'text' | 'email' | 'tel' | 'url';
+  type?: 'text' | 'email' | 'tel' | 'url' | 'password';
   maxLength?: number;
   placeholder?: string;
   inputMode?: 'numeric' | 'text';

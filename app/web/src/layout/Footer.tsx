@@ -28,14 +28,22 @@ export function Footer() {
       <Sep />
       <span title={me.user.name}>{me.user.visum}</span>
       <Sep />
-      <a className={linkCls} href={`tel:${me.tenant.hotline.replace(/\s/g, '')}`}>
-        {t('Hotline')} {me.tenant.hotline}
-      </a>
-      <Sep />
-      <a className={linkCls} href={`mailto:${me.tenant.supportMail}`}>
-        {me.tenant.supportMail}
-      </a>
-      <Sep />
+      {me.tenant.hotline && (
+        <>
+          <a className={linkCls} href={`tel:${me.tenant.hotline.replace(/\s/g, '')}`}>
+            {t('Hotline')} {me.tenant.hotline}
+          </a>
+          <Sep />
+        </>
+      )}
+      {me.tenant.supportMail && (
+        <>
+          <a className={linkCls} href={`mailto:${me.tenant.supportMail}`}>
+            {me.tenant.supportMail}
+          </a>
+          <Sep />
+        </>
+      )}
       <button type="button" className={`${linkCls} inline-flex items-center gap-1`} onClick={() => window.print()}>
         <Printer size={13} aria-hidden="true" />
         {t('Seite drucken')}

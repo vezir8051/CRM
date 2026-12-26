@@ -9,6 +9,7 @@ import { StartPage } from '@/pages/StartPage';
 import { BereichPage } from '@/pages/BereichPage';
 import { RegelwerkAnsicht } from '@/pages/Korrespondenz';
 import { DatenschutzAnsicht } from '@/pages/Datenschutz';
+import { BenutzerAnsicht } from '@/pages/Benutzer';
 
 export function App() {
   const me = useMe();
@@ -44,6 +45,7 @@ export function App() {
           <Route index element={<StartPage />} />
           <Route path="system/regelwerk" element={<RegelwerkAnsicht />} />
           <Route path="system/datenschutz" element={<DatenschutzAnsicht />} />
+          <Route path="system/benutzer" element={<BenutzerAnsicht />} />
           <Route path=":bereich/:unter?" element={<BereichPage />} />
         </Route>
       </Routes>

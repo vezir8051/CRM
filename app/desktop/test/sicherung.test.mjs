@@ -818,7 +818,8 @@ describe('Einspielen: das Ziel', ZEIT, () => {
     assert.ok(!existsSync(join(sand, 'fehlt')));
   });
 
-  it('Schreiben misslingt mittendrin: Das Ziel wird wieder entfernt', async () => {
+  // Nur Linux: Windows lässt einen Ordner nicht umbenennen, solange darin eine Datei offen ist
+  it('Schreiben misslingt mittendrin: Das Ziel wird wieder entfernt', { skip: !linux }, async () => {
     // Während des Einspielens wird ein Unterordner weggenommen: Die nächste Datei lässt sich nicht anlegen
     const gross = neu('gross.rcs');
     writeFileSync(gross, selbstgebaut({ saetze: [O('a'), D('a/1', Buffer.alloc(3 * BLOCK, 'x')), D('a/2', 'y')], mengen: { dateien: 2, ordner: 1, bytes: 3 * BLOCK + 1 } }));

@@ -41,8 +41,8 @@ for (const ordner of ['api/src', 'api/src/db']) cpSync(join(app, 'api/src/db/gav
 // 3. Hauptprogramm und Symbol
 await build({ ...gebuendelt, absWorkingDir: hier, entryPoints: ['src/main.js'], outfile: join(out, 'main.mjs') });
 cpSync(join(app, 'web/public/icon-512.png'), join(out, 'icon.png'));
-// Einrichtungsfenster und Start-Hilfe des Servers: einzelne Dateien, unverändert (das Preload muss CommonJS bleiben)
-for (const d of ['einrichtung.html', 'einrichtung.js', 'einrichtung-preload.cjs', 'api-start.mjs']) cpSync(join(hier, 'src', d), join(out, d));
+// Einrichtungsfenster, Fenster «Daten und Sicherung» und Start-Hilfe des Servers: einzelne Dateien, unverändert (das Preload muss CommonJS bleiben)
+for (const d of ['einrichtung.html', 'einrichtung.js', 'einrichtung-preload.cjs', 'daten.html', 'daten.js', 'daten-preload.cjs', 'api-start.mjs']) cpSync(join(hier, 'src', d), join(out, d));
 
 // 4. PostgreSQL-Programme für das Zielsystem (aus dem npm-Paket, einmal geladen und dann aus .cache/)
 const cache = join(hier, '.cache');

@@ -50,6 +50,7 @@ WEB_DIST=../web/dist npm run start -w api        # API liefert das Web aus, Port
 cd api && npm run generate -- --name xyz         # neue Migration (--custom für eigenes SQL)
 cd desktop && npm run start                      # Desktop-Programm bauen und starten (nicht als root)
 cd desktop && npm run paket                      # Windows-Installationsdatei nach desktop/dist/ (braucht curl, cabextract)
+cd desktop && npm test                           # schnelle Tests der Desktop-Bausteine (Sicherung, Kopie, Speicherort)
 ```
 
 - PostgreSQL in der Sandbox bei Bedarf starten: `pg_ctlcluster 16 main start`.
@@ -73,6 +74,13 @@ Fertig und getestet:
   Erster Start fragt «Dieser PC ist der Server» oder «Mit Server verbinden» (gleiches Büronetz). Server: API auf Port 47311
   im Netz, Netzsuche über UDP 47312, Freigabe in der Windows-Firewall (Geräte im gleichen Netz), läuft ohne Fenster weiter.
   Client: keine Datenbank, das Fenster arbeitet über eine Weiterleitung auf 127.0.0.1 mit dem Server-PC.
+  Am Server-PC «Datei › Daten und Sicherung»: Speicherort der Datenbank ändern (nur feste NTFS-Platte, eigener
+  Unterordner «Rapport CRM Daten»), Sicherung als EINE verschlüsselte Datei `.rcs` (Server hält kurz an, kalte Kopie
+  des Datenbank-Ordners samt Schlüsseln, Passwort vom Benutzer, Datei wird zurückgelesen), Sicherung einspielen (erst
+  auspacken und prüfen, dann Ordner tauschen, alte Daten bleiben als Kopie). Fehlt der Datenordner beim Start, meldet
+  das Programm das und legt nie still eine leere Datenbank an (`einstellung.datenbankDa`).
+  Bausteine: `src/kalt.js` (Zustand der Datenbank prüfen, kopieren), `src/sicherung.js` (Dateiformat), `src/ziel.js`
+  (Regeln für Ordner und Laufwerk), Fenster `src/daten.*`. Tests: `npm test` (schnell) und `test/rauch.cjs`.
   GitHub baut und prüft bei jeder Änderung in `app/desktop/` auf Windows (`.github/workflows/desktop-demo.yml`,
   Test `desktop/test/rauch.cjs` mit Server und Client auf einem Rechner). Releases kann eine Claude-Sitzung nicht anlegen:
   Download über «Artifacts» beim Lauf.
@@ -83,11 +91,6 @@ Offen:
   Honorar), 4. Vorlagen-Kontrolle.
 - **Lohnsperre:** hält heute auch die Faktura zurück, weil die Freigabe beides zusammen macht. Entscheid steht aus.
 - **«Keine Mahnung verschicken»** blockiert nichts: es gibt noch keinen Mahnlauf.
-- **Desktop Schritt 3 (begonnen, pausiert; OK des Auftraggebers liegt vor):** nur am Server-PC, Fenster «Daten und
-  Sicherung». (1) Speicherort der Datenbank wählbar (keine Netzlaufwerke, keine Wechseldatenträger). (2) Sicherung als
-  EINE verschlüsselte Datei: Server kurz anhalten, Datenbank-Ordner + Schlüssel packen (pg_dump ist nicht im Paket),
-  AES-256-GCM mit Passwort (scrypt), Datei danach prüfen. (3) Sicherung einspielen: erst in neuen Ordner entpacken,
-  dann tauschen, alte Daten als Kopie behalten. Noch kein Code im Repository.
 - **Desktop, danach:** Schritt 4 eigene
   Benutzer, verschlüsselte Verbindung (heute HTTP im Büronetz: nur Testdaten), Zertifikat für die Installationsdatei.
   Vor echten Daten ausserdem: Login-Sperre nicht nur pro Konto (ein PC kann heute alle Konten sperren), und der

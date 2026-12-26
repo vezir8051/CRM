@@ -1,5 +1,6 @@
 # Baut die Installationsdatei der Desktop-Demo und prüft sie auf einem echten Windows-Rechner:
-# installieren, als Server einrichten, einen Client verbinden, gemeinsame Daten, beenden, neu starten.
+# installieren, als Server einrichten, einen Client verbinden, gemeinsame Daten, Sicherung erstellen und einspielen,
+# Speicherort der Daten ändern, beenden, neu starten.
 # Die geprüfte Installationsdatei liegt danach beim Lauf unter «Artifacts».
 name: Desktop-Demo
 
@@ -23,6 +24,9 @@ jobs:
       - run: npm ci
         working-directory: app
       - run: npm ci
+        working-directory: app/desktop
+      - name: Schnelle Tests (Sicherungsdatei, Kopie, Regeln für den Speicherort)
+        run: npm test
         working-directory: app/desktop
       - run: npm run paket
         working-directory: app/desktop
@@ -52,10 +56,12 @@ jobs:
             Write-Output "::error title=Installation::Programm nicht gefunden. Vorhanden: $da"
             exit 1
           }
-      - name: Rauchtest (Server und Client auf einem Rechner)
+      - name: Schnelle Tests und Rauchtest (Server und Client auf einem Rechner)
         shell: pwsh
         working-directory: app/desktop
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           npm ci --ignore-scripts
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node test/rauch.cjs "$env:LOCALAPPDATA\Programs\rapport-crm-desktop\Rapport CRM.exe"

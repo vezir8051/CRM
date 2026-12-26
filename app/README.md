@@ -42,15 +42,30 @@ Beim ersten Start wählt man:
 Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen. Die Demo-Anmeldung zeigt der Server-PC unter
 «Hilfe › Demo-Anmeldung zeigen». Die Verbindung im Büronetz ist noch nicht verschlüsselt: keine echten Daten erfassen.
 
+Am Server-PC gibt es im Menü «Datei › Daten und Sicherung»:
+
+- **Speicherort der Daten:** Die Datenbank kann auf eine andere Festplatte in diesem PC umziehen (eigener Unterordner
+  «Rapport CRM Daten», nur für den eigenen Windows-Benutzer lesbar). Netzlaufwerke, USB-Datenträger, Cloud-Ordner und
+  andere Dateisysteme als NTFS lehnt das Programm ab. Fehlt der Ordner beim Start (Laufwerk nicht angeschlossen),
+  meldet das Programm das und legt nie still eine leere Datenbank an.
+- **Sicherung erstellen:** eine einzige Datei `Rapport-CRM-Sicherung-<Datum>.rcs`, verschlüsselt mit dem
+  Sicherungs-Passwort (AES-256-GCM, Schlüssel aus dem Passwort mit scrypt). Der Server hält dafür kurz an, weil der
+  ganze Datenbank-Ordner in Ruhe gelesen wird. In der Datei stecken auch die Schlüssel zur Datenbank. Die fertige
+  Datei wird zur Kontrolle ganz zurückgelesen. Das Passwort gehört auf Papier: Ohne es lässt sich nichts einspielen.
+- **Sicherung einspielen:** Die Datei wird zuerst in einen neuen Ordner ausgepackt und geprüft. Erst dann hält der
+  Server an und tauscht die Ordner. Die Daten von vorher bleiben als Kopie liegen (`datenbank.vor-einspielen-<Datum>`,
+  im Fenster löschbar). Startet die Datenbank aus der Sicherung nicht, kommt der Stand von vorher zurück.
+
 ```
 cd desktop
 npm ci
 npm run start     # bauen und starten (Linux: nicht als root, PostgreSQL verweigert das)
 npm run paket     # Windows-Installationsdatei nach dist/ (braucht curl und cabextract)
+npm test          # schnelle Tests: Sicherungsdatei, Kopie der Datenbank, Regeln für den Speicherort
 ```
 
 GitHub baut die Installationsdatei bei jeder Änderung in `desktop/` und prüft sie auf einem Windows-Rechner mit einem
-Server und einem Client (Actions › «Desktop-Demo»). Die geprüfte Datei liegt beim Lauf unter «Artifacts». Sie ist noch
+Server und einem Client, samt Sicherung, Einspielen und Umzug der Daten (Actions › «Desktop-Demo»). Die geprüfte Datei liegt beim Lauf unter «Artifacts». Sie ist noch
 nicht signiert: Windows fragt beim Installieren nach («Weitere Informationen» › «Trotzdem ausführen»).
 
 ## Lokal starten

@@ -182,7 +182,7 @@ describe('Sperre pro Konto und PC', () => {
     expect([quelleVon('127.0.0.2'), quelleVon('::1'), quelleVon('::ffff:127.0.0.1'), quelleVon('::ffff:192.168.1.5'), quelleVon(undefined), quelleVon('')]).toEqual(['lokal', 'lokal', 'lokal', '192.168.1.5', null, null]);
     if (eigene) expect(quelleVon(eigene)).toBe('lokal');
     const id = await eigentuemer(async (c) => (await c.query('SELECT id FROM app_user WHERE email = $1', [ADM])).rows[0].id as string);
-    expect(await versuchBuchen(id, undefined)).toBeNull();
+    expect(await versuchBuchen(id, quelleVon(undefined))).toBeNull();
     expect((await zeilen()).length).toBe(3);
   });
 

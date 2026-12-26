@@ -38,11 +38,15 @@ function eingereiht<T>(schluessel: string, tun: () => Promise<T>): Promise<T> {
   return lauf;
 }
 
+/** Quelle einer Anfrage. Im Desktop-Programm hängt bei Verbindungen über den Netz-Zugang die Nummer des verbundenen PCs
+ *  am Socket («pc:<Nummer>», siehe netz/tor.ts): Die Adresse wechseln nützt dann nichts mehr. Sonst wie bisher nach Adresse. */
+const QUELLE = Symbol.for('rapport.quelle');
+export const quelleDer = (req: { ip?: string; raw: { socket: object } }): string | null => (req.raw.socket as { [QUELLE]?: string })[QUELLE] ?? quelleVon(req.ip);
+
 /** Versuch als Fehlversuch buchen, wenn noch einer frei ist. Antwort: Nummer der Buchung, oder null = gesperrt
  *  (oder kein solches Konto: userId null). Unbekannte E-Mails durchlaufen dieselben Schritte, gespeichert wird für sie nichts;
  *  sperrText (die getippte E-Mail) dient dann nur als Schlüssel für das Warten. */
-export async function versuchBuchen(userId: string | null, adresse: string | undefined, sperrText = ''): Promise<number | null> {
-  const quelle = quelleVon(adresse);
+export async function versuchBuchen(userId: string | null, quelle: string | null, sperrText = ''): Promise<number | null> {
   if (!quelle) return null;
   const schluessel = userId ?? sperrText;
   return eingereiht(schluessel, () => authDb.transaction(async (tx) => {

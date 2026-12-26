@@ -31,6 +31,12 @@ app.addHook('onSend', async (req, reply) => {
 const port = Number(process.env.PORT ?? 3001);
 const host = process.env.HOST ?? '127.0.0.1';
 await app.listen({ port, host });
+// Desktop-Programm als Server im Büronetz: Die anderen PCs kommen über einen eigenen, verschlüsselten Zugang (NETZ_PORT).
+// Die API selbst hört dann nur auf diesem PC. Ohne NETZ_PORT (Docker, Entwicklung) bleibt alles wie bisher.
+if (process.env.NETZ_PORT) {
+  if (host !== '127.0.0.1') throw new Error('Mit NETZ_PORT darf die API selbst nur auf 127.0.0.1 hören');
+  await (await import('./netz/tor')).netzFuerDesktop(app);
+}
 console.log(`Rapport CRM läuft auf http://${host}:${port}${webDist ? ' (mit Web-App)' : ''}`);
 
 // Adressen von Fehlversuchen löschen, sobald sie für die Sperre nicht mehr zählen: beim Start und alle 10 Minuten

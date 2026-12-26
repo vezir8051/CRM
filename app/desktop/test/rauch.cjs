@@ -454,13 +454,19 @@ async function aufraeumen() {
   pruef('Speicherort: Server läuft am neuen Ort mit denselben Daten', await hat(sw, vorher) && fs.existsSync(path.join(neuerOrt, 'postmaster.pid')));
   pruef('Speicherort: Client arbeitet ohne Neustart weiter', await hat(cw, vorher));
   if (process.platform === 'win32') {
-    const ordnerNeu = path.dirname(neuerOrt).replace(/'/g, "''");
-    const acl = ps(`$a = Get-Acl -LiteralPath '${ordnerNeu}'; $a.AreAccessRulesProtected.ToString() + '|' + (($a.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }) -join ',')`);
-    const ich = ps('[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value');
-    const [geschuetzt, kennungen = ''] = acl.split('|');
-    const erlaubt = new Set([ich, 'S-1-5-18', 'S-1-5-32-544']);
+    // Rechte sprachunabhängig lesen: icacls schreibt sie in der Kurzschrift von Windows (SDDL) in eine Datei.
+    // «P» = keine geerbten Rechte, SY = System, BA = Administratoren, LA = eingebautes Administrator-Konto.
+    const aclDatei = path.join(basis, 'rechte.txt');
+    const icacls = spawnSync('icacls', [path.dirname(neuerOrt), '/save', aclDatei], { encoding: 'utf8' });
+    const sddl = fs.existsSync(aclDatei) ? fs.readFileSync(aclDatei, 'utf16le').split(/\r?\n/).find((z) => z.includes('D:')) ?? '' : '';
+    const ich = `${spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout}`.match(/S-1-[\d-]+/)?.[0] ?? '';
+    const dacl = sddl.slice(sddl.indexOf('D:')).split('S:')[0];
+    const eintraege = dacl.match(/\([^)]*\)/g) ?? [];
+    const traeger = eintraege.map((x) => (x.match(/^\(A;[^;]*;[^;]*;;;([^)]+)\)$/) ?? [])[1]);
+    const meine = [ich, ...(ich.endsWith('-500') ? ['LA'] : [])];
+    const erlaubt = new Set(['SY', 'BA', ...meine]);
     pruef('Speicherort: Ordner nur für den eigenen Benutzer, System und Administratoren (keine geerbten Rechte)',
-      geschuetzt === 'True' && kennungen.split(',').includes(ich) && kennungen.split(',').every((k) => erlaubt.has(k)), acl);
+      /^D:[A-Z]*P/.test(dacl) && !!ich && traeger.some((t) => meine.includes(t)) && traeger.every((t) => erlaubt.has(t)), `${sddl || `icacls: ${icacls.stdout} ${icacls.stderr}`} · ich: ${ich}`.replace(/\s+/g, ' ').slice(0, 300));
     const laufwerk = ende('protokoll.log', 400).split('\n').filter((z) => /Laufwerk für/.test(z)).pop() ?? '';
     pruef('Speicherort: Laufwerk wurde geprüft (fest eingebaut, NTFS)', /"DriveType":"Fixed"/.test(laufwerk) && /"DriveFormat":"NTFS"/.test(laufwerk), laufwerk.slice(-200));
   }

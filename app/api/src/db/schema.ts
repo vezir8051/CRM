@@ -49,6 +49,10 @@ export const appUser = pgTable('app_user', {
   passwordHash: text('password_hash').notNull(),
   aktiv: boolean('aktiv').notNull().default(true),
   erstelltAm: now('erstellt_am'),
+  /** Wer das Konto angelegt und zuletzt geändert hat (leer = von der Einrichtung oder aus der Zeit davor) */
+  erfasstVisum: text('erfasst_visum').notNull().default(''),
+  mutiertAm: now('mutiert_am'),
+  mutiertVisum: text('mutiert_visum').notNull().default(''),
 }, (t) => [uniqueIndex('app_user_email_uq').on(sql`lower(${t.email})`)]);
 
 /** Mitgliedschaft eines Benutzers in einem Mandanten mit Rollen und Filialbereich */

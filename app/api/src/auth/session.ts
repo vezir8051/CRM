@@ -1,6 +1,6 @@
 /* Sitzung: zufälliger Wert im httpOnly-Cookie, in der DB nur als SHA-256 */
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, ne, sql } from 'drizzle-orm';
 import { rechteFuer, type Recht } from '@crm/shared';
 import { authDb } from '../db/client';
 import { appUser, membership, session } from '../db/schema';
@@ -32,6 +32,11 @@ export async function createSession(userId: string, tenantId: string) {
 
 export async function destroySession(token: string) {
   await authDb.delete(session).where(eq(session.idHash, sha(token)));
+}
+
+/** Alle Sitzungen eines Benutzers beenden, ausser der genannten (nach Sperre oder neuem Passwort) */
+export async function destroySessionsOf(userId: string, ausserToken?: string) {
+  await authDb.delete(session).where(and(eq(session.userId, userId), ausserToken ? ne(session.idHash, sha(ausserToken)) : undefined));
 }
 
 export async function loadSession(token: string | undefined): Promise<Auth | null> {

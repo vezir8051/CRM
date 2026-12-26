@@ -4,6 +4,7 @@ import pg from 'pg';
 import { hashPassword } from '../auth/password';
 import { ausduennen } from './demoKlein';
 import { gavAbgleichen } from './gav';
+import { LEEREN, regelwerkBasis } from './grunddaten';
 import * as s from './schema';
 
 // Seed leert alle Tabellen und legt erfundene Personen an. Mit NODE_ENV=production nur, wenn SEED_ERLAUBT=ja (nur Staging).
@@ -45,7 +46,7 @@ const iso = (dt: Date) => dt.toISOString().slice(0, 10);
 const tel = (i: number) => `000 000 ${String(10 + (i % 90)).padStart(2, '0')} ${String(i % 100).padStart(2, '0')}`;
 const mail = (v: string, n: string) => `${v}.${n}`.toLowerCase().normalize('NFD').replace(/[^a-z.]/g, '') + '@example.com';
 
-await pool.query('TRUNCATE mahnung, faktura, fakturaposition, lohnposition, freigabe, dokument, vorlage, rapport, vorschuss, festvermittlung, einsatz, regelwert, application_verlauf, application, vacancy_beruf, vacancy, tenant, branch, app_user, membership, session, login_attempt, user_pref, counter, candidate, candidate_foto, candidate_beruf, customer, contact, activity, saved_search, audit_log, candidate_teil, customer_teil, kostenstelle, lohndaten CASCADE');
+await pool.query(LEEREN);
 
 const [t] = await db.insert(s.tenant).values({ name: 'Muster Personal AG (Test)', hotline: '000 000 00 00', supportMail: 'support@example.com', isTest: true }).returning();
 const tenantId = t!.id;
@@ -208,19 +209,8 @@ const bewerbungen = vakDaten.flatMap((v, i) => {
 const bews = await db.insert(s.application).values(bewerbungen).returning({ id: s.application.id, status: s.application.status, v: s.application.erfasstVisum });
 await db.insert(s.applicationVerlauf).values(bews.map((b) => ({ tenantId, applicationId: b.id, status: b.status, bemerkung: 'erfasst', visum: b.v })));
 
-// Schritt 5: Regelwerk. Nur amtliche Bundessätze mit Quelle (Fedlex, Fassung 1.1.2026). Alles andere bleibt leer, bis es erfasst ist.
-const FEDLEX = 'Fedlex, konsolidierte Fassung 1.1.2026';
-const P27 = 'Für 1.1.2027 sind auf Fedlex Änderungen angekündigt: vor diesem Datum prüfen und neuen Eintrag mit «gültig ab» erfassen.';
-const regel = (schluessel: string, wert: number | null, quelle: string, bemerkung: string) => ({
-  tenantId, schluessel, gav: '', wert, quelle, gueltigAb: '2026-01-01', bemerkung, ...auditBy('ADM', 30),
-});
-const LEER = 'Noch nicht erfasst. Satz aus Versicherungsvertrag, Ausgleichskasse oder GAV eintragen.';
-await db.insert(s.regelwert).values([
-  regel('ahv', 5.3, `AHVG Art. 5 und 13 (4.35 %), IVG Art. 3 (0.7 %), EOG Art. 27 / EOV Art. 36 (0.25 %); ${FEDLEX}`, `Arbeitgeberanteil AHV/IV/EO (Arbeitnehmer gleich viel). ${P27}`),
-  regel('alv', 1.1, `AVIG Art. 3 (2.2 %, je zur Hälfte); ${FEDLEX}`, `Arbeitgeberanteil bis zum Höchstbetrag des versicherten Verdienstes nach UVG. ${P27}`),
-  regel('ferien', 8.33, `OR Art. 329a (mind. 4 Wochen = 4/48); ${FEDLEX}`, 'Gesetzliches Minimum. Bis zum 20. Altersjahr 5 Wochen = 10.64 %. Ein GAV kann mehr vorsehen.'),
-  ...['feiertag', 'dreizehnter', 'suva', 'ktg', 'bvg', 'fak', 'gemeinkosten'].map((k) => regel(k, null, '', LEER)),
-]);
+// Schritt 5: Regelwerk. Nur amtliche Bundessätze mit Quelle. Alles andere bleibt leer, bis es erfasst ist.
+await db.insert(s.regelwert).values(regelwerkBasis(tenantId, auditBy('ADM', 30)));
 
 // Schritt 5: Vorlagen (Mustertexte nur für Tests)
 const HINWEIS = 'MUSTERTEXT FÜR TESTS - kein rechtsgültiger Vertrag. Die Vorlage muss durch eine Fachperson erstellt werden (Inhalt nach AVG Art. 19 und 22).';

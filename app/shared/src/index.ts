@@ -9,3 +9,4 @@ export * from "./vakanz";
 export * from "./einsatz";
 export * from "./schritt6";
 export * from './schritt7';
+export * from './benutzer';

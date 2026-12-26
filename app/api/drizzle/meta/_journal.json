@@ -141,6 +141,13 @@
       "when": 1797897075625,
       "tag": "0019_firma_platzhalter",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798288230250,
+      "tag": "0020_benutzer",
+      "breakpoints": true
     }
   ]
 }

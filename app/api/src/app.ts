@@ -8,6 +8,7 @@ import { authDb, pool, withCtx } from './db/client';
 import { activity, appUser, branch, candidate, contact, customer, loginAttempt, membership, savedSearch, tenant, userPref, vacancy } from './db/schema';
 import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
+import { sperrePruefen, versuchMerken } from './auth/sperre';
 import { auditNew, ctxOf, IdParam, like, need, Problem } from './http';
 import { nextNr, protokoll, stammdatenRoutes } from './routes/stammdaten';
 import { startRoutes } from './routes/start';
@@ -17,6 +18,7 @@ import { verleihRoutes } from './routes/verleih';
 import { dokumenteRoutes } from './routes/dokumente';
 import { schritt6Routes } from './routes/schritt6';
 import { datenschutzRoutes } from './routes/datenschutz';
+import { benutzerRoutes } from './routes/benutzer';
 import { schluesselPruefen } from './krypto';
 
 declare module 'fastify' {
@@ -24,9 +26,6 @@ declare module 'fastify' {
     auth: Auth;
   }
 }
-
-const MAX_FEHLVERSUCHE = 5;
-const SPERRE_MIN = 15;
 
 export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   schluesselPruefen();
@@ -73,14 +72,9 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
       await verifyPassword(passwort, DUMMY_HASH);
       throw fehler;
     }
-    const seit = new Date(Date.now() - SPERRE_MIN * 60_000);
-    const [{ n }] = (await authDb
-      .select({ n: count() })
-      .from(loginAttempt)
-      .where(and(eq(loginAttempt.userId, u.id), eq(loginAttempt.ok, false), gt(loginAttempt.am, seit)))) as [{ n: number }];
-    if (n >= MAX_FEHLVERSUCHE) throw new Problem(429, 'Zu viele Fehlversuche', `Bitte in ${SPERRE_MIN} Minuten erneut versuchen.`);
+    await sperrePruefen(u.id);
     const ok = await verifyPassword(passwort, u.passwordHash);
-    await authDb.insert(loginAttempt).values({ userId: u.id, ok });
+    await versuchMerken(u.id, ok);
     if (!ok) throw fehler;
     const [m] = await authDb.select().from(membership).where(eq(membership.userId, u.id)).limit(1);
     if (!m) throw new Problem(403, 'Kein Zugang', 'Der Benutzer ist keinem Mandanten zugeordnet.');
@@ -265,6 +259,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   await dokumenteRoutes(app);
   await schritt6Routes(app);
   await datenschutzRoutes(app);
+  await benutzerRoutes(app);
 
   return app;
 }

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Rapport CRM: Firma und eigenes Konto</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 32px; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color: #1f2937; background: #fff; }
+  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; color: #176b6b; }
+  h2 { margin: 18px 0 2px; font-size: 15px; font-weight: 600; color: #111827; }
+  p { margin: 0 0 12px; color: #4b5563; }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; font-size: 14px; }
+  input { width: 100%; padding: 8px 10px; font: inherit; border: 1px solid #cbd5e1; border-radius: 6px; }
+  input:focus-visible { outline: 2px solid #176b6b55; border-color: #176b6b; }
+  .zwei { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .schmal { grid-template-columns: 1fr 130px; }
+  .knopf { margin-top: 16px; padding: 9px 16px; font: inherit; color: #fff; background: #176b6b; border: 0; border-radius: 6px; cursor: pointer; }
+  .knopf:disabled { opacity: .5; cursor: default; }
+  .klein { font-size: 13px; color: #4b5563; margin: 4px 0 0; }
+  .fehler { color: #b91c1c; min-height: 22px; margin: 10px 0 0; white-space: pre-line; }
+</style>
+</head>
+<body>
+<h1>Firma und eigenes Konto</h1>
+<p>Die Datenbank ist leer. Mit diesem Konto melden Sie sich an. Weitere Benutzer legen Sie später im Programm an (Zahnrad oben rechts, «Benutzer»).</p>
+
+<form id="form" novalidate>
+  <h2>Firma</h2>
+  <div class="zwei">
+    <div><label for="firma">Name der Firma</label><input id="firma" maxlength="100" autocomplete="off" spellcheck="false" autofocus></div>
+    <div><label for="filiale">Filiale</label><input id="filiale" maxlength="60" autocomplete="off" spellcheck="false" value="Hauptsitz"></div>
+  </div>
+
+  <h2>Ihr Konto (Administration)</h2>
+  <div class="zwei schmal">
+    <div><label for="name">Vorname und Name</label><input id="name" maxlength="100" autocomplete="off" spellcheck="false"></div>
+    <div><label for="visum">Kürzel</label><input id="visum" maxlength="5" autocomplete="off" spellcheck="false"></div>
+  </div>
+  <p class="klein">Das Kürzel steht bei jedem Eintrag, den Sie erfassen oder ändern.</p>
+  <label for="email">E-Mail (für die Anmeldung)</label><input id="email" type="email" maxlength="200" autocomplete="off" spellcheck="false">
+  <div class="zwei">
+    <div><label for="passwort">Passwort</label><input id="passwort" type="password" maxlength="200" autocomplete="new-password"></div>
+    <div><label for="nochmal">Passwort wiederholen</label><input id="nochmal" type="password" maxlength="200" autocomplete="new-password"></div>
+  </div>
+  <p class="klein">Mindestens 12 Zeichen. Bitte gut merken oder sicher aufbewahren: Dieses Konto verwaltet alle anderen.</p>
+
+  <button class="knopf" id="anlegen" type="submit">Anlegen und starten</button>
+  <p class="fehler" id="fehler" role="alert"></p>
+</form>
+<p class="klein">Sie haben schon eine Sicherung von Rapport CRM? Legen Sie trotzdem zuerst ein Konto an und spielen Sie die Sicherung danach ein (Datei › Daten und Sicherung). Dann gelten wieder die Konten aus der Sicherung.</p>
+
+<script src="konto.js"></script>
+</body>
+</html>

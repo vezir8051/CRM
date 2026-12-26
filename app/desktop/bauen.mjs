@@ -22,7 +22,7 @@ execFileSync(npm, ['exec', '-w', 'web', '--', 'vite', 'build', '--outDir', join(
   cwd: app, stdio: 'inherit', shell: process.platform === 'win32', env: { ...process.env, VITE_NOTIZEN: '1' },
 });
 
-// 2. API: Server, Migration und Testdaten je als eine Datei. Die Ordner bleiben wie im Quellcode,
+// 2. API: Server, Migration und erste Einrichtung je als eine Datei. Die Ordner bleiben wie im Quellcode,
 //    damit die Pfade zu drizzle/, data/ und gavWerte.json stimmen.
 const gebuendelt = {
   bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning',
@@ -31,7 +31,7 @@ const gebuendelt = {
 };
 await build({
   ...gebuendelt, absWorkingDir: app,
-  entryPoints: ['api/src/server.ts', 'api/src/db/migrate.ts', 'api/src/db/seed.ts'],
+  entryPoints: ['api/src/server.ts', 'api/src/db/migrate.ts', 'api/src/db/einrichten.ts'],
   outbase: 'api/src', outdir: join(out, 'api/src'),
 });
 cpSync(join(app, 'api/drizzle'), join(out, 'api/drizzle'), { recursive: true });
@@ -41,8 +41,8 @@ for (const ordner of ['api/src', 'api/src/db']) cpSync(join(app, 'api/src/db/gav
 // 3. Hauptprogramm und Symbol
 await build({ ...gebuendelt, absWorkingDir: hier, entryPoints: ['src/main.js'], outfile: join(out, 'main.mjs') });
 cpSync(join(app, 'web/public/icon-512.png'), join(out, 'icon.png'));
-// Einrichtungsfenster, Fenster «Daten und Sicherung» und Start-Hilfe des Servers: einzelne Dateien, unverändert (das Preload muss CommonJS bleiben)
-for (const d of ['einrichtung.html', 'einrichtung.js', 'einrichtung-preload.cjs', 'daten.html', 'daten.js', 'daten-preload.cjs', 'api-start.mjs']) cpSync(join(hier, 'src', d), join(out, d));
+// Einrichtungsfenster, Fenster «Firma und eigenes Konto», Fenster «Daten und Sicherung» und Start-Hilfe des Servers: einzelne Dateien, unverändert (das Preload muss CommonJS bleiben)
+for (const d of ['einrichtung.html', 'einrichtung.js', 'einrichtung-preload.cjs', 'konto.html', 'konto.js', 'konto-preload.cjs', 'daten.html', 'daten.js', 'daten-preload.cjs', 'api-start.mjs']) cpSync(join(hier, 'src', d), join(out, d));
 
 // 4. PostgreSQL-Programme für das Zielsystem (aus dem npm-Paket, einmal geladen und dann aus .cache/)
 const cache = join(hier, '.cache');

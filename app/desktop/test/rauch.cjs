@@ -62,7 +62,7 @@ async function starten(ordner, firewall = 0) {
       const o = a[a.length - 1];
       global.__dialoge.push(o);
       // Zeit, damit der Test die Meldung lesen kann (danach beendet sich das Programm)
-      if (o.type === 'error' || /Wirklich ohne/.test(o.message ?? '')) await new Promise((r) => setTimeout(r, 3000));
+      if (o.type === 'error' || /Wirklich ohne|Testdaten der Demo/.test(o.message ?? '')) await new Promise((r) => setTimeout(r, 3000));
       if (/Firewall/.test(o.title ?? '')) return { response: global.__firewall };
       if (/neuer Adresse/.test(o.title ?? '')) return { response: 0 };
       const bekannt = [o.message, o.title].find((x) => x in global.__antwort);
@@ -98,11 +98,55 @@ async function bis(pruefung, ms = 20000) {
   }
 }
 
-/** Fenster mit dem CRM (nicht das Einrichtungsfenster). Ein Fehler-Dialog des Programms bricht ab. */
-async function hauptFenster(e, ms) {
+// Erfundene Konten (nur für diesen Test): das eigene Konto der ersten Einrichtung, ein zweiter Benutzer, das Konto eines Ersatz-PCs
+const KONTO = { firma: 'Rauchtest Personal AG (Test)', name: 'Rita Chef (Test)', visum: 'RCH', email: 'chef@example.com', passwort: 'Rauchtest-Passwort-1' };
+const ZWEI = { name: 'Zora Zweite (Test)', visum: 'ZZW', email: 'zweite@example.com', passwort: 'Zweites-Passwort-22' };
+const ERSATZ = { firma: 'Ersatz AG (Test)', name: 'Erik Ersatz (Test)', visum: 'EER', email: 'ersatz@example.com', passwort: 'Ersatz-Passwort-333' };
+let kontoGeprueft = false;
+const angelegt = new WeakSet(); // Fenster «Firma und eigenes Konto», die schon ausgefüllt sind
+
+/** Erste Einrichtung auf leerer Datenbank: Fenster «Firma und eigenes Konto» ausfüllen. Beim ersten Mal mit Prüfungen. */
+async function kontoAnlegen(w, k) {
+  await w.waitForSelector('#firma', { timeout: 20000 });
+  const fehlerText = () => w.locator('#fehler').innerText();
+  if (!kontoGeprueft) {
+    kontoGeprueft = true;
+    pruef('Erste Einrichtung: Fenster «Firma und eigenes Konto» erscheint, Filiale ist vorbelegt', (await w.inputValue('#filiale')) === 'Hauptsitz' && (await w.inputValue('#firma')) === '');
+    await w.click('#anlegen');
+    pruef('Erste Einrichtung: ohne Angaben wird nichts angelegt', /Namen der Firma/.test(await fehlerText()), await fehlerText());
+    await w.fill('#firma', k.firma);
+    await w.fill('#name', 'Vera Hartmann');
+    pruef('Erste Einrichtung: Kürzel wird aus dem Namen vorgeschlagen', (await w.inputValue('#visum')) === 'VHA', await w.inputValue('#visum'));
+    await w.fill('#email', k.email);
+    await w.fill('#passwort', 'zu-kurz');
+    await w.fill('#nochmal', 'zu-kurz');
+    await w.click('#anlegen');
+    pruef('Erste Einrichtung: kurzes Passwort wird abgelehnt', /mindestens 12 Zeichen/.test(await fehlerText()), await fehlerText());
+    await w.fill('#passwort', k.passwort);
+    await w.fill('#nochmal', `${k.passwort}x`);
+    await w.click('#anlegen');
+    pruef('Erste Einrichtung: ungleiche Passwörter werden abgelehnt', /nicht gleich/.test(await fehlerText()), await fehlerText());
+    // Am Fenster vorbei: Das Hauptprogramm prüft selbst (ungültige E-Mail), die Meldung nennt das Passwort nicht
+    const direktFehler = await w.evaluate((x) => window.rapport.anlegen(x), { firma: k.firma, filiale: 'Hauptsitz', name: k.name, visum: k.visum, email: 'keine-adresse', passwort: k.passwort });
+    pruef('Erste Einrichtung: das Programm prüft die Angaben selbst nochmals', /E-Mail ist ungültig/.test(direktFehler) && !direktFehler.includes(k.passwort), direktFehler);
+  }
+  await w.fill('#firma', k.firma);
+  await w.fill('#name', k.name);
+  await w.fill('#visum', k.visum);
+  await w.fill('#email', k.email);
+  await w.fill('#passwort', k.passwort);
+  await w.fill('#nochmal', k.passwort);
+  await w.click('#anlegen');
+}
+
+/** Fenster mit dem CRM (nicht das Einrichtungsfenster). Ein Fehler-Dialog des Programms bricht ab.
+ *  Ist die Datenbank leer, füllt der Test unterwegs das Fenster «Firma und eigenes Konto» aus. */
+async function hauptFenster(e, ms, konto = KONTO) {
   for (const schluss = Date.now() + ms; ;) {
     const w = e.windows().find((x) => APP.test(x.url()));
     if (w) return w;
+    const kw = e.windows().find((x) => /konto\.html/.test(x.url()));
+    if (kw && !angelegt.has(kw)) { angelegt.add(kw); await kontoAnlegen(kw, konto); }
     const f = (await dialoge(e).catch(() => [])).find((d) => d.fehler || d.type === 'error');
     if (f) throw new Error(f.fehler ?? `${f.message}: ${f.detail}`);
     if (Date.now() > schluss) throw new Error(`Das Fenster mit dem CRM ist nicht erschienen. Offen: ${e.windows().map((x) => x.url().slice(0, 60)).join(', ') || 'nichts'}`);
@@ -219,21 +263,33 @@ async function aufraeumen() {
   sw = await hauptFenster(server, 240000);
   pruef('Server: eingerichtet, Datenbank läuft, Fenster offen', true, `${Math.round((Date.now() - t0) / 1000)} s`);
   await sw.waitForSelector('input[type=password]', { timeout: 30000 });
-  const zugang = await warteDialog(server, (d) => /Passwort: \S+/.test(d.detail ?? ''));
-  pruef('Server: Demo-Anmeldung wird gezeigt', !!zugang);
-  if (!zugang) throw new Error('Der Dialog «Demo-Anmeldung» fehlt.');
-  pruef('Server: Adresse für andere PCs wird gezeigt', (await dialoge(server)).some((d) => /Adresse für andere PCs/.test(d.title ?? '') && d.type === 'info'));
-  const passwort = zugang.detail.match(/Passwort: (\S+)/)[1];
-  const anmelden = async (w) => {
-    await w.locator('input').first().fill('adm@example.com');
-    await w.fill('input[type=password]', passwort);
+  pruef('Server: Adresse für andere PCs wird gezeigt', !!(await warteDialog(server, (d) => /Adresse für andere PCs/.test(d.title ?? '') && d.type === 'info')));
+  pruef('Server: keine Demo-Anmeldung mehr, kein Dialog zeigt ein Passwort', !(await dialoge(server)).some((d) => /Demo-Anmeldung|Passwort:/.test(`${d.title} ${d.detail}`))
+    && !(await server.evaluate(({ Menu }) => JSON.stringify(Menu.getApplicationMenu().items.map((m) => m.submenu?.items.map((i) => i.label))))).includes('Demo-Anmeldung'));
+  const passwort = KONTO.passwort;
+  const anmelden = async (w, k = KONTO) => {
+    await w.locator('input').first().fill(k.email);
+    await w.fill('input[type=password]', k.passwort);
     await w.keyboard.press('Enter');
     await w.waitForSelector('text=Startseite', { timeout: 20000 }).catch(() => {});
     return holen(w, '/api/me');
   };
-  pruef('Server: Anmeldung', (await anmelden(sw)).daten?.user?.visum === 'ADM');
+  const anmeldungAlt = await api(sw, 'POST', '/api/login', { email: 'adm@example.com', passwort: 'Test-00000000' });
+  pruef('Server: die Testbenutzer der Demo gibt es nicht', anmeldungAlt.status === 401, `Status ${anmeldungAlt.status}`);
+  const ich = (await anmelden(sw)).daten;
+  pruef('Server: Anmeldung mit dem eigenen Konto, Firma ohne Test-Kennzeichen', ich?.user?.visum === KONTO.visum && ich?.tenant?.name === KONTO.firma && ich?.tenant?.isTest === false && ich?.filiale?.name === 'Hauptsitz', JSON.stringify(ich?.tenant));
+  pruef('Server: das eigene Konto darf alles (Benutzer, Kandidaten, Lohn, Datenschutz)', ['einstellungen.verwalten', 'kandidat.schreiben', 'lohn.lesen', 'datenschutz.verwalten'].every((r) => ich?.rechte?.includes(r)));
+  const benutzerAmAnfang = (await holen(sw, '/api/system/benutzer')).daten;
+  pruef('Server: leere Datenbank (keine Kandidaten, keine Kunden, nur das eigene Konto)',
+    (await holen(sw, '/api/liste/kandidaten')).daten?.length === 0 && (await holen(sw, '/api/liste/kunden')).daten?.length === 0 && benutzerAmAnfang?.length === 1 && benutzerAmAnfang[0].email === KONTO.email);
+  pruef('Server: Grunddaten sind da (Regelwerk mit amtlichen Sätzen und GAV-Werten)', ((await holen(sw, '/api/regelwerte')).daten?.length ?? 0) > 50);
+  // Erfundener Kandidat für die weiteren Prüfungen
+  const neuerKandidat = await api(sw, 'POST', '/api/kandidat', { nachname: 'Muster (Test)', vorname: 'Max' });
   const kandidaten = (await holen(sw, '/api/liste/kandidaten')).daten;
-  pruef('Server: Testdaten aus der eingebauten Datenbank', Array.isArray(kandidaten) && kandidaten.length === 5, `${kandidaten?.length} Kandidaten`);
+  pruef('Server: Kandidat erfasst', neuerKandidat.status === 200 && Array.isArray(kandidaten) && kandidaten.length === 1, `Status ${neuerKandidat.status}`);
+  // Zweiter Benutzer: Mit ihm arbeitet nachher der Client
+  const zweiter = await api(sw, 'POST', '/api/system/benutzer', { name: ZWEI.name, visum: ZWEI.visum, email: ZWEI.email, rollen: ['backoffice'], filialeId: ich?.filiale?.id, nurEigeneFiliale: false, passwort: ZWEI.passwort });
+  pruef('Server: Administration legt einen zweiten Benutzer an', zweiter.status === 200 && zweiter.daten?.erfasstVisum === KONTO.visum, `Status ${zweiter.status} ${JSON.stringify(zweiter.daten).slice(0, 120)}`);
   pruef('Server: Fenstertitel', (await sw.title()) === 'Rapport CRM');
   pruef('Server: Fenster auf dem festen Port 47311', new URL(sw.url()).port === '47311', sw.url());
   // Vom selben Rechner aus: zeigt, dass der Server ins Netz hört. Ob ein anderer PC durch die Firewall kommt, zeigt nur ein zweiter PC.
@@ -259,9 +315,10 @@ async function aufraeumen() {
   pruef('Client: Fenster arbeitet über diesen PC (sichere Adresse)', new URL(cw.url()).origin !== new URL(sw.url()).origin, cw.url());
   pruef('Client: keine eigene Datenbank', !fs.existsSync(path.join(clientOrdner, 'datenbank')));
   await cw.waitForSelector('input[type=password]', { timeout: 30000 });
-  const hinweis = await warteDialog(client, (d) => /Demo-Anmeldung/.test(d.title ?? ''));
-  pruef('Client: Demo-Anmeldung verweist auf den Server-PC, zeigt kein Passwort', !!hinweis && /zeigt der Server-PC/.test(hinweis.detail) && !hinweis.detail.includes(passwort));
-  pruef('Client: Anmeldung mit dem Passwort des Servers', (await anmelden(cw)).daten?.user?.visum === 'ADM');
+  pruef('Client: keine Demo-Anmeldung, kein Fenster für die erste Einrichtung', !(await dialoge(client)).some((d) => /Demo-Anmeldung|Passwort:/.test(`${d.title} ${d.detail}`)) && !client.windows().some((x) => /konto\.html/.test(x.url())));
+  const amClient = (await anmelden(cw, ZWEI)).daten;
+  pruef('Client: Anmeldung mit dem Benutzer, den die Administration am Server angelegt hat', amClient?.user?.visum === ZWEI.visum && !amClient?.rechte?.includes('einstellungen.verwalten'), JSON.stringify(amClient?.user));
+  pruef('Client: ohne Recht der Administration keine Benutzer-Verwaltung', (await holen(cw, '/api/system/benutzer')).status === 403);
   const beimClient = (await holen(cw, '/api/liste/kandidaten')).daten;
   pruef('Client: sieht dieselben Kandidaten', JSON.stringify(beimClient) === JSON.stringify(kandidaten));
   pruef('Client: Zwischenablage geht (sichere Adresse)', await cw.evaluate(() => window.isSecureContext && !!navigator.clipboard));
@@ -386,7 +443,7 @@ async function aufraeumen() {
   const scheinDatei = path.join(sicherungOrdner, 'startet-nicht.rcs');
   await sichern({
     ordner: schein, datei: scheinDatei, passwort: sicherungsPasswort,
-    geheim: { pgSuper: 'ab'.repeat(16), pgOwner: 'cd'.repeat(16), pgApp: 'ef'.repeat(16), dataKey: Buffer.alloc(32, 1).toString('base64'), seedPasswort: 'Test-00000000' },
+    geheim: { pgSuper: 'ab'.repeat(16), pgOwner: 'cd'.repeat(16), pgApp: 'ef'.repeat(16), dataKey: Buffer.alloc(32, 1).toString('base64') },
     meta: { erstellt: new Date().toISOString(), version: '0.0.1', server: 'schein', plattform: `${process.platform}-${process.arch}`, pg: '16' },
   });
   await waehlen(scheinDatei);
@@ -406,7 +463,7 @@ async function aufraeumen() {
   pruef('Einspielen: Stand der Sicherung ist da (Eintrag von vorher ja, Eintrag von nachher nein)', await hat(sw, vorher) && !(await hat(sw, nachher)));
   const kopien = fs.readdirSync(serverOrdner).filter((d) => /vor-einspielen/.test(d));
   pruef('Einspielen: bisherige Daten und ihre Schlüssel bleiben als Kopie liegen', kopien.some((d) => d.startsWith('datenbank.')) && kopien.some((d) => d.startsWith('schluessel.')), kopien.join(', '));
-  if ((await holen(cw, '/api/me')).status === 401) { await cw.reload(); await cw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(cw); }
+  if ((await holen(cw, '/api/me')).status === 401) { await cw.reload(); await cw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(cw, ZWEI); }
   pruef('Einspielen: Client arbeitet ohne Neustart weiter und sieht den Stand der Sicherung', await hat(cw, vorher) && !(await hat(cw, nachher)));
   // In der Kopie dürfen weder die Daten noch die Sicherungen liegen: «Kopie löschen» würde sie sonst mitlöschen
   const kopieOrdner = path.join(serverOrdner, kopien.find((d) => d.startsWith('datenbank.')) ?? 'fehlt');
@@ -490,7 +547,7 @@ async function aufraeumen() {
   if ((await bis(async () => (await holen(sw, '/api/health')).status === 200, 60000)) && (await holen(sw, '/api/me')).status !== 200) { await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(sw); }
   const kopienNeu = fs.readdirSync(path.dirname(dbPfad)).filter((d) => /vor-einspielen/.test(d));
   pruef('Einspielen am neuen Speicherort: Stand der Sicherung ist da, die Kopie liegt am neuen Ort', m.gut && await hat(sw, vorher) && !(await hat(sw, nachher)) && kopienNeu.length === 1, `${m.text.slice(0, 50)} · ${kopienNeu.join(', ')}`);
-  if ((await holen(cw, '/api/me')).status === 401) { await cw.reload(); await cw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(cw); }
+  if ((await holen(cw, '/api/me')).status === 401) { await cw.reload(); await cw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(cw, ZWEI); }
   const loeschFrage = async () => (await dialoge(server)).filter((d) => d.title === 'Kopie löschen').pop();
   m = await imFenster(server, dw, () => dw.click('#kopieLoeschen'), { ms: 8000 });
   const lf = await loeschFrage();
@@ -652,10 +709,11 @@ async function aufraeumen() {
   // ---------- Ernstfall: Der Server-PC ist ersetzt. Neu einrichten und die Sicherung einspielen (andere Schlüssel) ----------
   server = await starten(neuerPc, 1); // ohne Freigabe in der Firewall: Dieser Teil braucht das Netz nicht
   await (await einrichtung(server)).click('#server');
-  sw = await hauptFenster(server, 240000);
+  sw = await hauptFenster(server, 240000, ERSATZ);
   dbPfad = path.join(neuerPc, 'datenbank');
-  const zugangNeu = await warteDialog(server, (d) => /Passwort: \S+/.test(d.detail ?? ''), 60000);
-  const passwortNeu = zugangNeu?.detail.match(/Passwort: (\S+)/)?.[1];
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
+  pruef('Neuer PC: leere Datenbank mit einem eigenen Konto, das Konto des bisherigen Servers gibt es hier noch nicht',
+    (await api(sw, 'POST', '/api/login', { email: KONTO.email, passwort: KONTO.passwort })).status === 401 && (await anmelden(sw, ERSATZ)).daten?.user?.visum === ERSATZ.visum);
   const schlNeuerPc = fs.readFileSync(path.join(neuerPc, 'schluessel'));
   const idNeuerPc = JSON.parse(fs.readFileSync(path.join(neuerPc, 'einstellung.json'), 'utf8')).id;
   const dw3 = await datenFenster(server);
@@ -668,7 +726,8 @@ async function aufraeumen() {
   pruef('Neuer PC: Sicherung eingespielt, Rückfrage bietet an, den bisherigen Server zu ersetzen (nicht angekreuzt)', m.gut && !!frageNeu?.checkboxLabel && frageNeu.checkboxChecked === false, `${m.text.slice(0, 60)} · ${String(frageNeu?.checkboxLabel).slice(0, 40)}`);
   await bis(async () => (await holen(sw, '/api/health')).status === 200, 60000);
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
-  pruef('Neuer PC: Anmeldung mit dem Passwort des bisherigen Servers, seine Daten sind da', passwortNeu !== passwort && (await anmelden(sw)).daten?.user?.visum === 'ADM' && await hat(sw, vorher));
+  pruef('Neuer PC: nach dem Einspielen gelten die Konten der Sicherung (das Konto von vorhin nicht mehr)', (await api(sw, 'POST', '/api/login', { email: ERSATZ.email, passwort: ERSATZ.passwort })).status === 401);
+  pruef('Neuer PC: Anmeldung mit dem Konto des bisherigen Servers, seine Daten sind da', (await anmelden(sw)).daten?.user?.visum === KONTO.visum && await hat(sw, vorher));
   pruef('Neuer PC: verschlüsseltes Feld ist lesbar (der Schlüssel dazu kam aus der Sicherung)', (await holen(sw, `/api/kandidat/${id}`)).daten?.ahvNr === testAhv);
   pruef('Neuer PC: Schlüssel kommen aus der Sicherung, die eigene Kennung bleibt (ohne Häkchen)',
     !fs.readFileSync(path.join(neuerPc, 'schluessel')).equals(schlNeuerPc) && JSON.parse(fs.readFileSync(path.join(neuerPc, 'einstellung.json'), 'utf8')).id === idNeuerPc);
@@ -677,6 +736,38 @@ async function aufraeumen() {
   server = await starten(neuerPc, 1);
   sw = await hauptFenster(server, 120000);
   pruef('Neuer PC: nach einem Neustart laufen die eingespielten Daten weiter', await hat(sw, vorher));
+
+  // ---------- Update von Version 0.3: In der Datenbank liegen noch die Testdaten der Demo ----------
+  // Nachgestellt: Die Firma bekommt das Kennzeichen «Test», wie es die Testdaten der früheren Demo trugen.
+  const schluesselText = await server.evaluate(({ safeStorage }, d) => {
+    const r = process.getBuiltinModule('node:fs').readFileSync(d);
+    return r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r);
+  }, path.join(neuerPc, 'schluessel'));
+  const alsEigentuemer = async (sql) => {
+    const db = new (require('pg').Client)({ host: '127.0.0.1', port: Number(fs.readFileSync(path.join(dbPfad, 'postmaster.pid'), 'utf8').split('\n')[3]), user: 'crm_owner', password: JSON.parse(schluesselText).pgOwner, database: 'crm' });
+    await db.connect();
+    try { return (await db.query(sql)).rows; } finally { await db.end(); }
+  };
+  await alsEigentuemer('UPDATE tenant SET is_test = true');
+  await beenden(server);
+  await dbGestoppt();
+  server = await starten(neuerPc, 1);
+  const demoZu = server.waitForEvent('close', { timeout: 180000 }).then(() => true, () => false);
+  const demoFrage = await warteDialog(server, (d) => /Testdaten der Demo/.test(d.message ?? ''), 120000);
+  pruef('Update mit Demo-Daten: Das Programm fragt, bevor es etwas löscht (Vorgabe «Beenden»)',
+    !!demoFrage && demoFrage.defaultId === 1 && demoFrage.cancelId === 1 && /nicht rückgängig/.test(demoFrage.detail) && demoFrage.buttons[0] === 'Testdaten löschen und leer beginnen');
+  pruef('Update mit Demo-Daten: «Beenden» beendet das Programm', await demoZu);
+  await dbGestoppt();
+  server = await starten(neuerPc, 1);
+  await antwort(server, 'In der Datenbank liegen noch die Testdaten der Demo', 0);
+  sw = await hauptFenster(server, 240000, ERSATZ);
+  pruef('Update mit Demo-Daten: ohne Zustimmung war nichts gelöscht (das Programm fragt wieder)', (await dialoge(server)).some((d) => /Testdaten der Demo/.test(d.message ?? '')));
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
+  const nachLeeren = (await anmelden(sw, ERSATZ)).daten;
+  pruef('Update mit Demo-Daten: nach «Testdaten löschen» folgt die erste Einrichtung, die Datenbank ist leer',
+    (await api(sw, 'POST', '/api/logout')).status === 200 && (await api(sw, 'POST', '/api/login', { email: KONTO.email, passwort: KONTO.passwort })).status === 401
+    && nachLeeren?.user?.visum === ERSATZ.visum && nachLeeren?.tenant?.name === ERSATZ.firma && nachLeeren?.tenant?.isTest === false
+    && (await alsEigentuemer('SELECT (SELECT count(*) FROM candidate)::int AS k, (SELECT count(*) FROM app_user)::int AS b, (SELECT count(*) FROM activity)::int AS a'))[0].k === 0, JSON.stringify(nachLeeren?.tenant));
   await beenden(server);
   await dbGestoppt();
 })().catch((x) => { fehler.push(`Abbruch: ${x.message.split('\n')[0]}`); }).finally(async () => {

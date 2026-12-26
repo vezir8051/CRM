@@ -28,7 +28,8 @@ Braucht Docker Desktop (offen) und Git. Teile: `live.ps1`, `docker-compose.live.
 
 ## Desktop-Software für Windows (Demo)
 
-Der Ordner `desktop/` macht aus dem CRM ein eigenes Programm mit eigenem Fenster. Nur erfundene Testdaten.
+Der Ordner `desktop/` macht aus dem CRM ein eigenes Programm mit eigenem Fenster. Es beginnt mit einer leeren Datenbank
+und eigenen Benutzern. Solange die Verbindung im Büronetz nicht verschlüsselt ist: nur erfundene Testdaten erfassen.
 
 Beim ersten Start wählt man:
 
@@ -39,8 +40,15 @@ Beim ersten Start wählt man:
 - **Mit Server verbinden:** Der PC sucht den Server im Büronetz (oder man gibt die Adresse ein) und arbeitet mit dessen
   Daten. Er hat keine eigene Datenbank.
 
-Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen. Die Demo-Anmeldung zeigt der Server-PC unter
-«Hilfe › Demo-Anmeldung zeigen». Die Verbindung im Büronetz ist noch nicht verschlüsselt: keine echten Daten erfassen.
+Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen. Die Verbindung im Büronetz ist noch nicht
+verschlüsselt: keine echten Daten erfassen.
+
+**Eigene Benutzer:** Ist die Datenbank leer, fragt der Server-PC beim Start nach Firma, Filiale und dem eigenen Konto
+(Name, Kürzel, E-Mail, Passwort mit mindestens 12 Zeichen). Dieses Konto hat die Rollen Administration und Backoffice.
+Weitere Benutzer legt es im Programm an: Zahnrad oben rechts › «Benutzer» (anlegen, Rolle und Filiale wählen, sperren,
+Passwort zurücksetzen). Jede Person ändert ihr Passwort selbst unter Zahnrad › «Passwort ändern». Testbenutzer gibt es
+im Desktop-Programm nicht mehr. Liegen nach einem Update noch die Testdaten der Demo (bis Version 0.3) in der Datenbank,
+fragt das Programm beim Start, ob es sie löschen und leer beginnen soll; ohne Zustimmung beendet es sich und löscht nichts.
 
 Am Server-PC gibt es im Menü «Datei › Daten und Sicherung»:
 

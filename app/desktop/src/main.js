@@ -2,7 +2,7 @@
 // Beim ersten Start wählt man: «Dieser PC ist der Server» oder «Mit Server verbinden».
 //   Server: eingebaute Datenbank + Programm-Server, erreichbar im Büronetz. Läuft weiter, wenn das Fenster zu ist.
 //   Client: keine eigene Datenbank. Das Fenster arbeitet mit dem Server-PC.
-import { BrowserWindow, Menu, Tray, app, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } from 'electron';
+import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, safeStorage, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, writeSync } from 'node:fs';
@@ -147,7 +147,7 @@ function geheimnisse() {
   // Neue Schlüssel passen zu keiner bestehenden Datenbank: dann lieber klar melden
   if (einstellung.datenbankDa) throw new DatenFehlen(schluesselDatei, true);
   const hex = (n) => randomBytes(n).toString('hex');
-  const g = { pgSuper: hex(16), pgOwner: hex(16), pgApp: hex(16), dataKey: randomBytes(32).toString('base64'), seedPasswort: `Test-${hex(4)}` };
+  const g = { pgSuper: hex(16), pgOwner: hex(16), pgApp: hex(16), dataKey: randomBytes(32).toString('base64') };
   geheimSchreiben(g);
   return g;
 }
@@ -306,6 +306,99 @@ async function firewallFreigeben() {
 class Abbruch extends Error {}
 const weiter = () => { if (amBeenden || schluss) throw new Abbruch('Start abgebrochen'); };
 
+// ---------- Server: erste Einrichtung (Firma, erste Filiale, eigenes Konto) ----------
+
+let konto = null; // { fenster, url, owner, fertig, lauf } solange das Fenster «Firma und eigenes Konto» offen ist
+
+/** Skript der Einrichtung als Eigentümer der Datenbank. Der Auftrag (mit Passwort) geht über die Standardeingabe
+ *  und steht nie im Protokoll. Antwort: leer | test | bereit. */
+function einrichtenLauf(owner, auftrag) {
+  return new Promise((ok, fehler) => {
+    const p = spawn(process.execPath, [join(hier, 'api/src', 'db/einrichten.mjs')], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'development', DATABASE_URL_OWNER: owner }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let aus = '';
+    let nebenbei = '';
+    p.stdout.on('data', (d) => { aus += d; });
+    p.stderr.on('data', (d) => { nebenbei += d; });
+    p.on('error', fehler);
+    p.on('exit', () => {
+      if (nebenbei.trim()) protokoll(`Einrichtung: ${nebenbei.trim().slice(-600)}`);
+      const zeile = aus.split(/\r?\n/).find((l) => l.startsWith('ERGEBNIS ') || l.startsWith('FEHLER ')) ?? '';
+      try {
+        const wert = JSON.parse(zeile.slice(zeile.indexOf(' ') + 1));
+        if (zeile.startsWith('ERGEBNIS ') && ['leer', 'test', 'bereit'].includes(wert.stand)) ok(wert.stand);
+        else fehler(new Hinweis(String(wert.meldung || 'Die Einrichtung ist gescheitert.')));
+      } catch {
+        fehler(new Error('Die Einrichtung der Datenbank hat nicht geantwortet.'));
+      }
+    });
+    p.stdin.on('error', () => {});
+    p.stdin.end(JSON.stringify(auftrag));
+  });
+}
+
+/** Fenster «Firma und eigenes Konto». Antwort true: angelegt. false: Fenster geschlossen. */
+function kontoFenster(owner) {
+  return new Promise((ok) => {
+    const f = new BrowserWindow({
+      width: 580, height: 800, resizable: false, title: 'Rapport CRM: Firma und eigenes Konto', icon: symbol, backgroundColor: '#ffffff',
+      ...(fenster ? { parent: fenster, modal: true } : {}),
+      webPreferences: { preload: join(hier, 'konto-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    });
+    f.removeMenu();
+    let angelegt = false;
+    konto = { fenster: f, url: '', owner, lauf: false, fertig: () => { angelegt = true; f.close(); } };
+    f.on('closed', () => { konto = null; ok(angelegt); });
+    f.webContents.on('will-navigate', (e) => e.preventDefault());
+    f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    f.loadFile(join(hier, 'konto.html')).then(() => { if (konto) konto.url = f.webContents.getURL(); }, () => f.destroy());
+  });
+}
+
+ipcMain.handle('konto:anlegen', async (e, d) => {
+  const inhalt = konto?.fenster.webContents;
+  if (!inhalt || !konto.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== konto.url) throw new Error('Nicht erlaubt');
+  if (konto.lauf) return 'Bitte einen Moment warten …';
+  konto.lauf = true;
+  const feld = (wert) => (typeof wert === 'string' ? wert.slice(0, 300) : '');
+  try {
+    await einrichtenLauf(konto.owner, {
+      auftrag: 'anlegen',
+      daten: { firma: feld(d?.firma), filiale: feld(d?.filiale), name: feld(d?.name), visum: feld(d?.visum), email: feld(d?.email), passwort: feld(d?.passwort) },
+    });
+    protokoll('Erste Einrichtung: Firma und eigenes Konto angelegt');
+    konto?.fertig();
+    return '';
+  } catch (x) {
+    protokoll(`Erste Einrichtung: ${x.message}`); // der Text nennt nie die Eingabe
+    return x instanceof Hinweis ? x.message : `Das hat nicht geklappt. Einzelheiten stehen im Protokoll:\n${protokollDatei}`;
+  } finally {
+    if (konto) konto.lauf = false;
+  }
+});
+
+/** Leere Datenbank: Firma und eigenes Konto anlegen lassen. Testdaten einer älteren Demo: nachfragen, dann leeren. */
+async function firmaEinrichten(owner) {
+  let stand = await einrichtenLauf(owner, { auftrag: 'stand' });
+  if (stand === 'test') {
+    const { response } = await frage({
+      type: 'warning', title: 'Rapport CRM', message: 'In der Datenbank liegen noch die Testdaten der Demo',
+      detail: 'Ab dieser Version arbeitet Rapport CRM mit eigenen Benutzern und beginnt mit einer leeren Datenbank. Die Testbenutzer der Demo gibt es nicht mehr.\n\n«Testdaten löschen» entfernt alles, was in der Demo erfasst wurde: Kandidaten, Kunden, Einsätze, Dokumente und Benutzer. Das lässt sich nicht rückgängig machen. Danach legen Sie Ihre Firma und Ihr eigenes Konto an.',
+      buttons: ['Testdaten löschen und leer beginnen', 'Beenden'], defaultId: 1, cancelId: 1,
+    });
+    weiter();
+    if (response !== 0) { app.quit(); throw new Abbruch('Testdaten der Demo behalten: beendet'); }
+    stand = await einrichtenLauf(owner, { auftrag: 'leeren' });
+    protokoll('Die Testdaten der Demo wurden gelöscht');
+  }
+  if (stand !== 'leer') return;
+  status('Firma und eigenes Konto anlegen …');
+  const angelegt = await kontoFenster(owner);
+  weiter();
+  if (!angelegt) { app.quit(); throw new Abbruch('Erste Einrichtung abgebrochen'); }
+}
+
 async function alsServer() {
   await fensterOeffnen();
   // Der Port ist fest: Die anderen PCs und die Firewall-Freigabe kennen genau diesen. Darum zuerst prüfen.
@@ -322,7 +415,7 @@ async function alsServer() {
   status('Tabellen werden geprüft …');
   await knoten('db/migrate.mjs', { DATABASE_URL_OWNER: db.owner });
   weiter();
-  await knoten('db/seed.mjs', { DATABASE_URL_OWNER: db.owner, SEED_PASSWORD: geheim.seedPasswort, SEED_NUR_LEER: 'ja', DEMO_KLEIN: 'ja' });
+  await firmaEinrichten(db.owner);
   weiter();
   status('Programm startet …');
   adresse = await serverStarten(geheim, db.app);
@@ -614,7 +707,7 @@ async function sicherungErstellen() {
       const k = kontrolle(dbOrdner());
       return await sichern({
         ordner: dbOrdner(), datei, passwort,
-        geheim: { pgSuper: geheim.pgSuper, pgOwner: geheim.pgOwner, pgApp: geheim.pgApp, dataKey: geheim.dataKey, seedPasswort: geheim.seedPasswort },
+        geheim: { pgSuper: geheim.pgSuper, pgOwner: geheim.pgOwner, pgApp: geheim.pgApp, dataKey: geheim.dataKey },
         // Diese Angaben sind ohne Passwort lesbar: nichts Vertrauliches
         meta: { erstellt: new Date().toISOString(), version: app.getVersion(), server: hostname().slice(0, 60), kennung: einstellung.id, plattform: `${process.platform}-${process.arch}`, pg: pgVersion(dbOrdner()), katalog: k.katalogVersion, system: k.systemId },
         fortschritt: ({ phase, bytes: b, gesamt }) => fortschritt(`${phase === 'packen' ? 'Die Daten werden gepackt und verschlüsselt' : 'Die Sicherung wird zur Kontrolle gelesen'} … ${prozent(b, gesamt)}`),
@@ -674,7 +767,7 @@ async function tauschen(neu, g, kennung) {
   const vorher = { geheim, id: einstellung.id, kopie: einstellung.vorEinspielen };
   const am = new Date().toISOString();
   const neuGeheim = {
-    pgSuper: g.pgSuper, pgOwner: g.pgOwner, pgApp: g.pgApp, dataKey: g.dataKey, seedPasswort: g.seedPasswort,
+    pgSuper: g.pgSuper, pgOwner: g.pgOwner, pgApp: g.pgApp, dataKey: g.dataKey,
     ...(geheim.sicherungPasswort ? { sicherungPasswort: geheim.sicherungPasswort } : {}),
   };
   fortschritt('Der Server hält an …');
@@ -768,8 +861,7 @@ async function sicherungEinspielen(passwort) {
     const r = await sicherungAuspacken({ datei, passwort, ziel: neu, fortschritt: ({ bytes, gesamt }) => fortschritt(`Die Sicherung wird ausgepackt und geprüft … ${prozent(bytes, gesamt)}`) });
     const g = r.geheim ?? {};
     const schluesselGut = ['pgSuper', 'pgOwner', 'pgApp'].every((n) => typeof g[n] === 'string' && /^[0-9a-f]{16,64}$/.test(g[n]))
-      && typeof g.dataKey === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(g.dataKey)
-      && typeof g.seedPasswort === 'string' && /^[\x21-\x7e]{1,100}$/.test(g.seedPasswort);
+      && typeof g.dataKey === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(g.dataKey);
     if (!schluesselGut) throw new Hinweis('In dieser Sicherung fehlen die Schlüssel zur Datenbank.');
     const passt = passtNicht(r.meta) || kaltBereit(neu) || ordnerHaerten(neu);
     if (passt) throw new Hinweis(`Diese Sicherung lässt sich nicht einspielen: ${passt}`);
@@ -1169,7 +1261,7 @@ function neuEinrichten() {
 
 async function aufraeumen() {
   schluss = true;
-  await startLauf?.catch(() => {}); // einen laufenden Start abwarten (Datenbank einrichten, Testdaten): nie mittendrin verlassen
+  await startLauf?.catch(() => {}); // einen laufenden Start abwarten (Datenbank einrichten): nie mittendrin verlassen
   if (wartungLauf) { try { tray?.setToolTip('Rapport CRM beendet sich: Eine Arbeit wird noch fertig gemacht …'); } catch { /* ohne Symbol */ } }
   await wartungLauf; // ebenso eine laufende Sicherung, ein Einspielen oder einen Umzug
   suchStopp?.();
@@ -1184,7 +1276,7 @@ async function aufraeumen() {
 async function ohneDatenStarten(schluesselWeg) {
   const { response } = await frage({
     type: 'warning', title: 'Rapport CRM', message: 'Wirklich ohne die bisherigen Daten starten?',
-    detail: 'Das Programm legt eine leere Datenbank mit Testdaten an und arbeitet danach nur noch damit, auch wenn die bisherigen Daten später wieder erreichbar sind.\n\nDie bisherigen Daten werden nicht gelöscht. Ins Programm zurück kommen sie aber nur über eine Sicherung (Datei › Daten und Sicherung › Sicherung einspielen).',
+    detail: 'Das Programm legt eine leere Datenbank an und arbeitet danach nur noch damit, auch wenn die bisherigen Daten später wieder erreichbar sind.\n\nDie bisherigen Daten werden nicht gelöscht. Ins Programm zurück kommen sie aber nur über eine Sicherung (Datei › Daten und Sicherung › Sicherung einspielen).',
     buttons: ['Ohne diese Daten starten', 'Abbrechen'], defaultId: 1, cancelId: 1,
   });
   if (response !== 0) return false;
@@ -1209,7 +1301,7 @@ function fehlerEnde(e) {
   if (schluss || amBeenden || e instanceof Abbruch) return;
   protokoll(e.stack ?? e.message);
   if (e instanceof DatenFehlen) {
-    const neuBeginnen = '«Ohne diese Daten starten» legt im Standard-Ordner dieses PCs eine leere Datenbank mit Testdaten an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.';
+    const neuBeginnen = '«Ohne diese Daten starten» legt im Standard-Ordner dieses PCs eine leere Datenbank an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.';
     (async () => {
       for (;;) {
         const { response } = await frage({
@@ -1239,7 +1331,7 @@ function fehlerEnde(e) {
         const { response } = await frage({
           type: 'error', title: 'Rapport CRM', message: 'Rapport CRM konnte nicht als Server starten',
           detail: ohne
-            ? `Die Datenbank lässt sich nicht starten. «Ohne diese Daten starten» legt eine leere Datenbank mit Testdaten an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.\n\nMeldung: ${e.message}\nProtokoll: ${protokollDatei}`
+            ? `Die Datenbank lässt sich nicht starten. «Ohne diese Daten starten» legt eine leere Datenbank an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.\n\nMeldung: ${e.message}\nProtokoll: ${protokollDatei}`
             : `${e.message}\n\nProtokoll: ${protokollDatei}`,
           buttons: ['Verbindung ändern', ...(ohne ? ['Ohne diese Daten starten'] : []), 'Beenden'], defaultId: ohne ? 2 : 1, cancelId: ohne ? 2 : 1,
         });
@@ -1271,24 +1363,6 @@ const startUrl = `data:text/html;charset=utf-8,${encodeURIComponent(startSeite)}
 
 function status(text) {
   fenster?.webContents.executeJavaScript(`document.getElementById('s') && (document.getElementById('s').textContent = ${JSON.stringify(text)})`).catch(() => {});
-}
-
-async function anmeldungZeigen() {
-  if (!fenster) return;
-  if (!geheim) {
-    await frage({
-      type: 'info', title: 'Demo-Anmeldung', message: 'Demo mit erfundenen Testdaten',
-      detail: `E-Mail: adm@example.com (Administration)\nAndere Rollen: sme@example.com (Backoffice), vha@example.com (Berater Zürich), lbr@example.com (Berater Bern)\n\nDas Passwort zeigt der Server-PC «${einstellung.name}» im Menü «Hilfe › Demo-Anmeldung zeigen».`,
-      buttons: ['Schliessen'],
-    });
-    return;
-  }
-  const { response } = await frage({
-    type: 'info', title: 'Demo-Anmeldung', message: 'Demo mit erfundenen Testdaten',
-    detail: `E-Mail: adm@example.com (Administration)\nAndere Rollen: sme@example.com (Backoffice), vha@example.com (Berater Zürich), lbr@example.com (Berater Bern)\n\nPasswort: ${geheim.seedPasswort}\nDas Passwort gilt auch auf den anderen PCs.`,
-    buttons: ['Passwort kopieren', 'Schliessen'], defaultId: 0, cancelId: 1,
-  });
-  if (response === 0) clipboard.writeText(geheim.seedPasswort);
 }
 
 function adresseZeigen() {
@@ -1346,7 +1420,6 @@ function menue() {
       { label: 'Vollbild', role: 'togglefullscreen' },
     ] },
     { label: 'Hilfe', submenu: [
-      { label: 'Demo-Anmeldung zeigen', click: anmeldungZeigen },
       ...(istServer() ? [{ label: 'Adresse für andere PCs', click: adresseZeigen }] : []),
       { label: `Version ${app.getVersion()} (Demo${istServer() ? ', Server' : einstellung.art === 'client' ? `, verbunden mit ${einstellung.name}` : ''})`, enabled: false },
     ] },
@@ -1372,6 +1445,7 @@ function trayZeigen() {
 
 async function fensterZeigen() {
   if (einrichtung) return einrichtung.fenster.focus();
+  if (konto) return konto.fenster.focus();
   if (fenster) { if (fenster.isMinimized()) fenster.restore(); fenster.show(); return fenster.focus(); }
   if (!bereit || schluss) return undefined;
   await fensterOeffnen();
@@ -1459,9 +1533,6 @@ async function start() {
     speichern();
     await adresseZeigen();
   }
-  // Nicht angemeldet: Demo-Zugang zeigen
-  const angemeldet = await fenster?.webContents.executeJavaScript("fetch('/api/me').then((r) => r.ok, () => false)").catch(() => true);
-  if (angemeldet === false) await anmeldungZeigen();
 }
 
 // Die Web-App warnt vor ungespeicherten Änderungen: hier als Rückfrage. Für alle Fenster (auch solche, die die

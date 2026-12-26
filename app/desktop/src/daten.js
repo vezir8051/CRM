@@ -42,7 +42,7 @@ async function arbeit(aufruf, text) {
   const ergebnis = await aufruf().catch((e) => ({ ok: false, meldung: `Das hat nicht geklappt: ${e.message}` }));
   for (const k of document.querySelectorAll('button, input')) k.disabled = false;
   laeuft = false;
-  zeigen(await window.rapport.stand().catch(() => null));
+  zeigen(ergebnis?.stand ?? await window.rapport.stand().catch(() => null));
   melden(ergebnis?.meldung ?? '', ergebnis?.ok ? 'gut' : 'schlecht');
   return ergebnis;
 }
@@ -83,4 +83,5 @@ $('einspielForm').addEventListener('submit', async (e) => {
 });
 $('kopieLoeschen').addEventListener('click', () => arbeit(() => window.rapport.kopieLoeschen(), ''));
 
-window.rapport.stand().then(zeigen);
+// Kommt statt des Stands eine Meldung (zum Beispiel: nicht mehr als Administration angemeldet), diese zeigen
+window.rapport.stand().then((s) => { zeigen(s); if (s && !s.ok) melden(s.meldung, 'schlecht'); });

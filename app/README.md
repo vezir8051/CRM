@@ -50,7 +50,15 @@ Passwort zurücksetzen). Jede Person ändert ihr Passwort selbst unter Zahnrad �
 im Desktop-Programm nicht mehr. Liegen nach einem Update noch die Testdaten der Demo (bis Version 0.3) in der Datenbank,
 fragt das Programm beim Start, ob es sie löschen und leer beginnen soll; ohne Zustimmung beendet es sich und löscht nichts.
 
-Am Server-PC gibt es im Menü «Datei › Daten und Sicherung»:
+**Anmeldung und Sperre:** Nach 5 Fehlversuchen in 15 Minuten ist ein Konto an dem PC gesperrt, von dem die Versuche
+kamen; an den anderen PCs geht die Anmeldung weiter. Von allen anderen PCs zusammen sind es höchstens 20 Fehlversuche pro
+Konto. Am Server-PC selbst zählt nur die Grenze 5: Aus dem Netz kann ihn niemand aussperren. Während der Sperre gilt auch
+das richtige Passwort nicht, die Meldung ist dieselbe wie bei einem falschen Passwort (so verrät sie kein Konto). Setzt
+die Administration ein neues Passwort (Zahnrad › «Benutzer»), geht die Anmeldung sofort wieder.
+
+Am Server-PC gibt es im Menü «Datei › Daten und Sicherung» (nur, wenn im Hauptfenster ein Konto mit der Rolle
+«Administration» angemeldet ist; das Programm prüft das bei jedem Schritt; wer die tägliche Sicherung macht, braucht
+also so ein Konto):
 
 - **Speicherort der Daten:** Die Datenbank kann auf eine andere Festplatte in diesem PC umziehen (eigener Unterordner
   «Rapport CRM Daten», Zugriff nur für den eigenen Windows-Benutzer, das System und Administratoren). Netzlaufwerke,
@@ -70,6 +78,12 @@ Am Server-PC gibt es im Menü «Datei › Daten und Sicherung»:
   als Server einrichten, ein Konto anlegen, Sicherung einspielen (danach gelten die Konten aus der Sicherung). Ersetzt der neue PC den alten Server, in der Rückfrage das Häkchen
   setzen: Dann finden ihn die anderen PCs wieder (sie fragen vor dem Wechsel nach). Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
   ganzen Inhalt der Datenbank.
+
+**Passwort der einzigen Administration vergessen:** Im Programm gibt es dafür keinen Weg, und ohne Anmeldung als
+Administration auch keine Sicherung. Darum am besten ein zweites Konto mit der Rolle «Administration» anlegen. Der Weg
+von Hand, wenn es doch passiert (braucht eine Sicherung und ihr Passwort): Rapport CRM am Server-PC beenden, den Ordner
+`datenbank` (in `%APPDATA%\Rapport CRM` oder am gewählten Speicherort) umbenennen, das Programm starten, «Ohne diese
+Daten starten» wählen, ein neues Konto anlegen und die Sicherung einspielen. Danach gelten die Konten aus der Sicherung.
 
 ```
 cd desktop
@@ -113,7 +127,8 @@ Hinter einem Firmen-Proxy: `docker build --secret id=npm_ca,src=ca.crt …`. Pla
 ## Sicherheit
 
 - Mandant und Filiale über Row Level Security (`app.tenant_id`, `app.branch_ids` pro Transaktion)
-- Sitzung als httpOnly-Cookie, in der DB nur als SHA-256; Sperre nach 5 Fehlversuchen in 15 Minuten
+- Sitzung als httpOnly-Cookie, in der DB nur als SHA-256; Sperre nach 5 Fehlversuchen in 15 Minuten pro Konto und PC,
+  höchstens 20 pro Konto von anderen PCs (`api/src/auth/sperre.ts`)
 - Erfassungs- und Mutationsdatum mit Visum auf allen Stammdaten
 
 ## Prüfen

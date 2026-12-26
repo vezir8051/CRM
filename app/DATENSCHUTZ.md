@@ -29,6 +29,21 @@ mit einer Fachperson (Datenschutz, Arbeitsrecht) klären.
 - **Alte Klartextwerte:** AHV-Nr. ohne Verschlüsselungspräfix werden weiter gelesen. Beim nächsten Speichern werden sie verschlüsselt.
   In den Testdaten gibt es keine.
 
+## Anmeldung: Sperre nach Fehlversuchen (Schritt 4b)
+
+- **Was gespeichert wird:** Bei einem Fehlversuch für ein bestehendes, aktives Konto steht in `login_attempt` neben Konto,
+  Zeit und Ergebnis neu die Quelle: «lokal» (der Server-PC selbst) oder die Netzadresse des PCs im Büronetz. Für unbekannte
+  E-Mails und gesperrte Konten wird nichts gespeichert.
+- **Wozu:** nur für die Regel «5 Fehlversuche pro Konto und PC, höchstens 20 pro Konto von anderen PCs, in 15 Minuten».
+  Keine Anzeige, keine Auswertung.
+- **Wie lange:** Nach einer geglückten Anmeldung wird die Adresse sofort gelöscht. Bei einem Fehlversuch wird sie gelöscht,
+  sobald er für die Sperre nicht mehr zählt (älter als 15 Minuten; der Server räumt beim Start und alle 10 Minuten auf).
+  Das ist eine technische Wahl, keine gesetzliche Frist.
+- **Grenze:** Eine Sicherung, die Kopie von vor dem Einspielen und der alte Ordner nach einem Umzug enthalten den Stand
+  ihres Zeitpunkts. Dort bleibt eine Adresse so lange wie diese Dateien. Die Zeilen ohne Adresse (Konto, Zeit, Ergebnis)
+  bleiben wie bisher liegen: Die Startseite zeigt daraus das letzte Login und die Fehlversuche. Eine Löschfrist dafür ist
+  ein offener Entscheid.
+
 ## Offen (nicht im System lösbar)
 
 - **Hosting** in der Schweiz oder der EU mit Auftragsbearbeitungsvertrag, verschlüsselten Datenträgern, TLS und Backups (ebenfalls verschlüsselt, im gleichen Rechtsraum).

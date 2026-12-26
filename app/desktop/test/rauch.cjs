@@ -57,6 +57,7 @@ async function starten(ordner, firewall = 0) {
     global.__dialoge = [];
     global.__firewall = antwortFirewall;
     global.__antwort = {}; // Titel der Rückfrage → Nummer des Knopfs
+    global.__vorAntwort = {}; // Titel der Rückfrage → was geschieht, während sie offen ist
     global.__auswahl = []; // Antworten auf «Ordner wählen» und «Datei wählen», der Reihe nach
     dialog.showMessageBox = async (...a) => {
       const o = a[a.length - 1];
@@ -65,6 +66,8 @@ async function starten(ordner, firewall = 0) {
       if (o.type === 'error' || /Wirklich ohne|Testdaten der Demo/.test(o.message ?? '')) await new Promise((r) => setTimeout(r, 3000));
       if (/Firewall/.test(o.title ?? '')) return { response: global.__firewall };
       if (/neuer Adresse/.test(o.title ?? '')) return { response: 0 };
+      const vorher = [o.message, o.title].map((x) => global.__vorAntwort[x]).find(Boolean);
+      if (vorher) await vorher();
       const bekannt = [o.message, o.title].find((x) => x in global.__antwort);
       if (bekannt !== undefined) return { response: global.__antwort[bekannt] };
       return { response: (o.buttons?.length ?? 1) - 1 };
@@ -263,6 +266,15 @@ async function aufraeumen() {
   sw = await hauptFenster(server, 240000);
   pruef('Server: eingerichtet, Datenbank läuft, Fenster offen', true, `${Math.round((Date.now() - t0) / 1000)} s`);
   await sw.waitForSelector('input[type=password]', { timeout: 30000 });
+  // «Daten und Sicherung» ist nur für die Administration: Ohne Anmeldung öffnet sich das Fenster nicht
+  const datenKlick = (e) => e.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('daten').click());
+  const datenOffen = (e) => e.windows().some((x) => /daten\.html/.test(x.url()));
+  const nurAdmin = (e, treffer = () => true) => warteDialog(e, (d) => d.message === 'Nur für die Administration' && treffer(d), 15000);
+  await bis(async () => server.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('daten').enabled), 30000);
+  await datenKlick(server);
+  const ohneAnmeldung = await nurAdmin(server);
+  await warte(1500);
+  pruef('Daten und Sicherung: ohne Anmeldung öffnet sich das Fenster nicht, die Meldung sagt warum', !!ohneAnmeldung && /Administration.*anmelden/.test(ohneAnmeldung.detail) && !datenOffen(server), ohneAnmeldung?.detail?.slice(0, 80));
   pruef('Server: Adresse für andere PCs wird gezeigt', !!(await warteDialog(server, (d) => /Adresse für andere PCs/.test(d.title ?? '') && d.type === 'info')));
   pruef('Server: keine Demo-Anmeldung mehr, kein Dialog zeigt ein Passwort', !(await dialoge(server)).some((d) => /Demo-Anmeldung|Passwort:/.test(`${d.title} ${d.detail}`))
     && !(await server.evaluate(({ Menu }) => JSON.stringify(Menu.getApplicationMenu().items.map((m) => m.submenu?.items.map((i) => i.label))))).includes('Demo-Anmeldung'));
@@ -288,6 +300,14 @@ async function aufraeumen() {
   // Zweiter Benutzer: Mit ihm arbeitet nachher der Client
   const zweiter = await api(sw, 'POST', '/api/system/benutzer', { name: ZWEI.name, visum: ZWEI.visum, email: ZWEI.email, rollen: ['backoffice'], filialeId: ich?.filiale?.id, nurEigeneFiliale: false, passwort: ZWEI.passwort });
   pruef('Server: Administration legt einen zweiten Benutzer an', zweiter.status === 200 && zweiter.daten?.erfasstVisum === KONTO.visum, `Status ${zweiter.status} ${JSON.stringify(zweiter.daten).slice(0, 120)}`);
+  /** Im Fenster abmelden und mit einem anderen Konto anmelden */
+  const wechseln = async (w, k) => { await api(w, 'POST', '/api/logout'); await w.reload(); await w.waitForSelector('input[type=password]', { timeout: 30000 }); return anmelden(w, k); };
+  await wechseln(sw, ZWEI);
+  await datenKlick(server);
+  const ohneRecht = await nurAdmin(server, (d) => d.detail.includes(ZWEI.name));
+  await warte(1500);
+  pruef('Daten und Sicherung: mit einem Konto ohne Rolle «Administration» öffnet sich das Fenster nicht', !!ohneRecht && /hat die Rolle «Administration» nicht/.test(ohneRecht.detail) && !datenOffen(server), ohneRecht?.detail?.slice(0, 80));
+  pruef('Server: wieder als Administration angemeldet', (await wechseln(sw, KONTO)).daten?.user?.visum === KONTO.visum);
   pruef('Server: Fenstertitel', (await sw.title()) === 'Rapport CRM');
   pruef('Server: Fenster auf dem festen Port 47311', new URL(sw.url()).port === '47311', sw.url());
   // Vom selben Rechner aus: zeigt, dass der Server ins Netz hört. Ob ein anderer PC durch die Firewall kommt, zeigt nur ein zweiter PC.
@@ -345,6 +365,19 @@ async function aufraeumen() {
   const dw = await datenFenster(server);
   pruef('Daten und Sicherung: Fenster zeigt den Speicherort', fs.realpathSync.native(await dw.locator('#datenOrdner').innerText()) === fs.realpathSync.native(serverOrdner), await dw.locator('#datenOrdner').innerText());
   pruef('Sicherung: ohne Ordner und Passwort ist der Knopf gesperrt', await dw.locator('#sichern').isDisabled());
+  // Abgemeldet bei offenem Fenster: Das Hauptprogramm lehnt jeden Aufruf ab (direkt über die Brücke, nicht nur die Knöpfe)
+  await api(sw, 'POST', '/api/logout');
+  const gesperrtStand = await dw.evaluate(() => window.rapport.stand());
+  const gesperrtSichern = await dw.evaluate(() => window.rapport.sichern());
+  const gesperrtPw = await dw.evaluate(() => window.rapport.passwortSetzen('Ein ganz langes Passwort 1'));
+  pruef('Daten und Sicherung: nach dem Abmelden lehnt das Programm jeden Aufruf aus dem offenen Fenster ab',
+    gesperrtStand.ok === false && !gesperrtStand.datenOrdner && gesperrtSichern.ok === false && gesperrtSichern.gesperrt === true && !gesperrtSichern.stand && gesperrtPw.gesperrt === true
+    && /Administration/.test(gesperrtSichern.meldung) && sicherungen().length === 0 && fs.existsSync(path.join(dbPfad, 'postmaster.pid')), `${gesperrtSichern.meldung}`.slice(0, 80));
+  await sw.reload();
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 });
+  await anmelden(sw);
+  const wiederStand = await dw.evaluate(() => window.rapport.stand());
+  pruef('Daten und Sicherung: nach dem Anmelden als Administration geht es wieder, das Passwort von vorhin wurde nicht gesetzt', wiederStand.ok === true && wiederStand.passwortGesetzt === false);
   let m = await imFenster(server, dw, () => dw.click('#ziel'), { auswahl: path.join(dbPfad, 'base') });
   pruef('Sicherung: Ordner in der Datenbank wird abgelehnt', !m.gut && /nicht im Ordner der Datenbank/.test(m.text), m.text.slice(0, 80));
   m = await imFenster(server, dw, () => dw.click('#ziel'), { auswahl: sicherungOrdner });
@@ -468,7 +501,15 @@ async function aufraeumen() {
   m = await imFenster(server, dw, () => dw.click('#speicherort'), { auswahl: kopieOrdner });
   const m2 = await imFenster(server, dw, () => dw.click('#ziel'), { auswahl: kopieOrdner });
   pruef('Einspielen: Speicherort und Sicherungsordner in der Kopie werden abgelehnt', !m.gut && /Kopie der Daten/.test(m.text) && !m2.gut && /Kopie der Daten/.test(m2.text) && !fs.existsSync(path.join(kopieOrdner, 'Rapport CRM Daten')), `${m.text.slice(0, 50)} · ${m2.text.slice(0, 50)}`);
+  // Die Anmeldung endet, während die Rückfrage offen ist: Danach wird nichts gelöscht
+  await server.evaluate(({ session }, url) => { global.__vorAntwort['Kopie löschen'] = () => session.defaultSession.cookies.remove(url, 'sid'); }, new URL(sw.url()).origin);
   await antwort(server, 'Kopie löschen', 0);
+  m = await imFenster(server, dw, () => dw.click('#kopieLoeschen'));
+  await server.evaluate(() => { delete global.__vorAntwort['Kopie löschen']; });
+  pruef('Daten und Sicherung: endet die Anmeldung während einer Rückfrage, wird danach nichts gelöscht', !m.gut && /Administration/.test(m.text) && fs.readdirSync(serverOrdner).some((d) => /vor-einspielen/.test(d)), m.text.slice(0, 80));
+  await sw.reload();
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 });
+  await anmelden(sw);
   m = await imFenster(server, dw, () => dw.click('#kopieLoeschen'));
   await antwort(server, 'Kopie löschen', null);
   pruef('Einspielen: Kopie lässt sich löschen', m.gut && !fs.readdirSync(serverOrdner).some((d) => /vor-einspielen/.test(d)), m.text);
@@ -737,6 +778,12 @@ async function aufraeumen() {
   pruef('Neuer PC: Sicherung eingespielt, Rückfrage bietet an, den bisherigen Server zu ersetzen (nicht angekreuzt)', m.gut && !!frageNeu?.checkboxLabel && frageNeu.checkboxChecked === false, `${m.text.slice(0, 60)} · ${String(frageNeu?.checkboxLabel).slice(0, 40)}`);
   await bis(async () => (await holen(sw, '/api/health')).status === 200, 60000);
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
+  // Jetzt ist niemand angemeldet (es gelten die Konten der Sicherung). Im noch offenen Fenster bleibt nur «Sicherung
+  // wählen» und «Einspielen» möglich (falls es die falsche Sicherung war), alles andere ist gesperrt.
+  const nachZiel = await imFenster(server, dw3, () => dw3.click('#ziel'), { auswahl: sicherungOrdner, ms: 15000 });
+  const nachWahl = await imFenster(server, dw3, () => dw3.click('#waehlen'), { auswahl: letzteSicherung, ms: 30000 });
+  pruef('Daten und Sicherung nach dem Einspielen: ohne Anmeldung gesperrt, nur «Sicherung wählen» bleibt im offenen Fenster möglich',
+    !nachZiel.gut && /Administration/.test(nachZiel.text) && nachWahl.gut && await dw3.locator('#einspielForm').isVisible(), `${nachZiel.text.slice(0, 60)} · ${nachWahl.text.slice(0, 40)}`);
   pruef('Neuer PC: nach dem Einspielen gelten die Konten der Sicherung (das Konto von vorhin nicht mehr)', (await api(sw, 'POST', '/api/login', { email: ERSATZ.email, passwort: ERSATZ.passwort })).status === 401);
   pruef('Neuer PC: Anmeldung mit dem Konto des bisherigen Servers, seine Daten sind da', (await anmelden(sw)).daten?.user?.visum === KONTO.visum && await hat(sw, vorher));
   pruef('Neuer PC: verschlüsseltes Feld ist lesbar (der Schlüssel dazu kam aus der Sicherung)', (await holen(sw, `/api/kandidat/${id}`)).daten?.ahvNr === testAhv);
@@ -763,6 +810,7 @@ async function aufraeumen() {
   // Eine Sicherung dieser «Demo» erstellen und wieder einspielen: Die Meldung sagt klar, dass damit keine Anmeldung mehr geht
   const demoOrdner = path.join(basis, 'demo sicherung');
   fs.mkdirSync(demoOrdner);
+  if ((await holen(sw, '/api/me')).status !== 200) { await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(sw); }
   const dw4 = await datenFenster(server);
   await imFenster(server, dw4, () => dw4.click('#ziel'), { auswahl: demoOrdner });
   await dw4.fill('#pw1', sicherungsPasswort);

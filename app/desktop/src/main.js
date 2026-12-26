@@ -2,7 +2,7 @@
 // Beim ersten Start wählt man: «Dieser PC ist der Server» oder «Mit Server verbinden».
 //   Server: eingebaute Datenbank + Programm-Server, erreichbar im Büronetz. Läuft weiter, wenn das Fenster zu ist.
 //   Client: keine eigene Datenbank. Das Fenster arbeitet mit dem Server-PC.
-import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, safeStorage, screen, shell } from 'electron';
+import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, safeStorage, screen, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, writeSync } from 'node:fs';
@@ -541,10 +541,16 @@ function serverWiederDa() {
 
 /** Eine Arbeit, für die der Server anhält. Nie zwei gleichzeitig. Die Arbeit hält selbst an und startet selbst wieder.
  *  Netz darunter: Endet die Arbeit mit einem Fehler und der Server steht noch, wird er hier wieder gestartet. */
-function wartung(text, arbeit) {
+function wartung(text, arbeit, name = '') {
   if (wartungLauf || !bereit || schluss || amBeenden) return Promise.reject(new Hinweis('Das geht im Moment nicht: Das Programm startet, beendet sich oder arbeitet schon.'));
   const lauf = (async () => {
     if (!await fensterPause(text)) throw new Hinweis('Abgebrochen: Im Hauptfenster gibt es ungespeicherte Änderungen. Bitte zuerst speichern.');
+    // Direkt vor dem Anhalten nochmals: Die Rückfrage im Hauptfenster kann lange offen gewesen sein
+    const grund = await adminFehlt(name);
+    if (grund) {
+      if (!schluss && !amBeenden) fenster?.loadURL(adresse).catch(() => {});
+      throw new Gesperrt(grund);
+    }
     inWartung = true;
     try {
       return await arbeit();
@@ -571,6 +577,41 @@ let gewaehlt = null; // die zum Einspielen gewählte Sicherungsdatei
 
 /** Meldung für den Benutzer (kein Programmfehler): erscheint im Fenster, ohne Eintrag im Protokoll */
 class Hinweis extends Error {}
+/** Die Anmeldung als Administration fehlt (oder ist inzwischen weg) */
+class Gesperrt extends Hinweis {}
+
+/** «Daten und Sicherung» ist nur für die Administration. Geprüft wird hier im Hauptprogramm: Es liest die Anmeldung
+ *  des Hauptfensters (Cookie) und fragt den eigenen Programm-Server, wer das ist und was die Person darf.
+ *  Antwort: '' = erlaubt, sonst der Grund in einfachen Worten. Im Zweifel nein.
+ *  Einzige Ausnahme: Im noch offenen Fenster, in dem die Administration eben eine Sicherung eingespielt hat, bleiben
+ *  «Sicherung wählen» und «Einspielen» 2 Stunden möglich. Nach dem Einspielen gelten die Konten der Sicherung: Mit einer
+ *  falschen Sicherung käme sonst niemand mehr an die richtige. */
+const NACH_EINSPIELEN_MS = 2 * 3600_000;
+async function adminFehlt(name = '') {
+  if (!istServer() || !bereit || schluss) return 'Das geht im Moment nicht.';
+  if (inWartung || !diensteLaufen() || !adresse) return 'Der Server arbeitet gerade. Bitte in einem Moment nochmals versuchen.';
+  const ausnahme = () => ['stand', 'waehlen', 'einspielen'].includes(name) && !!datenFenster?.nachEinspielen && Date.now() - datenFenster.nachEinspielen < NACH_EINSPIELEN_MS;
+  try {
+    const [c] = await session.defaultSession.cookies.get({ url: adresse, name: 'sid' });
+    const r = c ? await fetch(`${adresse}/api/me`, { headers: { cookie: `sid=${c.value}` }, redirect: 'error', signal: AbortSignal.timeout(5000) }) : null;
+    if (r?.status === 200) {
+      const me = await r.json();
+      if (datenFenster) delete datenFenster.nachEinspielen; // es gibt wieder eine Anmeldung: Ab jetzt gilt die normale Regel
+      if (Array.isArray(me?.rechte) && me.rechte.includes('einstellungen.verwalten')) return '';
+      return `Angemeldet ist «${String(me?.user?.name ?? '?').slice(0, 80)}». Dieses Konto hat die Rolle «Administration» nicht. Bitte abmelden und mit einem Konto der Administration anmelden.`;
+    }
+    if (!r || r.status === 401) return ausnahme() ? '' : 'Bitte zuerst im Hauptfenster von Rapport CRM mit einem Konto der Rolle «Administration» anmelden. Danach nochmals versuchen.';
+    protokoll(`Prüfung der Anmeldung: Status ${r.status}`);
+  } catch (e) {
+    protokoll(`Prüfung der Anmeldung: ${e.message}`);
+  }
+  return 'Die Anmeldung liess sich nicht prüfen. Bitte nochmals versuchen.';
+}
+/** Nach einer Rückfrage oder Auswahl: Die Anmeldung kann inzwischen weg sein */
+async function nochAdmin(name = '') {
+  const grund = await adminFehlt(name);
+  if (grund) throw new Gesperrt(grund);
+}
 
 const zwei = (n) => String(n).padStart(2, '0');
 const stempel = (d = new Date()) => `${d.getFullYear()}-${zwei(d.getMonth() + 1)}-${zwei(d.getDate())}-${zwei(d.getHours())}${zwei(d.getMinutes())}`;
@@ -875,13 +916,14 @@ async function sicherungEinspielen(passwort) {
       `Sicherung: ${basename(datei)}\nErstellt am ${tagZeit(k.meta.erstellt)} auf dem Server «${String(k.meta.server ?? '?')}».`,
       'Alles, was nach dieser Sicherung erfasst wurde, ist danach nicht mehr im Programm. Die heutigen Daten bleiben zur Sicherheit als Kopie auf diesem PC liegen. Das Programm kann diese Kopie nicht selbst wieder einsetzen: Wer zurück können will, erstellt vorher eine Sicherung.',
       ...(kopie ? [`Achtung: Die Kopie vom letzten Einspielen (${tagZeit(kopie.am)}) wird dabei gelöscht. Es bleibt immer nur eine Kopie.`] : []),
-      'Der Server hält dafür an: Die anderen PCs können in dieser Zeit nicht arbeiten und müssen sich danach eventuell neu anmelden.',
+      'Der Server hält dafür an: Die anderen PCs können in dieser Zeit nicht arbeiten und müssen sich danach neu anmelden. Nach dem Einspielen gelten die Konten und Passwörter aus der Sicherung.',
       'Nur eine Sicherung einspielen, die auf dem eigenen Server erstellt wurde. Eine fremde Sicherung kann diesem PC schaden.',
     ].join('\n\n'),
     ...(fremd ? { checkboxLabel: `Dieser PC ersetzt den Server «${String(k.meta.server ?? '?')}»: Die anderen PCs sollen ihn von selbst wiederfinden. Nicht ankreuzen, wenn der bisherige Server weiterläuft.`, checkboxChecked: false } : {}),
     buttons: ['Einspielen', 'Abbrechen'], defaultId: 1, cancelId: 1,
   });
   if (response !== 0) return { ok: true, meldung: '' };
+  await nochAdmin('einspielen');
   const neu = `${dbOrdner()}.einspielen`;
   await rm(neu, weg);
   try {
@@ -896,7 +938,9 @@ async function sicherungEinspielen(passwort) {
     // Windows: Die Datenbank läuft mit eingeschränkten Rechten und braucht ausdrücklich Zugriff auf den neuen Ordner
     if (process.platform === 'win32') await zugriffGeben(neu, await benutzerSid()).catch((e) => protokoll(`Zugriff auf ${neu}: ${e.message}`));
     const kennung = fremd && checkboxChecked === true && KENNUNG.test(r.meta.kennung ?? '') ? r.meta.kennung : null;
-    await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g, kennung));
+    await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g, kennung), 'einspielen');
+    // Ab jetzt gelten die Konten der Sicherung. Im noch offenen Fenster bleibt «Einspielen» eine Weile möglich (siehe adminFehlt).
+    if (datenFenster) datenFenster.nachEinspielen = Date.now();
   } finally {
     await rm(neu, weg).catch(() => {}); // nach dem Tausch gibt es den Ordner nicht mehr
   }
@@ -978,6 +1022,7 @@ async function speicherortAendern() {
       buttons: ['Verschieben', 'Abbrechen'], defaultId: 1, cancelId: 1,
     });
     if (response !== 0) return { ok: true, meldung: '' };
+    await nochAdmin();
     // Ausserhalb des Benutzerordners könnten sonst alle Windows-Konten dieses PCs die Dateien lesen
     if (windows) await nurFuerMich(nach, sid).catch((e) => { protokoll(e.message); throw new Hinweis('Der Ordner liess sich nicht vor anderen Windows-Konten schützen. Bitte einen anderen Ordner wählen.'); });
     const rest = await wartung('Die Daten werden verschoben …', () => umziehen(nach));
@@ -1030,21 +1075,35 @@ async function umziehen(nach) {
   return alterOrdnerWeg();
 }
 
-function datenZeigen() {
+let datenOeffnet = false; // die Prüfung vor dem Öffnen läuft: Ein zweiter Klick tut nichts
+async function datenZeigen() {
   if (!istServer() || !bereit || schluss) return undefined;
   if (datenFenster) return datenFenster.fenster.focus();
-  const f = new BrowserWindow({
-    width: 660, height: 800, minWidth: 560, minHeight: 560, title: 'Daten und Sicherung', icon: symbol, backgroundColor: '#ffffff',
-    webPreferences: { preload: join(hier, 'daten-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
-  });
-  f.removeMenu();
-  datenFenster = { fenster: f, url: '' };
-  // Solange eine Arbeit aus diesem Fenster läuft, bleibt es offen (ausser das Programm wird beendet)
-  f.on('close', (e) => { if ((inWartung || datenLauf) && !amBeenden && !schluss) e.preventDefault(); });
-  f.on('closed', () => { datenFenster = null; gewaehlt = null; });
-  f.webContents.on('will-navigate', (e) => e.preventDefault());
-  f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  return f.loadFile(join(hier, 'daten.html')).then(() => { if (datenFenster) datenFenster.url = f.webContents.getURL(); }, () => f.destroy());
+  if (datenOeffnet) return undefined;
+  datenOeffnet = true;
+  try {
+    const grund = await adminFehlt();
+    if (grund) {
+      await frage({ type: 'info', title: 'Daten und Sicherung', message: 'Nur für die Administration', detail: `${grund}\n\nDie Daten liegen in: ${dbOrdner()}`, buttons: ['Schliessen'] });
+      return undefined;
+    }
+    if (datenFenster) return datenFenster.fenster.focus();
+    if (schluss || amBeenden) return undefined;
+    const f = new BrowserWindow({
+      width: 660, height: 800, minWidth: 560, minHeight: 560, title: 'Daten und Sicherung', icon: symbol, backgroundColor: '#ffffff',
+      webPreferences: { preload: join(hier, 'daten-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    });
+    f.removeMenu();
+    datenFenster = { fenster: f, url: '' };
+    // Solange eine Arbeit aus diesem Fenster läuft, bleibt es offen (ausser das Programm wird beendet)
+    f.on('close', (e) => { if ((inWartung || datenLauf) && !amBeenden && !schluss) e.preventDefault(); });
+    f.on('closed', () => { datenFenster = null; gewaehlt = null; });
+    f.webContents.on('will-navigate', (e) => e.preventDefault());
+    f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    return await f.loadFile(join(hier, 'daten.html')).then(() => { if (datenFenster) datenFenster.url = f.webContents.getURL(); }, () => f.destroy());
+  } finally {
+    datenOeffnet = false;
+  }
 }
 
 /** Aufrufe aus dem Fenster «Daten und Sicherung». Antwort immer { ok, meldung, … }. Immer nur ein Aufruf gleichzeitig. */
@@ -1055,32 +1114,45 @@ function datenRuf(name, tun) {
     if (inhalt && !datenFenster.url && /^file:.*\/daten\.html$/.test(inhalt.getURL())) datenFenster.url = inhalt.getURL();
     if (!inhalt || !datenFenster.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== datenFenster.url) throw new Error('Nicht erlaubt');
     if (!istServer() || !bereit || schluss) return { ok: false, meldung: 'Das geht im Moment nicht.' };
-    if (name === 'stand') return tun();
+    // Jeder Aufruf prüft die Anmeldung als Administration hier im Hauptprogramm (nicht nur das Öffnen des Fensters)
+    const abgelehnt = (grund) => {
+      if (!fenster) fensterZeigen().catch(() => {}); // Hauptfenster zu: zeigen, dort meldet man sich an
+      return { ok: false, gesperrt: true, meldung: grund };
+    };
+    if (name === 'stand') {
+      const grund = await adminFehlt(name);
+      return grund ? abgelehnt(grund) : tun();
+    }
     if (datenLauf) return { ok: false, meldung: 'Es läuft schon eine Arbeit. Bitte warten.' };
     letzterStand = '';
     const lauf = (async () => {
       try {
-        return await tun(...werte);
+        const grund = await adminFehlt(name);
+        if (grund) return abgelehnt(grund);
+        // Der Stand kommt mit der Antwort: Das Fenster muss danach nicht nochmals fragen
+        return { ...await tun(...werte), stand: standJetzt() };
       } catch (x) {
+        if (x instanceof Gesperrt) return abgelehnt(x.message);
         if (x instanceof Abbruch) return { ok: false, meldung: 'Abgebrochen: Das Programm wird beendet.' };
-        if (x instanceof Hinweis) return { ok: false, meldung: x.message };
-        protokoll(x.stack ?? x.message);
-        return { ok: false, meldung: fehlerText(x) };
+        if (!(x instanceof Hinweis)) protokoll(x.stack ?? x.message);
+        return { ok: false, meldung: x instanceof Hinweis ? x.message : fehlerText(x), stand: standJetzt() };
       }
     })();
     datenLauf = lauf.finally(() => { datenLauf = null; });
     return lauf;
   });
 }
-datenRuf('stand', () => ({
+const standJetzt = () => ({
   ok: true, datenOrdner: datenOrdner(), sicherungOrdner: einstellung.sicherungOrdner ?? '', passwortGesetzt: !!geheim?.sicherungPasswort, passwortSeit: einstellung.passwortSeit ?? null,
   passwortMin: PASSWORT_MIN, letzte: einstellung.letzteSicherung ?? null, kopie: einstellung.vorEinspielen ? { ordner: einstellung.vorEinspielen.ordner, am: einstellung.vorEinspielen.am } : null,
-}));
+});
+datenRuf('stand', standJetzt);
 datenRuf('speicherort', speicherortAendern);
 datenRuf('ziel', async () => {
   const vorgabe = einstellung.sicherungOrdner && await ordnerDa(einstellung.sicherungOrdner) ? { defaultPath: einstellung.sicherungOrdner } : {};
   const { canceled, filePaths } = await dialog.showOpenDialog(datenFenster.fenster, { title: 'Ordner für die Sicherungen wählen', buttonLabel: 'Diesen Ordner wählen', ...vorgabe, properties: ['openDirectory', 'dontAddToRecent'] });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
+  await nochAdmin();
   const p = pfadPruefen(echt(filePaths[0]), { art: 'sicherung', quelle: echt(dbOrdner()), verboten: kopienVerboten() });
   if (!p.ok) throw new Hinweis(p.grund);
   if (!schreibbar(p.pfad)) throw new Hinweis('In diesem Ordner darf das Programm nicht schreiben. Bitte einen anderen Ordner wählen.');
@@ -1105,6 +1177,7 @@ datenRuf('waehlen', async () => {
     title: 'Sicherung auswählen', buttonLabel: 'Auswählen', ...vorgabe, filters: [{ name: 'Sicherung von Rapport CRM', extensions: ['rcs'] }], properties: ['openFile', 'dontAddToRecent'],
   });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
+  await nochAdmin('waehlen');
   const k = await sicherungKopf(filePaths[0]); // ohne Passwort lesbar, noch ungeprüft: nur als Text zeigen
   gewaehlt = filePaths[0];
   return {
@@ -1121,6 +1194,7 @@ datenRuf('kopieLoeschen', async () => {
     detail: `${k.ordner}\n\nDas lässt sich nicht rückgängig machen.`, buttons: ['Kopie löschen', 'Abbrechen'], defaultId: 1, cancelId: 1,
   });
   if (response !== 0) return { ok: true, meldung: '' };
+  await nochAdmin();
   await vorletzteWeg();
   await kopieEntfernen(k);
   const [naechste, ...rest] = einstellung.vorEinspielen?.aeltere ?? []; // was sich eben nicht löschen liess, bleibt sichtbar
@@ -1432,7 +1506,7 @@ async function beenden() {
 function menue() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Datei', submenu: [
-      ...(istServer() ? [{ label: 'Daten und Sicherung …', id: 'daten', enabled: bereit, click: () => { datenZeigen(); } }, { type: 'separator' }] : []),
+      ...(istServer() ? [{ label: 'Daten und Sicherung …', id: 'daten', enabled: bereit, click: () => { datenZeigen().catch((e) => protokoll(e.stack ?? e.message)); } }, { type: 'separator' }] : []),
       { label: 'Verbindung ändern …', enabled: !!einstellung.art, click: async () => {
         const { response } = await frage({
           type: 'question', title: 'Verbindung ändern', message: 'Neu wählen, ob dieser PC der Server ist oder sich mit einem Server verbindet?',

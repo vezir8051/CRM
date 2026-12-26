@@ -53,12 +53,14 @@ Am Server-PC gibt es im Menü «Datei › Daten und Sicherung»:
   Sicherungs-Passwort (AES-256-GCM in Blöcken, Schlüssel aus dem Passwort mit scrypt). Der Server hält dafür kurz an,
   weil der ganze Datenbank-Ordner in Ruhe gelesen wird. In der Datei stecken auch die Schlüssel zur Datenbank. Die
   fertige Datei wird zur Kontrolle ganz zurückgelesen. Das Passwort gehört auf Papier: Ohne es lässt sich nichts
-  einspielen. Datum, Version und Name des Servers stehen unverschlüsselt am Anfang der Datei.
+  einspielen. Unverschlüsselt am Anfang der Datei stehen: Datum, Version, Name und Kennung des Servers, Angaben zur
+  Version der Datenbank und die Grösse.
 - **Sicherung einspielen:** Die Datei wird zuerst in einen neuen Ordner ausgepackt und geprüft. Erst dann hält der
   Server an und tauscht die Ordner. Die Daten von vorher bleiben als Kopie liegen (`datenbank.vor-einspielen-<Datum>`,
   immer nur die vom letzten Einspielen, im Fenster löschbar; das Programm setzt sie nicht selbst wieder ein). Startet
   die Datenbank aus der Sicherung nicht, kommt der Stand von vorher zurück. Auf einem neuen PC: Programm installieren,
-  als Server einrichten, Sicherung einspielen. Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
+  als Server einrichten, Sicherung einspielen. Ersetzt der neue PC den alten Server, in der Rückfrage das Häkchen
+  setzen: Dann finden ihn die anderen PCs wieder (sie fragen vor dem Wechsel nach). Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
   ganzen Inhalt der Datenbank.
 
 ```

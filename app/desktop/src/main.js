@@ -15,7 +15,7 @@ import pg from 'pg';
 import { baum, kaltBereit, kontrolle, kopieren, mitGeduld, pgVersion, summe } from './kalt.js';
 import { SUCH_PORT, antworter, suchen } from './netz.js';
 import { PASSWORT_MIN, einspielen as sicherungAuspacken, kopf as sicherungKopf, passwortStimmt, pruefen as sicherungPruefen, sichern } from './sicherung.js';
-import { benutzerSid, cloudWurzeln, freierPlatz, laufwerkFragen, laufwerkUrteil, nurFuerMich, pfadPruefen, schreibbar, zugriffGeben } from './ziel.js';
+import { benutzerSid, cloudWurzeln, freierPlatz, istInnerhalb, laufwerkFragen, laufwerkUrteil, nurFuerMich, pfadPruefen, schreibbar, zugriffGeben } from './ziel.js';
 
 const hier = dirname(fileURLToPath(import.meta.url));
 const daten = app.getPath('userData'); // Windows: %APPDATA%\Rapport CRM
@@ -314,7 +314,7 @@ async function alsServer() {
   weiter();
   wartungNachholen(); // vor dem Lesen der Schlüssel: ein unterbrochenes Einspielen setzt sie neu
   // Rest eines abgebrochenen Auspackens (unverschlüsselte Daten aus einer Sicherung): weg damit
-  if (!existsSync(wartungDatei) && existsSync(datenOrdner())) rmSync(`${dbOrdner()}.einspielen`, weg);
+  if (!existsSync(wartungDatei) && existsSync(datenOrdner())) await rm(`${dbOrdner()}.einspielen`, weg).catch((e) => protokoll(`Rest vom Einspielen: ${e.message}`));
   geheim = geheimnisse();
   status('Datenbank startet …');
   const db = await datenbankStarten(geheim);
@@ -484,10 +484,28 @@ function fehlerText(e) {
 /** Wurde das Einspielen mittendrin unterbrochen (Absturz, Strom weg)? Dann jetzt fertig machen oder zurückstellen,
  *  damit Datenbank-Ordner und Schlüssel-Datei immer zusammenpassen. Antwort: 'zurueck', 'fertig' oder ''. */
 function wartungNachholen() {
+  let text;
+  try { text = geduldig(() => readFileSync(wartungDatei, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
   let n;
-  try { n = JSON.parse(readFileSync(wartungDatei, 'utf8')); } catch { return ''; }
+  try { n = JSON.parse(text); } catch { protokoll('wartung.json ist nicht lesbar: nichts verändert.'); return ''; }
   if (!existsSync(dirname(n.ordner))) return ''; // der Datenträger fehlt gerade: später
   const neuerSchluessel = `${schluesselDatei}.neu`;
+  const notizWeg = () => geduldig(() => rmSync(wartungDatei, { force: true })); // erst am Schluss: Bis dahin wiederholt der nächste Start genau diesen Schritt
+  if (n.art === 'zurueck') {
+    // Die Datenbank aus der Sicherung startete nicht: bisherigen Ordner und bisherige Schlüssel wieder einsetzen
+    if (existsSync(n.alt)) {
+      if (existsSync(n.ordner)) geduldig(() => renameSync(n.ordner, n.misslungen), 60);
+      geduldig(() => renameSync(n.alt, n.ordner), 60);
+    }
+    if (existsSync(n.schlAlt)) festSchreiben(schluesselDatei, readFileSync(n.schlAlt));
+    if (n.id) einstellung.id = n.id;
+    if (n.kopie) einstellung.vorEinspielen = n.kopie; else delete einstellung.vorEinspielen;
+    speichern();
+    notizWeg();
+    protokoll('Einspielen: zurück zum bisherigen Stand.');
+    try { rmSync(n.schlAlt, { force: true }); rmSync(n.misslungen, weg); } catch (e) { protokoll(e.message); }
+    return 'zurueck';
+  }
   const ordnerDa = existsSync(join(n.ordner, 'PG_VERSION'));
   const altDa = existsSync(n.alt);
   let ergebnis;
@@ -496,7 +514,8 @@ function wartungNachholen() {
     if (existsSync(neuerSchluessel)) geduldig(() => renameSync(neuerSchluessel, schluesselDatei));
     if (n.id) einstellung.id = n.id;
     const bisher = einstellung.vorEinspielen;
-    einstellung.vorEinspielen = { ordner: n.alt, schluessel: n.schlAlt, am: n.am, ...(bisher && bisher.ordner !== n.alt ? { davor: { ordner: bisher.ordner, schluessel: bisher.schluessel } } : {}) };
+    const aeltere = bisher?.ordner === n.alt ? (bisher.aeltere ?? []) : kopienListe(bisher);
+    einstellung.vorEinspielen = { ordner: n.alt, schluessel: n.schlAlt, am: n.am, ...(aeltere.length ? { aeltere } : {}) };
     speichern();
     ergebnis = 'fertig';
   } else if (!ordnerDa && altDa && existsSync(n.ordner)) {
@@ -504,14 +523,13 @@ function wartungNachholen() {
     return ''; // am Platz der Datenbank liegt etwas Unbekanntes: nichts anfassen
   } else {
     // Der Ordner aus der Sicherung wurde nicht eingesetzt: zurück zum bisherigen Stand
-    if (!ordnerDa && altDa) geduldig(() => renameSync(n.alt, n.ordner));
-    rmSync(neuerSchluessel, { force: true });
-    rmSync(n.schlAlt, { force: true });
+    if (!ordnerDa && altDa) geduldig(() => renameSync(n.alt, n.ordner), 60);
+    geduldig(() => rmSync(neuerSchluessel, { force: true }));
     ergebnis = 'zurueck';
   }
-  rmSync(wartungDatei, { force: true }); // erst hier: Bis dahin wiederholt der nächste Start genau diesen Schritt
+  notizWeg();
   protokoll(`Unterbrochenes Einspielen: ${ergebnis === 'fertig' ? 'fertig gemacht' : 'zurück zum bisherigen Stand'}.`);
-  try { rmSync(n.neu, weg); } catch (e) { protokoll(e.message); } // ein Rest davon stört nicht
+  try { if (ergebnis === 'zurueck') rmSync(n.schlAlt, { force: true }); rmSync(n.neu, weg); } catch (e) { protokoll(e.message); } // Reste davon stören nicht
   return ergebnis;
 }
 
@@ -530,26 +548,36 @@ async function alterOrdnerWeg() {
   return '';
 }
 
+/** Kopien von früheren Einspielen als Liste: zuerst die vom letzten Mal, dann ältere, die sich noch nicht löschen liessen */
+const kopienListe = (k) => (k ? [{ ordner: k.ordner, schluessel: k.schluessel }, ...(k.aeltere ?? [])] : []);
+/** In einer solchen Kopie dürfen weder die Daten noch die Sicherungen liegen: «Kopie löschen» würde sie mitlöschen */
+const kopienVerboten = () => kopienListe(einstellung.vorEinspielen).filter((k) => k.ordner)
+  .map((k) => ({ pfad: echt(k.ordner), text: 'In der Kopie der Daten von vor dem Einspielen geht das nicht. Bitte einen anderen Ordner wählen.' }));
+
 /** Eine Kopie von vor einem Einspielen entfernen: den Ordner und die Schlüssel dazu. Wirft, wenn etwas liegen bleibt. */
 async function kopieEntfernen(k) {
-  if (KOPIE.test(k?.ordner ?? '') && echt(k.ordner) !== echt(dbOrdner())) {
+  if (KOPIE.test(k?.ordner ?? '')) {
+    // Nie löschen, was die laufende Datenbank oder die Sicherungen enthält
+    if ([dbOrdner(), einstellung.sicherungOrdner].filter(Boolean).some((o) => istInnerhalb(echt(o), echt(k.ordner)))) {
+      throw new Hinweis(`In diesem Ordner liegen die laufende Datenbank oder die Sicherungen. Er wird nicht gelöscht: ${k.ordner}`);
+    }
     await rm(k.ordner, weg);
     if (existsSync(k.ordner)) throw new Error(`Der Ordner liess sich nicht löschen: ${k.ordner}`);
   }
   if (KOPIE.test(k?.schluessel ?? '')) rmSync(k.schluessel, { force: true });
 }
 
-/** Es bleibt immer nur die Kopie vom letzten Einspielen: die davor entfernen (auch nachträglich, nach einem Abbruch) */
+/** Es bleibt immer nur die Kopie vom letzten Einspielen: ältere entfernen (auch nachträglich, nach einem Abbruch).
+ *  Was sich nicht löschen lässt, bleibt vermerkt: Der nächste Start versucht es wieder. */
 async function vorletzteWeg() {
-  const davor = einstellung.vorEinspielen?.davor;
-  if (!davor) return;
-  try {
-    await kopieEntfernen(davor);
-    delete einstellung.vorEinspielen.davor;
-    speichern();
-  } catch (e) {
-    protokoll(`Ältere Kopie: ${e.message}`); // bleibt vermerkt: Der nächste Start versucht es wieder
+  const k = einstellung.vorEinspielen;
+  if (!k?.aeltere?.length) return;
+  const bleibt = [];
+  for (const a of k.aeltere) {
+    try { await kopieEntfernen(a); } catch (e) { protokoll(`Ältere Kopie: ${e.message}`); bleibt.push(a); }
   }
+  if (bleibt.length) k.aeltere = bleibt; else delete k.aeltere;
+  speichern();
 }
 
 /** Sicherung erstellen: anhalten, alles in eine verschlüsselte Datei packen, wieder starten, Datei zur Kontrolle lesen */
@@ -560,7 +588,7 @@ async function sicherungErstellen() {
   if (wartungLauf) throw new Hinweis('Es läuft schon eine Arbeit. Bitte warten.');
   fortschritt('Der Ordner für die Sicherungen wird geprüft …');
   if (!await ordnerDa(ordner) || !schreibbar(ordner)) throw new Hinweis(`Der Ordner für die Sicherungen ist nicht erreichbar oder schreibgeschützt: ${ordner}. Ist der Datenträger angeschlossen?`);
-  const p = pfadPruefen(echt(ordner), { art: 'sicherung', quelle: echt(dbOrdner()) });
+  const p = pfadPruefen(echt(ordner), { art: 'sicherung', quelle: echt(dbOrdner()), verboten: kopienVerboten() });
   if (!p.ok) throw new Hinweis(p.grund);
   const frei = freierPlatz(ordner);
   const bytes = datenGroesse();
@@ -591,7 +619,7 @@ async function sicherungErstellen() {
         meta: { erstellt: new Date().toISOString(), version: app.getVersion(), server: hostname().slice(0, 60), kennung: einstellung.id, plattform: `${process.platform}-${process.arch}`, pg: pgVersion(dbOrdner()), katalog: k.katalogVersion, system: k.systemId },
         fortschritt: ({ phase, bytes: b, gesamt }) => fortschritt(`${phase === 'packen' ? 'Die Daten werden gepackt und verschlüsselt' : 'Die Sicherung wird zur Kontrolle gelesen'} … ${prozent(b, gesamt)}`),
         // Sobald alles gelesen ist, läuft der Server wieder. Die Kontrolle der Datei braucht ihn nicht.
-        gepackt: starten,
+        gepackt: () => starten().catch(() => {}), // ein Fehler beim Wiederstart ist dort schon gemeldet: Die fertige Sicherung bleibt
       });
     } finally {
       await starten();
@@ -620,7 +648,11 @@ const NICHT_ERLAUBT_PG = ['recovery.signal', 'standby.signal', 'backup_label', '
 function ordnerHaerten(neu) {
   for (const d of readdirSync(neu)) {
     if (NICHT_ERLAUBT_PG.includes(d.toLowerCase())) return `Datei «${d}» gehört nicht in eine Sicherung von Rapport CRM`;
-    if (!/^(PG_VERSION|base|global|pg_[a-z_]+|postgresql\.(auto\.)?conf|pg_(hba|ident)\.conf|postmaster\.opts)$/.test(d)) return `unbekannter Eintrag «${d.slice(0, 40)}»`;
+    // Was nicht zu einer Datenbank gehört (zum Beispiel eine Kopie, die jemand im Ordner abgelegt hat), wird nicht übernommen
+    if (!/^(PG_VERSION|base|global|pg_[a-z_]+|postgresql\.(auto\.)?conf|pg_(hba|ident)\.conf|postmaster\.opts)$/.test(d)) {
+      rmSync(join(neu, d), weg);
+      protokoll(`Einspielen: «${d.slice(0, 60)}» gehört nicht zur Datenbank und wurde nicht übernommen.`);
+    }
   }
   for (const d of EINSTELLUNGEN_PG) {
     rmSync(join(neu, d), { force: true });
@@ -657,9 +689,9 @@ async function tauschen(neu, g, kennung) {
     await mitGeduld(() => renameSync(neuerSchluessel, schluesselDatei));
     geheim = neuGeheim;
     if (kennung) einstellung.id = kennung;
-    einstellung.vorEinspielen = { ordner: alt, schluessel: schlAlt, am, ...(vorher.kopie ? { davor: { ordner: vorher.kopie.ordner, schluessel: vorher.kopie.schluessel } } : {}) };
+    einstellung.vorEinspielen = { ordner: alt, schluessel: schlAlt, am, ...(vorher.kopie ? { aeltere: kopienListe(vorher.kopie) } : {}) };
     speichern();
-    rmSync(wartungDatei, { force: true });
+    geduldig(() => rmSync(wartungDatei, { force: true }));
   } catch (e) {
     // Mit derselben Regel wie beim nächsten Start: fertig machen, was schon getauscht ist, sonst zurückstellen
     let stand = '';
@@ -670,9 +702,11 @@ async function tauschen(neu, g, kennung) {
       throw e;
     }
     geheim = geheimnisse();
-    await wiederStarten(true);
-    if (stand === 'fertig') { await vorletzteWeg(); return; } // der Tausch war schon vollständig: Die Sicherung ist eingespielt
-    throw e;
+    if (stand !== 'fertig') {
+      await wiederStarten(true);
+      throw e;
+    }
+    // Der Tausch war schon vollständig: weiter wie sonst, mit Probestart und Rückweg
   }
   try {
     fortschritt('Der Server startet mit den Daten aus der Sicherung …');
@@ -684,19 +718,14 @@ async function tauschen(neu, g, kennung) {
     const misslungen = `${ordner}.misslungen-${zeit}`;
     try {
       await diensteStoppen(false);
-      await mitGeduld(() => renameSync(ordner, misslungen));
-      await mitGeduld(() => renameSync(alt, ordner));
-      festSchreiben(schluesselDatei, readFileSync(schlAlt));
-      rmSync(schlAlt, { force: true });
-      geheim = vorher.geheim;
-      einstellung.id = vorher.id;
-      if (vorher.kopie) einstellung.vorEinspielen = vorher.kopie; else delete einstellung.vorEinspielen;
-      speichern();
+      // Auch dieser Schritt mit Notiz: Fällt jetzt der Strom aus, stellt der nächste Start den bisherigen Stand wieder her
+      festSchreiben(wartungDatei, JSON.stringify({ art: 'zurueck', ordner, alt, schlAlt, misslungen, id: vorher.id, kopie: vorher.kopie ?? null }));
+      if (wartungNachholen() !== 'zurueck' || existsSync(wartungDatei)) throw new Error('Der bisherige Stand liess sich nicht wieder einsetzen.');
+      geheim = geheimnisse();
     } catch (x) {
-      serverAusgefallen(x, `Die Datenbank aus der Sicherung liess sich nicht starten, und der bisherige Stand liess sich nicht wieder einsetzen.\nDie bisherigen Daten liegen in: ${existsSync(alt) ? alt : ordner}\nDie Schlüssel dazu: ${schlAlt}`);
+      serverAusgefallen(x, `Die Datenbank aus der Sicherung liess sich nicht starten, und der bisherige Stand liess sich nicht gleich wieder einsetzen. Beim nächsten Start versucht das Programm es nochmals.\nDie bisherigen Daten liegen in: ${existsSync(alt) ? alt : ordner}`);
       throw x;
     }
-    await rm(misslungen, weg).catch((x) => protokoll(x.message));
     await wiederStarten();
     throw new Hinweis(`Die Datenbank aus der Sicherung liess sich nicht starten. Die bisherigen Daten laufen wieder. Einzelheiten stehen im Protokoll: ${protokollDatei}`);
   }
@@ -758,6 +787,12 @@ async function sicherungEinspielen(passwort) {
 /** Die Datenbank an einen anderen Ort auf diesem PC verschieben */
 async function speicherortAendern() {
   if (wartungLauf) throw new Hinweis('Es läuft schon eine Arbeit. Bitte warten.');
+  // Liegt vom letzten Umzug noch ein alter Ordner da, zuerst diesen entfernen: Sonst ginge der Vermerk dazu verloren
+  if (einstellung.alterOrdner) {
+    fortschritt('Der alte Ordner vom letzten Umzug wird entfernt …');
+    const rest = await alterOrdnerWeg();
+    if (rest) throw new Hinweis(`Der alte Ordner vom letzten Umzug liess sich noch nicht löschen: ${rest}. Bitte Rapport CRM neu starten oder den Ordner von Hand löschen. Danach nochmals versuchen.`);
+  }
   const { canceled, filePaths } = await dialog.showOpenDialog(datenFenster.fenster, { title: 'Ordner für die Daten wählen', buttonLabel: 'Diesen Ordner wählen', properties: ['openDirectory', 'dontAddToRecent'] });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
   // Immer mit dem echten Pfad prüfen: Ein Laufwerksbuchstabe kann ein Netzlaufwerk sein, ein Ordner eine Verknüpfung in die Cloud
@@ -771,6 +806,7 @@ async function speicherortAendern() {
     verboten: [
       { pfad: echt(dirname(process.execPath)), text: 'Im Ordner des Programms dürfen die Daten nicht liegen: Ein Update würde sie löschen.' },
       ...(windows ? ['SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'TEMP'].filter((n) => process.env[n]).map((n) => ({ pfad: echt(process.env[n]), text: nichtFuerDaten })) : []),
+      ...kopienVerboten(),
     ],
   };
   const p = pfadPruefen(gewuenscht, regeln);
@@ -917,7 +953,7 @@ datenRuf('ziel', async () => {
   const vorgabe = einstellung.sicherungOrdner && await ordnerDa(einstellung.sicherungOrdner) ? { defaultPath: einstellung.sicherungOrdner } : {};
   const { canceled, filePaths } = await dialog.showOpenDialog(datenFenster.fenster, { title: 'Ordner für die Sicherungen wählen', buttonLabel: 'Diesen Ordner wählen', ...vorgabe, properties: ['openDirectory', 'dontAddToRecent'] });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
-  const p = pfadPruefen(echt(filePaths[0]), { art: 'sicherung', quelle: echt(dbOrdner()) });
+  const p = pfadPruefen(echt(filePaths[0]), { art: 'sicherung', quelle: echt(dbOrdner()), verboten: kopienVerboten() });
   if (!p.ok) throw new Hinweis(p.grund);
   if (!schreibbar(p.pfad)) throw new Hinweis('In diesem Ordner darf das Programm nicht schreiben. Bitte einen anderen Ordner wählen.');
   einstellung.sicherungOrdner = p.pfad;
@@ -959,7 +995,8 @@ datenRuf('kopieLoeschen', async () => {
   if (response !== 0) return { ok: true, meldung: '' };
   await vorletzteWeg();
   await kopieEntfernen(k);
-  if (einstellung.vorEinspielen?.davor) einstellung.vorEinspielen = { ...einstellung.vorEinspielen.davor, am: null }; else delete einstellung.vorEinspielen;
+  const [naechste, ...rest] = einstellung.vorEinspielen?.aeltere ?? []; // was sich eben nicht löschen liess, bleibt sichtbar
+  if (naechste) einstellung.vorEinspielen = { ...naechste, am: null, ...(rest.length ? { aeltere: rest } : {}) }; else delete einstellung.vorEinspielen;
   speichern();
   return { ok: true, meldung: 'Die Kopie ist gelöscht.' };
 });
@@ -1133,6 +1170,7 @@ function neuEinrichten() {
 async function aufraeumen() {
   schluss = true;
   await startLauf?.catch(() => {}); // einen laufenden Start abwarten (Datenbank einrichten, Testdaten): nie mittendrin verlassen
+  if (wartungLauf) { try { tray?.setToolTip('Rapport CRM beendet sich: Eine Arbeit wird noch fertig gemacht …'); } catch { /* ohne Symbol */ } }
   await wartungLauf; // ebenso eine laufende Sicherung, ein Einspielen oder einen Umzug
   suchStopp?.();
   weiterleiter?.close();
@@ -1146,16 +1184,20 @@ async function aufraeumen() {
 async function ohneDatenStarten(schluesselWeg) {
   const { response } = await frage({
     type: 'warning', title: 'Rapport CRM', message: 'Wirklich ohne die bisherigen Daten starten?',
-    detail: 'Das Programm legt eine leere Datenbank mit Testdaten an und arbeitet danach nur noch damit, auch wenn das Laufwerk später wieder da ist.\n\nDie bisherigen Daten werden nicht gelöscht. Ins Programm zurück kommen sie aber nur über eine Sicherung (Datei › Daten und Sicherung › Sicherung einspielen).',
+    detail: 'Das Programm legt eine leere Datenbank mit Testdaten an und arbeitet danach nur noch damit, auch wenn die bisherigen Daten später wieder erreichbar sind.\n\nDie bisherigen Daten werden nicht gelöscht. Ins Programm zurück kommen sie aber nur über eine Sicherung (Datei › Daten und Sicherung › Sicherung einspielen).',
     buttons: ['Ohne diese Daten starten', 'Abbrechen'], defaultId: 1, cancelId: 1,
   });
   if (response !== 0) return false;
-  const zeit = stempel();
+  let zeit = stempel();
+  for (let i = 2; existsSync(`${join(daten, 'datenbank')}.alt-${zeit}`) || existsSync(`${schluesselDatei}.alt-${zeit}`); i++) zeit = `${stempel()}-${i}`;
   protokoll(`Ohne die bisherigen Daten gestartet. Bisheriger Ordner der Datenbank: ${dbOrdner()}`);
   await pgCtl(['stop', '-m', 'fast', '-w']).catch(() => {}); // falls sie nach einem gescheiterten Start doch noch läuft
   for (const feld of ['datenOrdner', 'datenbankDa', 'alterOrdner', 'letzteSicherung']) delete einstellung[feld];
   // Was im Standard-Ordner liegt, bleibt unter anderem Namen erhalten
-  if (existsSync(dbOrdner())) geduldig(() => renameSync(dbOrdner(), `${dbOrdner()}.alt-${zeit}`));
+  if (existsSync(dbOrdner())) {
+    geduldig(() => renameSync(dbOrdner(), `${dbOrdner()}.alt-${zeit}`));
+    protokoll(`Der bisherige Ordner im Standard-Ordner heisst jetzt: ${dbOrdner()}.alt-${zeit}`);
+  }
   if (schluesselWeg && existsSync(schluesselDatei)) geduldig(() => renameSync(schluesselDatei, `${schluesselDatei}.alt-${zeit}`));
   rmSync(wartungDatei, { force: true });
   rmSync(`${schluesselDatei}.neu`, { force: true });
@@ -1181,7 +1223,11 @@ function fehlerEnde(e) {
         if (response === 0 || await ohneDatenStarten(e.schluessel)) { neuStart = true; break; }
       }
       app.quit();
-    })().catch((x) => { protokoll(x.stack ?? x.message); app.quit(); });
+    })().catch((x) => {
+      protokoll(x.stack ?? x.message);
+      dialog.showErrorBox('Rapport CRM', `Das hat nicht geklappt: Die bisherigen Dateien liessen sich nicht umbenennen. Vielleicht hat ein anderes Programm sie geöffnet. Bitte den PC neu starten und Rapport CRM nochmals starten.\n\nProtokoll: ${protokollDatei}`);
+      app.quit();
+    });
     return;
   }
   // Server lässt sich nicht starten: Weg zurück zur Auswahl anbieten, sonst käme bei jedem Start derselbe Fehler.
@@ -1192,7 +1238,9 @@ function fehlerEnde(e) {
       for (;;) {
         const { response } = await frage({
           type: 'error', title: 'Rapport CRM', message: 'Rapport CRM konnte nicht als Server starten',
-          detail: `${e.message}\n\n${ohne ? 'Die Datenbank lässt sich nicht starten. «Ohne diese Daten starten» legt eine leere Datenbank mit Testdaten an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.\n\n' : ''}Protokoll: ${protokollDatei}`,
+          detail: ohne
+            ? `Die Datenbank lässt sich nicht starten. «Ohne diese Daten starten» legt eine leere Datenbank mit Testdaten an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.\n\nMeldung: ${e.message}\nProtokoll: ${protokollDatei}`
+            : `${e.message}\n\nProtokoll: ${protokollDatei}`,
           buttons: ['Verbindung ändern', ...(ohne ? ['Ohne diese Daten starten'] : []), 'Beenden'], defaultId: ohne ? 2 : 1, cancelId: ohne ? 2 : 1,
         });
         if (response === 0) return neuEinrichten();
@@ -1203,7 +1251,11 @@ function fehlerEnde(e) {
         break;
       }
       return app.quit();
-    })().catch((x) => { protokoll(x.stack ?? x.message); app.quit(); });
+    })().catch((x) => {
+      protokoll(x.stack ?? x.message);
+      dialog.showErrorBox('Rapport CRM', `Das hat nicht geklappt: Die bisherigen Dateien liessen sich nicht umbenennen. Vielleicht hat ein anderes Programm sie geöffnet. Bitte den PC neu starten und Rapport CRM nochmals starten.\n\nProtokoll: ${protokollDatei}`);
+      app.quit();
+    });
     return;
   }
   dialog.showErrorBox('Rapport CRM konnte nicht starten', `${e.message}\n\nProtokoll: ${protokollDatei}`);
@@ -1377,11 +1429,14 @@ async function start() {
     // leeren Datenbank: nicht überschreiben, sondern melden.
     if (e.code !== 'ENOENT') {
       protokoll(`Einstellungen: ${e.message}`);
-      dialog.showErrorBox('Rapport CRM', `Die Einstellungen lassen sich nicht lesen. Bitte Rapport CRM nochmals starten.\n\n${einstellungDatei}\n${e.message}`);
+      dialog.showErrorBox('Rapport CRM', e instanceof SyntaxError || e.code === 'EACCES'
+        ? `Die Datei mit den Einstellungen ist beschädigt oder gesperrt. Bitte die Datei nicht löschen: Darin steht, wo die Daten liegen. Bitte den Betreuer des Programms beiziehen.\n\n${einstellungDatei}\nProtokoll: ${protokollDatei}`
+        : `Die Einstellungen lassen sich gerade nicht lesen. Bitte Rapport CRM nochmals starten.\n\n${einstellungDatei}`);
       app.quit();
       return;
     }
-    einstellung = {};
+    // Keine Einstellungen, aber Schlüssel zu einer Datenbank: Dieser PC war schon Server. Dann nie still neu anlegen.
+    einstellung = existsSync(schluesselDatei) ? { datenbankDa: true } : {};
   }
   einstellung.id ??= randomUUID(); // Kennung dieses PCs als Server: so finden ihn die anderen wieder
   menue();
@@ -1432,7 +1487,14 @@ app.setAppUserModelId('ch.rapport-crm.desktop');
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => { fensterZeigen(); });
+  app.on('second-instance', () => {
+    // Das Programm beendet sich und macht noch eine Arbeit fertig: sagen, warum kein Fenster kommt
+    if (schluss && wartungLauf) {
+      dialog.showMessageBox({ type: 'info', title: 'Rapport CRM', message: 'Rapport CRM beendet sich gerade', detail: 'Eine Arbeit (zum Beispiel die Sicherung) wird noch fertig gemacht. Bitte in einem Moment nochmals starten.', buttons: ['Verstanden'] }).catch(() => {});
+      return;
+    }
+    fensterZeigen();
+  });
   app.on('window-all-closed', () => { /* das Beenden steuern die Fenster selbst (Server läuft weiter) */ });
   // Aufräumen erst in will-quit: Bricht jemand das Schliessen ab («Bleiben» bei ungespeicherten Änderungen),
   // laufen Datenbank und Server weiter.

@@ -34,7 +34,7 @@ const pruef = (name, gut, info = '') => {
   if (gut) ok++; else fehler.push(`${name} ${info}`);
   console.log(`${gut ? 'PASS' : 'FAIL'} ${name} ${info}`);
 };
-const ende = (datei, zeilen) => { try { return fs.readFileSync(path.join(serverOrdner, datei), 'utf8').trim().split('\n').slice(-zeilen).map((z) => z.slice(0, 200)).join('\n'); } catch { return '(keine Datei)'; } };
+const ende = (datei, zeilen, ordner = serverOrdner) => { try { return fs.readFileSync(path.join(ordner, datei), 'utf8').trim().split('\n').slice(-zeilen).map((z) => z.slice(0, 200)).join('\n'); } catch { return '(keine Datei)'; } };
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const APP = /^http:\/\/127\.0\.0\.1:\d+\//;
 const ps = (befehl) => `${spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', befehl], { encoding: 'utf8', timeout: 60000 }).stdout ?? ''}`.trim().replace(/\s+/g, ' ');
@@ -43,7 +43,7 @@ const firewallRegeln = () => ps(`(Get-NetFirewallApplicationFilter -Program '${p
 
 const startOptionen = (ordner) => [...optionen, `--user-data-dir=${ordner}`];
 /** Programm mit eigenem Datenordner starten */
-async function starten(ordner) {
+async function starten(ordner, firewall = 0) {
   fs.mkdirSync(ordner, { recursive: true });
   const e = await _electron.launch({ executablePath: programm, args: startOptionen(ordner), timeout: 120000 });
   const eintrag = { e, pid: 0, ordner, zu: false };
@@ -53,9 +53,9 @@ async function starten(ordner) {
   eintrag.pid = await e.evaluate(() => process.pid);
   // Dialoge würden den Test anhalten: Aufrufe nur merken. Antwort: der letzte Knopf (Schliessen, Abbrechen, Beenden),
   // ausser bei der Firewall-Frage (steuerbar, Vorgabe «Freigeben») und bei «Server unter neuer Adresse» (verbinden).
-  await e.evaluate(({ dialog }) => {
+  await e.evaluate(({ dialog }, antwortFirewall) => {
     global.__dialoge = [];
-    global.__firewall = 0;
+    global.__firewall = antwortFirewall;
     global.__antwort = {}; // Titel der Rückfrage → Nummer des Knopfs
     global.__auswahl = []; // Antworten auf «Ordner wählen» und «Datei wählen», der Reihe nach
     dialog.showMessageBox = async (...a) => {
@@ -74,7 +74,7 @@ async function starten(ordner) {
       return pfad ? { canceled: false, filePaths: [pfad] } : { canceled: true, filePaths: [] };
     };
     dialog.showErrorBox = (titel, text) => { global.__dialoge.push({ fehler: `${titel}: ${text}` }); };
-  });
+  }, firewall);
   const echt = await e.evaluate(({ app }) => app.getPath('userData'));
   if (fs.realpathSync.native(echt) !== fs.realpathSync.native(ordner)) throw new Error(`Datenordner ist ${echt}, erwartet ${ordner}`);
   return e;
@@ -283,6 +283,8 @@ async function aufraeumen() {
   };
   const eintrag = async (w, text) => (await api(w, 'POST', '/api/aktivitaet', { art: 'Sonstiges', datum: new Date().toISOString(), kurzinfo: text, candidateId: id })).daten?.id;
   const sicherungen = () => (fs.existsSync(sicherungOrdner) ? fs.readdirSync(sicherungOrdner) : []);
+  /** Die zuletzt geschriebene Sicherung (nach Zeit: Der Name sortiert bei zwei Sicherungen in einer Minute falsch) */
+  const neueste = () => path.join(sicherungOrdner, sicherungen().filter((d) => d.endsWith('.rcs')).map((d) => [fs.statSync(path.join(sicherungOrdner, d)).mtimeMs, d]).sort((a, b) => a[0] - b[0]).pop()[1]);
   fs.mkdirSync(sicherungOrdner);
   fs.mkdirSync(umzugOrdner);
   const dw = await datenFenster(server);
@@ -329,7 +331,8 @@ async function aufraeumen() {
   // dass sich der erste Block ohne Schlüssel nicht entpacken lässt.
   const ab = roh.indexOf(0x0a, 22) + 33; // nach «Rapport CRM Sicherung», der Kopfzeile und ihrem Siegel
   const block = roh.length > ab + 20 ? roh.subarray(ab + 4, ab + 4 + roh.readUInt32BE(ab) - 16) : Buffer.alloc(0);
-  const entpackbar = block.length === 0 || [block, block.subarray(1)].some((x) => { try { require('zlib').inflateRawSync(x); return true; } catch { return false; } });
+  // Zufällige Bytes lassen sich manchmal «entpacken»: Es zählt, ob dabei der bekannte Anfang (die Schlüssel als Text) herauskommt
+  const entpackbar = block.length === 0 || [block, block.subarray(1)].some((x) => { try { return require('zlib').inflateRawSync(x).includes('pgSuper'); } catch { return false; } });
   pruef('Sicherung: Datei ist verschlüsselt (kein Klartext, erster Block ohne Schlüssel nicht entpackbar)',
     roh.length > 100000 && roh.subarray(0, 22).toString() === 'Rapport CRM Sicherung\n' && !entpackbar && !roh.includes(vorher) && !roh.includes(passwort) && !roh.includes('crm_owner') && !roh.includes('PG_VERSION'), `${Math.round(roh.length / 1e6)} MB, erster Block ${block.length} Bytes`);
   pruef('Sicherung: Server läuft danach wieder, Anmeldung bleibt', (await bis(async () => (await holen(sw, '/api/me')).status === 200, 60000)) === true);
@@ -405,6 +408,11 @@ async function aufraeumen() {
   pruef('Einspielen: bisherige Daten und ihre Schlüssel bleiben als Kopie liegen', kopien.some((d) => d.startsWith('datenbank.')) && kopien.some((d) => d.startsWith('schluessel.')), kopien.join(', '));
   if ((await holen(cw, '/api/me')).status === 401) { await cw.reload(); await cw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(cw); }
   pruef('Einspielen: Client arbeitet ohne Neustart weiter und sieht den Stand der Sicherung', await hat(cw, vorher) && !(await hat(cw, nachher)));
+  // In der Kopie dürfen weder die Daten noch die Sicherungen liegen: «Kopie löschen» würde sie sonst mitlöschen
+  const kopieOrdner = path.join(serverOrdner, kopien.find((d) => d.startsWith('datenbank.')) ?? 'fehlt');
+  m = await imFenster(server, dw, () => dw.click('#speicherort'), { auswahl: kopieOrdner });
+  const m2 = await imFenster(server, dw, () => dw.click('#ziel'), { auswahl: kopieOrdner });
+  pruef('Einspielen: Speicherort und Sicherungsordner in der Kopie werden abgelehnt', !m.gut && /Kopie der Daten/.test(m.text) && !m2.gut && /Kopie der Daten/.test(m2.text) && !fs.existsSync(path.join(kopieOrdner, 'Rapport CRM Daten')), `${m.text.slice(0, 50)} · ${m2.text.slice(0, 50)}`);
   await antwort(server, 'Kopie löschen', 0);
   m = await imFenster(server, dw, () => dw.click('#kopieLoeschen'));
   await antwort(server, 'Kopie löschen', null);
@@ -429,14 +437,14 @@ async function aufraeumen() {
     const echtesSpawn = cp.spawn;
     let offen = 1;
     cp.spawn = (datei, args, ...rest) => {
-      if (offen > 0 && /pg_ctl/.test(datei) && args[0] === 'start' && args.some((a) => String(a).startsWith(ort))) {
+      if (offen > 0 && /pg_ctl/.test(datei) && args[0] === 'start' && args.some((a) => String(a).toLowerCase().startsWith(ort.toLowerCase()))) {
         offen--;
         return echtesSpawn(process.execPath, ['-e', 'process.exit(1)'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true });
       }
       return echtesSpawn(datei, args, ...rest);
     };
     process.getBuiltinModule('node:module').syncBuiltinESMExports();
-  }, umzugOrdner);
+  }, fs.realpathSync.native(umzugOrdner));
   await antwort(server, 'Speicherort ändern', 0);
   m = await imFenster(server, dw, () => dw.click('#speicherort'), { auswahl: umzugOrdner, ms: 300000 });
   await bis(async () => fs.readdirSync(umzugOrdner).length === 0, 10000);
@@ -473,7 +481,7 @@ async function aufraeumen() {
   m = await imFenster(server, dw, () => dw.click('#sichern'), { ms: 240000 });
   pruef('Speicherort: Sicherung vom neuen Ort aus geht', m.gut && sicherungen().filter((d) => d.endsWith('.rcs')).length === 2, sicherungen().join(', '));
   await bis(async () => (await holen(sw, '/api/me')).status === 200, 60000);
-  const zweite = path.join(sicherungOrdner, sicherungen().filter((d) => d.endsWith('.rcs')).sort().pop());
+  const zweite = neueste();
   await eintrag(cw, nachher);
   await antwort(server, 'Sicherung einspielen', 0);
   await waehlen(zweite);
@@ -510,9 +518,9 @@ async function aufraeumen() {
   await dw2.waitForFunction(() => /hält kurz an|gepackt|Kontrolle/.test(document.getElementById('meldung').textContent), null, { timeout: 30000 }).catch(() => {});
   await beenden(server);
   const nachBeenden = sicherungen();
-  pruef('Beenden mitten in der Sicherung: Programm endet, Datenbank sauber gestoppt, kein halber Rest', laufend.find((x) => x.e === server)?.zu === true && await dbGestoppt() && !nachBeenden.some((d) => d.endsWith('.teil')), nachBeenden.join(', '));
+  const { kaltBereit } = await baustein('kalt.js');
+  pruef('Beenden mitten in der Sicherung: Programm endet, Datenbank sauber gestoppt, kein halber Rest', laufend.find((x) => x.e === server)?.zu === true && await dbGestoppt() && kaltBereit(dbPfad) === '' && !nachBeenden.some((d) => d.endsWith('.teil')), `${kaltBereit(dbPfad)} ${nachBeenden.join(', ')}`);
   pruef('Beenden mitten in der Sicherung: Die Sicherung wurde noch fertig geschrieben', nachBeenden.filter((d) => d.endsWith('.rcs')).length === vorBeenden + 1, `${vorBeenden} → ${nachBeenden.filter((d) => d.endsWith('.rcs')).length}`);
-  pruef('Server: Datenbank beim Beenden gestoppt', await dbGestoppt());
   const ohne = await holen(cw, '/api/me');
   pruef('Client: Server weg gibt eine klare Meldung (502)', ohne.status === 502 && /nicht erreichbar/.test(ohne.daten?.title ?? ''), `Status ${ohne.status} ${ohne.fehler ?? ''}`);
   server = await starten(serverOrdner);
@@ -579,17 +587,18 @@ async function aufraeumen() {
   const einstVorher = fs.readFileSync(einst, 'utf8');
   fs.writeFileSync(einst, JSON.stringify(ohneArt));
   server = await starten(serverOrdner);
-  await server.evaluate(({ app }) => {
-    app.relaunch = () => { global.__neustart = true; }; // den Neustart macht der Test selbst
+  const neustartMarke = path.join(basis, 'neustart verlangt');
+  await server.evaluate(({ app }, marke) => {
+    app.relaunch = () => { process.getBuiltinModule('node:fs').writeFileSync(marke, '1'); }; // den Neustart macht der Test selbst
     global.__antwort['Der Ordner mit den Daten wurde nicht gefunden'] = 1;
     global.__antwort['Wirklich ohne die bisherigen Daten starten?'] = 0;
-  });
+  }, neustartMarke);
   await (await einrichtung(server)).click('#server');
   const zweiteFrage = await warteDialog(server, (d) => /Wirklich ohne/.test(d.message ?? ''), 60000);
   await server.waitForEvent('close', { timeout: 30000 }).catch(() => {});
   const einstNach = JSON.parse(fs.readFileSync(einst, 'utf8'));
-  pruef('Ohne diese Daten starten: zweite Rückfrage mit Vorgabe «Abbrechen», Speicherort vergessen, nichts gelöscht',
-    !!zweiteFrage && zweiteFrage.buttons[zweiteFrage.defaultId] === 'Abbrechen' && !('datenOrdner' in einstNach) && !('datenbankDa' in einstNach) && einstNach.art === 'server'
+  pruef('Ohne diese Daten starten: zweite Rückfrage mit Vorgabe «Abbrechen», Speicherort vergessen, nichts gelöscht, Neustart verlangt',
+    fs.existsSync(neustartMarke) && !!zweiteFrage && zweiteFrage.buttons[zweiteFrage.defaultId] === 'Abbrechen' && !('datenOrdner' in einstNach) && !('datenbankDa' in einstNach) && einstNach.art === 'server'
     && fs.existsSync(path.join(versteckt, 'PG_VERSION')) && fs.existsSync(path.join(serverOrdner, 'schluessel')), JSON.stringify(Object.keys(einstNach)));
   fs.writeFileSync(einst, einstVorher); // zurück zum Stand mit dem gewählten Speicherort
   await umbenennen(versteckt, dbPfad);
@@ -614,6 +623,10 @@ async function aufraeumen() {
   fs.writeFileSync(notiz, JSON.stringify({ ...stand, id: null }));
   server = await starten(serverOrdner);
   sw = await hauptFenster(server, 120000);
+  const neuVerschluesselt = await server.evaluate(({ safeStorage }, d) => {
+    const r = process.getBuiltinModule('node:fs').readFileSync(d);
+    return r[0] === 0x7b ? null : safeStorage.encryptString(safeStorage.decryptString(r)).toString('base64');
+  }, schl).catch(() => null);
   pruef('Unterbrochenes Einspielen (vor dem Tausch): Der bisherige Stand ist wieder da, nichts Halbes bleibt',
     await hat(sw, vorher) && ![neu, alt, `${schl}.neu`, stand.schlAlt, notiz].some((d) => fs.existsSync(d)), [neu, alt, `${schl}.neu`, stand.schlAlt, notiz].filter((d) => fs.existsSync(d)).join(', '));
   await beenden(server);
@@ -623,22 +636,21 @@ async function aufraeumen() {
   fs.mkdirSync(alt); // steht für die weggeschobenen bisherigen Daten
   fs.copyFileSync(schl, stand.schlAlt);
   // Die neue Schlüssel-Datei soll sich von der bisherigen unterscheiden. Unter Linux ist sie Text: gleicher Inhalt, ein
-  // Zeilenende mehr. Unter Windows ist sie mit dem Benutzerkonto verschlüsselt: dort bleibt sie gleich.
+  // Zeilenende mehr. Unter Windows hat das Programm sie vorhin selbst neu verschlüsselt: gleicher Inhalt, andere Bytes.
   const schlBisher = fs.readFileSync(schl);
-  const schlNeu = schlBisher[0] === 0x7b ? Buffer.concat([schlBisher, Buffer.from('\n')]) : schlBisher;
+  const schlNeu = schlBisher[0] === 0x7b ? Buffer.concat([schlBisher, Buffer.from('\n')]) : (neuVerschluesselt ? Buffer.from(neuVerschluesselt, 'base64') : schlBisher);
   fs.writeFileSync(`${schl}.neu`, schlNeu);
   fs.writeFileSync(notiz, JSON.stringify({ ...stand, id: kennung }));
   server = await starten(serverOrdner);
   sw = await hauptFenster(server, 120000);
   pruef('Unterbrochenes Einspielen (nach dem Tausch): Schlüssel und Kennung werden nachgezogen',
     await hat(sw, vorher) && !fs.existsSync(`${schl}.neu`) && !fs.existsSync(notiz) && JSON.parse(fs.readFileSync(einst, 'utf8')).id === kennung
-    && JSON.parse(fs.readFileSync(einst, 'utf8')).vorEinspielen?.ordner === alt && fs.existsSync(stand.schlAlt) && fs.readFileSync(schl).equals(schlNeu));
+    && JSON.parse(fs.readFileSync(einst, 'utf8')).vorEinspielen?.ordner === alt && fs.existsSync(stand.schlAlt) && fs.readFileSync(schl).equals(schlNeu) && !schlNeu.equals(schlBisher));
   await beenden(server);
   await dbGestoppt();
 
   // ---------- Ernstfall: Der Server-PC ist ersetzt. Neu einrichten und die Sicherung einspielen (andere Schlüssel) ----------
-  server = await starten(neuerPc);
-  await server.evaluate(() => { global.__firewall = 1; }); // ohne Freigabe: Dieser Teil braucht das Netz nicht
+  server = await starten(neuerPc, 1); // ohne Freigabe in der Firewall: Dieser Teil braucht das Netz nicht
   await (await einrichtung(server)).click('#server');
   sw = await hauptFenster(server, 240000);
   dbPfad = path.join(neuerPc, 'datenbank');
@@ -647,7 +659,7 @@ async function aufraeumen() {
   const schlNeuerPc = fs.readFileSync(path.join(neuerPc, 'schluessel'));
   const idNeuerPc = JSON.parse(fs.readFileSync(path.join(neuerPc, 'einstellung.json'), 'utf8')).id;
   const dw3 = await datenFenster(server);
-  const letzteSicherung = path.join(sicherungOrdner, sicherungen().filter((d) => d.endsWith('.rcs')).sort().pop());
+  const letzteSicherung = neueste(); // die Sicherung, die beim Beenden noch fertig geschrieben wurde
   await imFenster(server, dw3, () => dw3.click('#waehlen'), { auswahl: letzteSicherung, ms: 30000 });
   await antwort(server, 'Sicherung einspielen', 0);
   await dw3.fill('#pwE', sicherungsPasswort);
@@ -662,7 +674,7 @@ async function aufraeumen() {
     !fs.readFileSync(path.join(neuerPc, 'schluessel')).equals(schlNeuerPc) && JSON.parse(fs.readFileSync(path.join(neuerPc, 'einstellung.json'), 'utf8')).id === idNeuerPc);
   await beenden(server);
   await dbGestoppt();
-  server = await starten(neuerPc);
+  server = await starten(neuerPc, 1);
   sw = await hauptFenster(server, 120000);
   pruef('Neuer PC: nach einem Neustart laufen die eingespielten Daten weiter', await hat(sw, vorher));
   await beenden(server);
@@ -675,8 +687,9 @@ async function aufraeumen() {
   // GitHub zeigt diese Zeilen als Meldung beim Lauf an (je Meldung nur wenige Tausend Zeichen: darum einzeln)
   const melden = (art, titel, text) => { if (process.env.GITHUB_ACTIONS) console.log(`::${art} title=${titel}::${text.slice(0, 3500).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`); };
   if (fehler.length) {
-    const protokoll = ende('protokoll.log', 30);
-    const datenbank = ende('datenbank.log', 20);
+    const zuletzt = laufend.at(-1)?.ordner ?? serverOrdner; // die Protokolle des Programms, das zuletzt lief
+    const protokoll = ende('protokoll.log', 30, zuletzt);
+    const datenbank = ende('datenbank.log', 20, zuletzt);
     console.log(`${fehler.join('\n')}\n--- protokoll.log ---\n${protokoll}\n--- datenbank.log ---\n${datenbank}`);
     melden('error', 'Rauchtest Desktop', `${ok} bestanden, ${fehler.length} Fehler:\n${fehler.join('\n')}\n${firewall}`);
     melden('error', 'Rauchtest Desktop: protokoll.log', protokoll);

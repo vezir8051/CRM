@@ -11,7 +11,7 @@
     "bauen": "node bauen.mjs",
     "start": "node bauen.mjs && electron .",
     "paket": "node bauen.mjs --win && node paket.mjs",
-    "test": "node --test test/bausteine.test.mjs"
+    "test": "node --test test/bausteine.test.mjs test/sicherung.test.mjs"
   },
   "devDependencies": {
     "electron": "45.8.2",

@@ -60,7 +60,7 @@ cd desktop && npm test                           # schnelle Tests der Desktop-Ba
 - Die Demo beim Auftraggeber (`app/live.cmd`, Windows + Docker) holt jeden Push auf den Arbeitszweig von selbst.
   Die erste Zeile der Commit-Meldung sieht er im Fenster: verständlich auf Deutsch schreiben.
 
-## Stand (25.12.2026)
+## Stand (26.12.2026)
 
 Fertig und getestet:
 - Schritte 1 bis 7 des Auftrags: Grundgerüst, Kandidat, Kunde, Startseite, Vakanzen, Bewerbung, Suche, Verleih,
@@ -77,7 +77,8 @@ Fertig und getestet:
   Am Server-PC «Datei › Daten und Sicherung»: Speicherort der Datenbank ändern (nur feste NTFS-Platte, eigener
   Unterordner «Rapport CRM Daten»), Sicherung als EINE verschlüsselte Datei `.rcs` (Server hält kurz an, kalte Kopie
   des Datenbank-Ordners samt Schlüsseln, Passwort vom Benutzer, Datei wird zurückgelesen), Sicherung einspielen (erst
-  auspacken und prüfen, dann Ordner tauschen, alte Daten bleiben als Kopie). Fehlt der Datenordner beim Start, meldet
+  auspacken und prüfen, dann Ordner tauschen, alte Daten bleiben als Kopie; `wartung.json` lässt den nächsten Start
+  einen unterbrochenen Tausch fertig machen oder zurückstellen). Fehlt der Datenordner beim Start, meldet
   das Programm das und legt nie still eine leere Datenbank an (`einstellung.datenbankDa`).
   Bausteine: `src/kalt.js` (Zustand der Datenbank prüfen, kopieren), `src/sicherung.js` (Dateiformat), `src/ziel.js`
   (Regeln für Ordner und Laufwerk), Fenster `src/daten.*`. Tests: `npm test` (schnell) und `test/rauch.cjs`.

@@ -45,16 +45,21 @@ Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen. Die 
 Am Server-PC gibt es im Menü «Datei › Daten und Sicherung»:
 
 - **Speicherort der Daten:** Die Datenbank kann auf eine andere Festplatte in diesem PC umziehen (eigener Unterordner
-  «Rapport CRM Daten», nur für den eigenen Windows-Benutzer lesbar). Netzlaufwerke, USB-Datenträger, Cloud-Ordner und
-  andere Dateisysteme als NTFS lehnt das Programm ab. Fehlt der Ordner beim Start (Laufwerk nicht angeschlossen),
-  meldet das Programm das und legt nie still eine leere Datenbank an.
+  «Rapport CRM Daten», Zugriff nur für den eigenen Windows-Benutzer, das System und Administratoren). Netzlaufwerke,
+  bekannte Cloud-Ordner und andere Dateisysteme als NTFS lehnt das Programm ab, USB-Datenträger soweit Windows den
+  Anschluss meldet. Fehlt der Ordner beim Start (Laufwerk nicht angeschlossen), meldet das Programm das und legt nie
+  still eine leere Datenbank an.
 - **Sicherung erstellen:** eine einzige Datei `Rapport-CRM-Sicherung-<Datum>.rcs`, verschlüsselt mit dem
-  Sicherungs-Passwort (AES-256-GCM, Schlüssel aus dem Passwort mit scrypt). Der Server hält dafür kurz an, weil der
-  ganze Datenbank-Ordner in Ruhe gelesen wird. In der Datei stecken auch die Schlüssel zur Datenbank. Die fertige
-  Datei wird zur Kontrolle ganz zurückgelesen. Das Passwort gehört auf Papier: Ohne es lässt sich nichts einspielen.
+  Sicherungs-Passwort (AES-256-GCM in Blöcken, Schlüssel aus dem Passwort mit scrypt). Der Server hält dafür kurz an,
+  weil der ganze Datenbank-Ordner in Ruhe gelesen wird. In der Datei stecken auch die Schlüssel zur Datenbank. Die
+  fertige Datei wird zur Kontrolle ganz zurückgelesen. Das Passwort gehört auf Papier: Ohne es lässt sich nichts
+  einspielen. Datum, Version und Name des Servers stehen unverschlüsselt am Anfang der Datei.
 - **Sicherung einspielen:** Die Datei wird zuerst in einen neuen Ordner ausgepackt und geprüft. Erst dann hält der
   Server an und tauscht die Ordner. Die Daten von vorher bleiben als Kopie liegen (`datenbank.vor-einspielen-<Datum>`,
-  im Fenster löschbar). Startet die Datenbank aus der Sicherung nicht, kommt der Stand von vorher zurück.
+  immer nur die vom letzten Einspielen, im Fenster löschbar; das Programm setzt sie nicht selbst wieder ein). Startet
+  die Datenbank aus der Sicherung nicht, kommt der Stand von vorher zurück. Auf einem neuen PC: Programm installieren,
+  als Server einrichten, Sicherung einspielen. Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
+  ganzen Inhalt der Datenbank.
 
 ```
 cd desktop

@@ -6,7 +6,7 @@ import { BrowserWindow, Menu, Tray, app, clipboard, dialog, ipcMain, nativeImage
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, writeSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { access, rm } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -56,7 +56,17 @@ function festSchreiben(datei, inhalt, mode = 0o600) {
   const neu = `${datei}.tmp`;
   const fd = openSync(neu, 'w', mode);
   try { writeSync(fd, inhalt); fsyncSync(fd); } finally { closeSync(fd); }
-  renameSync(neu, datei);
+  geduldig(() => renameSync(neu, datei));
+}
+/** Windows gibt Dateien manchmal spät frei (Virenscanner, Suchindex): bei «belegt» kurz warten und nochmals.
+ *  Ohne await, für kurze Schritte, die nicht unterbrochen werden sollen. */
+function geduldig(tun, versuche = 20) {
+  for (let i = 0; ; i++) {
+    try { return tun(); } catch (e) {
+      if (i >= versuche || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+    }
+  }
 }
 const speichern = () => festSchreiben(einstellungDatei, JSON.stringify(einstellung, null, 2), 0o644);
 /** Rückfrage oder Hinweis, am Fenster wenn eines offen ist */
@@ -191,7 +201,7 @@ async function datenbankStarten(g) {
   if (await pgCtl(['status']).then(() => true, () => false)) await pgCtl(['stop', '-m', 'fast', '-w']);
   const port = await freierPort();
   // Die Datenbank selbst hört nur auf diesen PC. Ins Büronetz geht nur der Programm-Server.
-  await pgCtl(['start', '-w', '-l', join(daten, 'datenbank.log')], { PGPORT: String(port) });
+  await pgCtl(['start', '-w', '-l', join(daten, 'datenbank.log')], { PGPORT: String(port) }).catch((e) => { e.dbStart = true; throw e; });
   pgLaeuft = true;
 
   // Rollen wie auf dem Server: crm_owner (Tabellen), crm_app (Programm, ohne BYPASSRLS)
@@ -224,11 +234,15 @@ async function serverStarten(g, dbUrl) {
   // Im Betrieb: melden und beenden. Beim Start meldet es die Schleife unten (eine Meldung, kein Warten).
   // Hält das Programm den Server selbst an (Sicherung), ist «api» schon ein anderer oder leer: dann keine Meldung.
   kind.on('exit', () => { if (api === kind && !schluss && bereit && !inWartung) fehlerEnde(beendet()); });
+  // Der eigene Server meldet sich über den eigenen Kanal. Erst dann gilt die Antwort auf dem Port als seine
+  // (sonst könnte ein fremdes Programm den Port in der Pause einer Sicherung besetzen und als das CRM gelten).
+  let meldet = false;
+  kind.once('message', () => { meldet = true; });
   const url = `http://127.0.0.1:${PORT}`;
   for (let i = 0; i < 150; i++) {
     weiter();
     if (kind.exitCode !== null || kind.signalCode) throw beendet();
-    if (await erreichbar(url)) return url;
+    if (meldet && await erreichbar(url)) return url;
     await new Promise((r) => setTimeout(r, 200));
   }
   throw new Error('Der Server des Programms antwortet nicht.');
@@ -299,6 +313,8 @@ async function alsServer() {
   netzOffen = await firewallFreigeben();
   weiter();
   wartungNachholen(); // vor dem Lesen der Schlüssel: ein unterbrochenes Einspielen setzt sie neu
+  // Rest eines abgebrochenen Auspackens (unverschlüsselte Daten aus einer Sicherung): weg damit
+  if (!existsSync(wartungDatei) && existsSync(datenOrdner())) rmSync(`${dbOrdner()}.einspielen`, weg);
   geheim = geheimnisse();
   status('Datenbank startet …');
   const db = await datenbankStarten(geheim);
@@ -312,6 +328,7 @@ async function alsServer() {
   adresse = await serverStarten(geheim, db.app);
   weiter();
   await alterOrdnerWeg();
+  await vorletzteWeg();
   if (!netzOffen) return; // ohne Freigabe wie ein Einzelplatz: kein Symbol, keine Antwort auf die Netzsuche
   antwortenImNetz();
   trayZeigen();
@@ -325,8 +342,10 @@ let wartungLauf = null; // die laufende Arbeit: Das Beenden wartet, bis sie fert
 let beiBleiben = null; // «Bleiben» bei ungespeicherten Änderungen im Hauptfenster
 
 const antwortenImNetz = () => { suchStopp = antworter(() => ({ id: einstellung.id, name: hostname(), port: PORT, version: app.getVersion() }), protokoll); };
+const diensteLaufen = () => !!api && api.exitCode === null && !api.signalCode && pgLaeuft;
 
-/** Programm-Server und Datenbank anhalten. Mit Prüfung: Danach ist die Datenbank nachweislich sauber gestoppt. */
+/** Programm-Server und Datenbank anhalten. Mit Prüfung: Danach ist die Datenbank nachweislich sauber gestoppt.
+ *  Ohne Prüfung (Aufräumen nach einem Fehler): alles anhalten, was noch läuft, Fehler nur ins Protokoll. */
 async function diensteStoppen(pruefen = true) {
   suchStopp?.();
   suchStopp = null;
@@ -339,8 +358,8 @@ async function diensteStoppen(pruefen = true) {
       kind.kill();
     });
   }
-  if (pgLaeuft) {
-    await pgCtl(['stop', '-m', 'fast', '-w']).catch((e) => { if (pruefen) throw e; protokoll(e.message); });
+  if (pgLaeuft || !pruefen) {
+    await pgCtl(['stop', '-m', 'fast', '-w']).catch((e) => { if (pruefen) throw e; });
     pgLaeuft = false;
   }
   if (!pruefen) return;
@@ -362,16 +381,20 @@ async function diensteStarten(migrieren = false) {
   if (netzOffen) antwortenImNetz();
 }
 
+/** Es läuft kein Server mehr und das Programm kann es nicht selbst beheben: klar melden und beenden */
+function serverAusgefallen(e, mehr = '') {
+  if (schluss || amBeenden) return;
+  protokoll(e.stack ?? e.message);
+  dialog.showErrorBox('Rapport CRM: Der Server läuft nicht mehr', `${e.message}${mehr ? `\n\n${mehr}` : ''}\n\nRapport CRM wird beendet. Bitte neu starten.\n\nProtokoll: ${protokollDatei}`);
+  app.quit();
+}
+
 /** Nach einer Arbeit wieder starten. Geht das nicht, läuft kein Server mehr: melden und beenden. */
 async function wiederStarten(migrieren = false) {
   try {
     await diensteStarten(migrieren);
   } catch (e) {
-    if (!(e instanceof Abbruch) && !schluss && !amBeenden) {
-      protokoll(e.stack ?? e.message);
-      dialog.showErrorBox('Rapport CRM: Der Server läuft nicht mehr', `Nach der Arbeit liess sich der Server nicht wieder starten.\n\n${e.message}\n\nRapport CRM wird beendet. Bitte neu starten.\n\nProtokoll: ${protokollDatei}`);
-      app.quit();
-    }
+    if (!(e instanceof Abbruch)) serverAusgefallen(e, 'Nach der Arbeit liess sich der Server nicht wieder starten.');
     throw e;
   }
 }
@@ -395,7 +418,8 @@ function serverWiederDa() {
   if (!schluss && !amBeenden) fenster?.loadURL(adresse).catch(() => {});
 }
 
-/** Eine Arbeit, für die der Server anhält. Nie zwei gleichzeitig. Die Arbeit hält selbst an und startet selbst wieder. */
+/** Eine Arbeit, für die der Server anhält. Nie zwei gleichzeitig. Die Arbeit hält selbst an und startet selbst wieder.
+ *  Netz darunter: Endet die Arbeit mit einem Fehler und der Server steht noch, wird er hier wieder gestartet. */
 function wartung(text, arbeit) {
   if (wartungLauf || !bereit || schluss || amBeenden) return Promise.reject(new Hinweis('Das geht im Moment nicht: Das Programm startet, beendet sich oder arbeitet schon.'));
   const lauf = (async () => {
@@ -404,6 +428,10 @@ function wartung(text, arbeit) {
     try {
       return await arbeit();
     } finally {
+      if (!diensteLaufen() && !schluss && !amBeenden) {
+        await diensteStoppen(false).catch((e) => protokoll(e.message));
+        await wiederStarten(true).catch(() => {}); // meldet und beendet, wenn es nicht geht
+      }
       serverWiederDa();
     }
   })();
@@ -415,7 +443,9 @@ function wartung(text, arbeit) {
 
 const DATEN_NAME = 'Rapport CRM Daten'; // eigener Unterordner am gewählten Speicherort
 const wartungDatei = join(daten, 'wartung.json');
+const KOPIE = /\.vor-einspielen-[\d-]+$/;
 let datenFenster = null; // { fenster, url }
+let datenLauf = null; // der laufende Aufruf aus dem Fenster (immer nur einer)
 let gewaehlt = null; // die zum Einspielen gewählte Sicherungsdatei
 
 /** Meldung für den Benutzer (kein Programmfehler): erscheint im Fenster, ohne Eintrag im Protokoll */
@@ -423,10 +453,12 @@ class Hinweis extends Error {}
 
 const zwei = (n) => String(n).padStart(2, '0');
 const stempel = (d = new Date()) => `${d.getFullYear()}-${zwei(d.getMonth() + 1)}-${zwei(d.getDate())}-${zwei(d.getHours())}${zwei(d.getMinutes())}`;
+const tagZeit = (iso) => { const d = new Date(String(iso)); return Number.isNaN(d.getTime()) ? '?' : d.toLocaleString('de-CH', { dateStyle: 'medium', timeStyle: 'short' }); };
 const prozent = (teil, ganz) => `${ganz > 0 ? Math.min(100, Math.round((teil / ganz) * 100)) : 100} %`;
 const gross = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const echt = (pfad) => { try { return realpathSync.native(pfad); } catch { return resolve(pfad); } };
 const versionZahl = (v) => String(v).split('.').slice(0, 3).reduce((s, n) => s * 1000 + (Number.parseInt(n, 10) || 0), 0);
+const KENNUNG = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 let letzterStand = '';
 function fortschritt(text) {
   if (text === letzterStand) return;
@@ -435,6 +467,8 @@ function fortschritt(text) {
   status(text);
 }
 /** Grösse des Datenbank-Ordners. Bei laufender Datenbank nur ungefähr (für die Platzprüfung). */
+/** Gibt es den Ordner? Ohne das Programm anzuhalten: Ein ausgeschaltetes NAS antwortet erst nach vielen Sekunden. */
+const ordnerDa = (pfad) => access(pfad).then(() => true, () => false);
 const datenGroesse = () => { try { return summe(baum(dbOrdner())); } catch { return 0; } };
 
 function fehlerText(e) {
@@ -442,56 +476,80 @@ function fehlerText(e) {
   if (code === 'ENOSPC') return 'Der Datenträger ist voll.';
   if (code === 'EROFS') return 'Der Datenträger ist schreibgeschützt.';
   if (e?.name === 'SicherungFehler') return e.message;
-  if (code === 'EPERM' || code === 'EACCES') return 'Das Programm darf dort nicht lesen oder schreiben.';
+  if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') return 'Das Programm darf dort nicht lesen oder schreiben, oder ein anderes Programm hat den Ordner oder eine Datei darin gerade geöffnet (Virenscanner, Explorer). Bitte nochmals versuchen.';
   if (e?.syscall) return `Der Datenträger ist nicht erreichbar oder hat einen Fehler gemeldet (${code ?? 'unbekannt'}).`;
   return `Das hat nicht geklappt: ${e?.message ?? e}`;
 }
 
 /** Wurde das Einspielen mittendrin unterbrochen (Absturz, Strom weg)? Dann jetzt fertig machen oder zurückstellen,
- *  damit Datenbank-Ordner und Schlüssel-Datei immer zusammenpassen. */
+ *  damit Datenbank-Ordner und Schlüssel-Datei immer zusammenpassen. Antwort: 'zurueck', 'fertig' oder ''. */
 function wartungNachholen() {
   let n;
-  try { n = JSON.parse(readFileSync(wartungDatei, 'utf8')); } catch { return; }
-  if (!existsSync(dirname(n.ordner))) return; // der Datenträger fehlt gerade: später
+  try { n = JSON.parse(readFileSync(wartungDatei, 'utf8')); } catch { return ''; }
+  if (!existsSync(dirname(n.ordner))) return ''; // der Datenträger fehlt gerade: später
   const neuerSchluessel = `${schluesselDatei}.neu`;
-  if (existsSync(n.neu)) {
-    // Der Ordner aus der Sicherung wurde noch nicht eingesetzt: zurück zum bisherigen Stand
-    if (!existsSync(n.ordner) && existsSync(n.alt)) renameSync(n.alt, n.ordner);
-    rmSync(neuerSchluessel, { force: true });
-    rmSync(n.neu, weg);
-    rmSync(n.schlAlt, { force: true });
-    protokoll('Unterbrochenes Einspielen: zurück zum bisherigen Stand.');
-  } else {
-    // Der Ordner ist getauscht: Schlüssel und Kennung dazu einsetzen
-    if (existsSync(neuerSchluessel)) renameSync(neuerSchluessel, schluesselDatei);
+  const ordnerDa = existsSync(join(n.ordner, 'PG_VERSION'));
+  const altDa = existsSync(n.alt);
+  let ergebnis;
+  if (ordnerDa && altDa && !existsSync(n.neu)) {
+    // Die Ordner sind getauscht: Schlüssel und Kennung dazu einsetzen
+    if (existsSync(neuerSchluessel)) geduldig(() => renameSync(neuerSchluessel, schluesselDatei));
     if (n.id) einstellung.id = n.id;
-    einstellung.vorEinspielen = { ordner: n.alt, schluessel: n.schlAlt, am: n.am };
+    const bisher = einstellung.vorEinspielen;
+    einstellung.vorEinspielen = { ordner: n.alt, schluessel: n.schlAlt, am: n.am, ...(bisher && bisher.ordner !== n.alt ? { davor: { ordner: bisher.ordner, schluessel: bisher.schluessel } } : {}) };
     speichern();
-    protokoll('Unterbrochenes Einspielen: fertig gemacht.');
+    ergebnis = 'fertig';
+  } else if (!ordnerDa && altDa && existsSync(n.ordner)) {
+    protokoll('Unterbrochenes Einspielen: unklarer Zustand, nichts verändert.');
+    return ''; // am Platz der Datenbank liegt etwas Unbekanntes: nichts anfassen
+  } else {
+    // Der Ordner aus der Sicherung wurde nicht eingesetzt: zurück zum bisherigen Stand
+    if (!ordnerDa && altDa) geduldig(() => renameSync(n.alt, n.ordner));
+    rmSync(neuerSchluessel, { force: true });
+    rmSync(n.schlAlt, { force: true });
+    ergebnis = 'zurueck';
   }
-  rmSync(wartungDatei, { force: true });
+  rmSync(wartungDatei, { force: true }); // erst hier: Bis dahin wiederholt der nächste Start genau diesen Schritt
+  protokoll(`Unterbrochenes Einspielen: ${ergebnis === 'fertig' ? 'fertig gemacht' : 'zurück zum bisherigen Stand'}.`);
+  try { rmSync(n.neu, weg); } catch (e) { protokoll(e.message); } // ein Rest davon stört nicht
+  return ergebnis;
 }
 
-/** Nach einem Umzug: den Ordner am alten Ort entfernen, sobald der Server am neuen Ort läuft */
+/** Nach einem Umzug: den Ordner am alten Ort entfernen, sobald der Server am neuen Ort läuft.
+ *  Antwort: der Pfad, wenn sich der Ordner nicht ganz löschen liess (der nächste Start versucht es wieder). */
 async function alterOrdnerWeg() {
   const alt = einstellung.alterOrdner;
-  if (!alt) return;
+  if (!alt) return '';
   if (basename(alt) === 'datenbank' && echt(alt) !== echt(dbOrdner())) {
     await rm(alt, weg).catch((e) => protokoll(`Alter Datenordner ${alt}: ${e.message}`));
+    if (existsSync(alt)) return alt;
     try { if (basename(dirname(alt)) === DATEN_NAME) rmdirSync(dirname(alt)); } catch { /* nicht leer: bleibt */ }
   }
   delete einstellung.alterOrdner;
   speichern();
+  return '';
 }
 
-/** Die Kopie der Daten von vor dem letzten Einspielen entfernen (Ordner und die Schlüssel dazu) */
-async function kopieWeg() {
-  const k = einstellung.vorEinspielen;
-  if (!k) return;
-  if (/\.vor-einspielen-[\d-]+$/.test(k.ordner ?? '') && echt(k.ordner) !== echt(dbOrdner())) await rm(k.ordner, weg);
-  if (/\.vor-einspielen-[\d-]+$/.test(k.schluessel ?? '')) rmSync(k.schluessel, { force: true });
-  delete einstellung.vorEinspielen;
-  speichern();
+/** Eine Kopie von vor einem Einspielen entfernen: den Ordner und die Schlüssel dazu. Wirft, wenn etwas liegen bleibt. */
+async function kopieEntfernen(k) {
+  if (KOPIE.test(k?.ordner ?? '') && echt(k.ordner) !== echt(dbOrdner())) {
+    await rm(k.ordner, weg);
+    if (existsSync(k.ordner)) throw new Error(`Der Ordner liess sich nicht löschen: ${k.ordner}`);
+  }
+  if (KOPIE.test(k?.schluessel ?? '')) rmSync(k.schluessel, { force: true });
+}
+
+/** Es bleibt immer nur die Kopie vom letzten Einspielen: die davor entfernen (auch nachträglich, nach einem Abbruch) */
+async function vorletzteWeg() {
+  const davor = einstellung.vorEinspielen?.davor;
+  if (!davor) return;
+  try {
+    await kopieEntfernen(davor);
+    delete einstellung.vorEinspielen.davor;
+    speichern();
+  } catch (e) {
+    protokoll(`Ältere Kopie: ${e.message}`); // bleibt vermerkt: Der nächste Start versucht es wieder
+  }
 }
 
 /** Sicherung erstellen: anhalten, alles in eine verschlüsselte Datei packen, wieder starten, Datei zur Kontrolle lesen */
@@ -499,21 +557,24 @@ async function sicherungErstellen() {
   const ordner = einstellung.sicherungOrdner;
   const passwort = geheim.sicherungPasswort;
   if (!ordner || !passwort) throw new Hinweis('Zuerst den Ordner für die Sicherungen und das Passwort festlegen.');
-  if (!existsSync(ordner) || !schreibbar(ordner)) throw new Hinweis(`Der Ordner für die Sicherungen ist nicht erreichbar oder schreibgeschützt: ${ordner}. Ist der Datenträger angeschlossen?`);
+  if (wartungLauf) throw new Hinweis('Es läuft schon eine Arbeit. Bitte warten.');
+  fortschritt('Der Ordner für die Sicherungen wird geprüft …');
+  if (!await ordnerDa(ordner) || !schreibbar(ordner)) throw new Hinweis(`Der Ordner für die Sicherungen ist nicht erreichbar oder schreibgeschützt: ${ordner}. Ist der Datenträger angeschlossen?`);
   const p = pfadPruefen(echt(ordner), { art: 'sicherung', quelle: echt(dbOrdner()) });
   if (!p.ok) throw new Hinweis(p.grund);
   const frei = freierPlatz(ordner);
   const bytes = datenGroesse();
   if (frei !== null && frei < bytes * 1.05 + 16e6) throw new Hinweis(`Im Ordner für die Sicherungen ist zu wenig Platz (frei: ${gross(frei)}, nötig: bis ${gross(bytes * 1.05 + 16e6)}).`);
-  // Reste einer abgebrochenen Sicherung
-  for (const d of readdirSync(ordner)) if (/^Rapport-CRM-Sicherung-[\d-]+\.rcs\.teil$/.test(d)) rmSync(join(ordner, d), { force: true });
-  let datei = join(ordner, `Rapport-CRM-Sicherung-${stempel()}.rcs`);
-  for (let i = 2; existsSync(datei); i++) datei = join(ordner, `Rapport-CRM-Sicherung-${stempel()}-${i}.rcs`);
 
   const fertig = await wartung('Die Sicherung wird erstellt …', async () => {
+    // Reste einer abgebrochenen Sicherung
+    for (const d of readdirSync(ordner)) if (/^Rapport-CRM-Sicherung-[\d-]+\.rcs\.teil$/.test(d)) rmSync(join(ordner, d), { force: true });
+    let datei = join(ordner, `Rapport-CRM-Sicherung-${stempel()}.rcs`);
+    for (let i = 2; existsSync(datei); i++) datei = join(ordner, `Rapport-CRM-Sicherung-${stempel()}-${i}.rcs`);
     let gestartet = false;
     const starten = async () => {
-      if (gestartet) return;
+      // Wird das Programm gerade beendet, bleibt der Server aus: Die Sicherung läuft trotzdem fertig
+      if (gestartet || amBeenden || schluss) return;
       gestartet = true;
       fortschritt('Der Server startet wieder …');
       await wiederStarten();
@@ -525,9 +586,10 @@ async function sicherungErstellen() {
       const k = kontrolle(dbOrdner());
       return await sichern({
         ordner: dbOrdner(), datei, passwort,
-        geheim: { pgSuper: geheim.pgSuper, pgOwner: geheim.pgOwner, pgApp: geheim.pgApp, dataKey: geheim.dataKey, seedPasswort: geheim.seedPasswort, serverId: einstellung.id },
-        meta: { erstellt: new Date().toISOString(), version: app.getVersion(), server: hostname().slice(0, 60), plattform: `${process.platform}-${process.arch}`, pg: pgVersion(dbOrdner()), katalog: k.katalogVersion, system: k.systemId },
-        fortschritt: ({ phase, bytes, gesamt }) => fortschritt(`${phase === 'packen' ? 'Die Daten werden gepackt und verschlüsselt' : 'Die Sicherung wird zur Kontrolle gelesen'} … ${prozent(bytes, gesamt)}`),
+        geheim: { pgSuper: geheim.pgSuper, pgOwner: geheim.pgOwner, pgApp: geheim.pgApp, dataKey: geheim.dataKey, seedPasswort: geheim.seedPasswort },
+        // Diese Angaben sind ohne Passwort lesbar: nichts Vertrauliches
+        meta: { erstellt: new Date().toISOString(), version: app.getVersion(), server: hostname().slice(0, 60), kennung: einstellung.id, plattform: `${process.platform}-${process.arch}`, pg: pgVersion(dbOrdner()), katalog: k.katalogVersion, system: k.systemId },
+        fortschritt: ({ phase, bytes: b, gesamt }) => fortschritt(`${phase === 'packen' ? 'Die Daten werden gepackt und verschlüsselt' : 'Die Sicherung wird zur Kontrolle gelesen'} … ${prozent(b, gesamt)}`),
         // Sobald alles gelesen ist, läuft der Server wieder. Die Kontrolle der Datei braucht ihn nicht.
         gepackt: starten,
       });
@@ -549,12 +611,31 @@ function passtNicht(meta) {
   return '';
 }
 
+// Im Datenbank-Ordner aus einer Sicherung: Diese Dateien steuern, was PostgreSQL beim Start tut (Programme ausführen,
+// ins Netz hören). Sie kommen darum nie aus der Sicherung, sondern von der Datenbank dieses PCs.
+const EINSTELLUNGEN_PG = ['postgresql.conf', 'postgresql.auto.conf', 'pg_hba.conf', 'pg_ident.conf'];
+const NICHT_ERLAUBT_PG = ['recovery.signal', 'standby.signal', 'backup_label', 'tablespace_map'];
+
+/** Den ausgepackten Ordner für den Start vorbereiten. Liefert '' oder den Grund, warum er nicht eingesetzt wird. */
+function ordnerHaerten(neu) {
+  for (const d of readdirSync(neu)) {
+    if (NICHT_ERLAUBT_PG.includes(d.toLowerCase())) return `Datei «${d}» gehört nicht in eine Sicherung von Rapport CRM`;
+    if (!/^(PG_VERSION|base|global|pg_[a-z_]+|postgresql\.(auto\.)?conf|pg_(hba|ident)\.conf|postmaster\.opts)$/.test(d)) return `unbekannter Eintrag «${d.slice(0, 40)}»`;
+  }
+  for (const d of EINSTELLUNGEN_PG) {
+    rmSync(join(neu, d), { force: true });
+    if (existsSync(join(dbOrdner(), d))) copyFileSync(join(dbOrdner(), d), join(neu, d));
+  }
+  rmSync(join(neu, 'postmaster.opts'), { force: true });
+  return '';
+}
+
 /** Ordner und Schlüssel gegen die aus der Sicherung tauschen. Der bisherige Stand bleibt als Kopie liegen.
  *  Startet die Datenbank aus der Sicherung nicht, kommt der bisherige Stand zurück. */
-async function tauschen(neu, g) {
+async function tauschen(neu, g, kennung) {
   const ordner = dbOrdner();
   let zeit = stempel();
-  for (let i = 2; existsSync(`${ordner}.vor-einspielen-${zeit}`); i++) zeit = `${stempel()}-${i}`;
+  for (let i = 2; existsSync(`${ordner}.vor-einspielen-${zeit}`) || existsSync(`${ordner}.misslungen-${zeit}`); i++) zeit = `${stempel()}-${i}`;
   const alt = `${ordner}.vor-einspielen-${zeit}`;
   const schlAlt = `${schluesselDatei}.vor-einspielen-${zeit}`;
   const neuerSchluessel = `${schluesselDatei}.neu`;
@@ -569,50 +650,57 @@ async function tauschen(neu, g) {
     await diensteStoppen();
     geheimSchreiben(neuGeheim, neuerSchluessel);
     // Notiz für den Fall, dass genau jetzt der Strom ausfällt: Der nächste Start macht fertig oder stellt zurück
-    festSchreiben(wartungDatei, JSON.stringify({ art: 'einspielen', ordner, neu, alt, schlAlt, id: g.serverId ?? null, am }));
-    copyFileSync(schluesselDatei, schlAlt);
+    festSchreiben(wartungDatei, JSON.stringify({ art: 'einspielen', ordner, neu, alt, schlAlt, id: kennung ?? null, am }));
+    festSchreiben(schlAlt, readFileSync(schluesselDatei));
     await mitGeduld(() => renameSync(ordner, alt));
     await mitGeduld(() => renameSync(neu, ordner));
-    renameSync(neuerSchluessel, schluesselDatei);
+    await mitGeduld(() => renameSync(neuerSchluessel, schluesselDatei));
+    geheim = neuGeheim;
+    if (kennung) einstellung.id = kennung;
+    einstellung.vorEinspielen = { ordner: alt, schluessel: schlAlt, am, ...(vorher.kopie ? { davor: { ordner: vorher.kopie.ordner, schluessel: vorher.kopie.schluessel } } : {}) };
+    speichern();
+    rmSync(wartungDatei, { force: true });
   } catch (e) {
-    try { wartungNachholen(); } catch (x) { protokoll(x.message); }
-    rmSync(neuerSchluessel, { force: true });
+    // Mit derselben Regel wie beim nächsten Start: fertig machen, was schon getauscht ist, sonst zurückstellen
+    let stand = '';
+    try { stand = wartungNachholen(); } catch (x) { protokoll(x.stack ?? x.message); }
+    if (existsSync(wartungDatei)) {
+      // Weder fertig noch zurück: nicht mit Schlüsseln starten, die nicht zum Ordner passen
+      serverAusgefallen(e, 'Das Einspielen wurde unterbrochen. Beim nächsten Start macht das Programm es fertig oder stellt den bisherigen Stand wieder her.');
+      throw e;
+    }
     geheim = geheimnisse();
-    await wiederStarten();
+    await wiederStarten(true);
+    if (stand === 'fertig') { await vorletzteWeg(); return; } // der Tausch war schon vollständig: Die Sicherung ist eingespielt
     throw e;
   }
-  geheim = neuGeheim;
-  if (g.serverId) einstellung.id = g.serverId;
-  einstellung.vorEinspielen = { ordner: alt, schluessel: schlAlt, am };
-  speichern();
-  rmSync(wartungDatei, { force: true });
   try {
     fortschritt('Der Server startet mit den Daten aus der Sicherung …');
     await diensteStarten(true);
   } catch (e) {
-    if (e instanceof Abbruch) throw e; // das Programm wird beendet: Der nächste Start arbeitet mit den Daten aus der Sicherung
+    if (e instanceof Abbruch) { await vorletzteWeg(); throw e; } // das Programm wird beendet: Der nächste Start arbeitet mit den Daten aus der Sicherung
     protokoll(`Einspielen: Start mit den Daten aus der Sicherung gescheitert. ${e.stack ?? e.message}`);
     fortschritt('Die bisherigen Daten werden wieder eingesetzt …');
-    await diensteStoppen(false);
     const misslungen = `${ordner}.misslungen-${zeit}`;
-    await mitGeduld(() => renameSync(ordner, misslungen));
-    await mitGeduld(() => renameSync(alt, ordner));
-    festSchreiben(schluesselDatei, readFileSync(schlAlt));
-    rmSync(schlAlt, { force: true });
-    geheim = vorher.geheim;
-    einstellung.id = vorher.id;
-    if (vorher.kopie) einstellung.vorEinspielen = vorher.kopie; else delete einstellung.vorEinspielen;
-    speichern();
+    try {
+      await diensteStoppen(false);
+      await mitGeduld(() => renameSync(ordner, misslungen));
+      await mitGeduld(() => renameSync(alt, ordner));
+      festSchreiben(schluesselDatei, readFileSync(schlAlt));
+      rmSync(schlAlt, { force: true });
+      geheim = vorher.geheim;
+      einstellung.id = vorher.id;
+      if (vorher.kopie) einstellung.vorEinspielen = vorher.kopie; else delete einstellung.vorEinspielen;
+      speichern();
+    } catch (x) {
+      serverAusgefallen(x, `Die Datenbank aus der Sicherung liess sich nicht starten, und der bisherige Stand liess sich nicht wieder einsetzen.\nDie bisherigen Daten liegen in: ${existsSync(alt) ? alt : ordner}\nDie Schlüssel dazu: ${schlAlt}`);
+      throw x;
+    }
     await rm(misslungen, weg).catch((x) => protokoll(x.message));
     await wiederStarten();
     throw new Hinweis(`Die Datenbank aus der Sicherung liess sich nicht starten. Die bisherigen Daten laufen wieder. Einzelheiten stehen im Protokoll: ${protokollDatei}`);
   }
-  // Nur die Kopie vom letzten Einspielen bleibt liegen: die davor entfernen
-  if (vorher.kopie) {
-    const { ordner: o, schluessel: s } = vorher.kopie;
-    if (/\.vor-einspielen-[\d-]+$/.test(o ?? '') && o !== alt) await rm(o, weg).catch((x) => protokoll(x.message));
-    if (/\.vor-einspielen-[\d-]+$/.test(s ?? '') && s !== schlAlt) rmSync(s, { force: true });
-  }
+  await vorletzteWeg();
 }
 
 /** Sicherung einspielen: Passwort prüfen, in einen neuen Ordner auspacken und prüfen, erst dann tauschen */
@@ -620,16 +708,27 @@ async function sicherungEinspielen(passwort) {
   const datei = gewaehlt;
   if (!datei) throw new Hinweis('Zuerst eine Sicherung auswählen.');
   if (typeof passwort !== 'string' || !passwort) throw new Hinweis('Bitte das Passwort der Sicherung eingeben.');
+  if (wartungLauf) throw new Hinweis('Es läuft schon eine Arbeit. Bitte warten.');
   const k = await sicherungKopf(datei);
   fortschritt('Das Passwort wird geprüft …');
-  if (!await passwortStimmt({ datei, passwort })) throw new Hinweis('Das Passwort stimmt nicht.');
+  if (!await passwortStimmt({ datei, passwort })) throw new Hinweis('Das Passwort stimmt nicht (oder der Anfang der Datei ist beschädigt).');
+  // Das Passwort stimmt: Damit sind auch die Angaben im Kopf der Datei echt
   const grund = passtNicht(k.meta);
   if (grund) throw new Hinweis(grund);
   const frei = freierPlatz(datenOrdner());
   if (frei !== null && frei < k.bytes * 1.1 + 64e6) throw new Hinweis(`Am Speicherort der Daten ist zu wenig Platz für das Einspielen (frei: ${gross(frei)}, nötig: ${gross(k.bytes * 1.1 + 64e6)}).`);
-  const { response } = await dialog.showMessageBox(datenFenster.fenster, {
+  const fremd = KENNUNG.test(k.meta.kennung ?? '') && k.meta.kennung !== einstellung.id;
+  const kopie = einstellung.vorEinspielen;
+  const { response, checkboxChecked } = await dialog.showMessageBox(datenFenster.fenster, {
     type: 'warning', title: 'Sicherung einspielen', message: 'Die heutigen Daten durch diese Sicherung ersetzen?',
-    detail: `Sicherung: ${basename(datei)}\n\nAlles, was nach dieser Sicherung erfasst wurde, ist danach nicht mehr im Programm. Die heutigen Daten bleiben als Kopie auf diesem PC liegen.\n\nDer Server hält dafür an: Die anderen PCs können in dieser Zeit nicht arbeiten und müssen sich danach neu anmelden.`,
+    detail: [
+      `Sicherung: ${basename(datei)}\nErstellt am ${tagZeit(k.meta.erstellt)} auf dem Server «${String(k.meta.server ?? '?')}».`,
+      'Alles, was nach dieser Sicherung erfasst wurde, ist danach nicht mehr im Programm. Die heutigen Daten bleiben zur Sicherheit als Kopie auf diesem PC liegen. Das Programm kann diese Kopie nicht selbst wieder einsetzen: Wer zurück können will, erstellt vorher eine Sicherung.',
+      ...(kopie ? [`Achtung: Die Kopie vom letzten Einspielen (${tagZeit(kopie.am)}) wird dabei gelöscht. Es bleibt immer nur eine Kopie.`] : []),
+      'Der Server hält dafür an: Die anderen PCs können in dieser Zeit nicht arbeiten und müssen sich danach eventuell neu anmelden.',
+      'Nur eine Sicherung einspielen, die auf dem eigenen Server erstellt wurde. Eine fremde Sicherung kann diesem PC schaden.',
+    ].join('\n\n'),
+    ...(fremd ? { checkboxLabel: `Dieser PC ersetzt den Server «${String(k.meta.server ?? '?')}»: Die anderen PCs sollen ihn von selbst wiederfinden. Nicht ankreuzen, wenn der bisherige Server weiterläuft.`, checkboxChecked: false } : {}),
     buttons: ['Einspielen', 'Abbrechen'], defaultId: 1, cancelId: 1,
   });
   if (response !== 0) return { ok: true, meldung: '' };
@@ -639,14 +738,16 @@ async function sicherungEinspielen(passwort) {
     // Auspacken und prüfen, solange der Server noch läuft: Erst wenn alles stimmt, hält er an
     const r = await sicherungAuspacken({ datei, passwort, ziel: neu, fortschritt: ({ bytes, gesamt }) => fortschritt(`Die Sicherung wird ausgepackt und geprüft … ${prozent(bytes, gesamt)}`) });
     const g = r.geheim ?? {};
-    if (!['pgSuper', 'pgOwner', 'pgApp', 'dataKey', 'seedPasswort'].every((n) => typeof g[n] === 'string' && g[n] && g[n].length <= 200)
-      || !/^[0-9a-f]+$/.test(g.pgSuper + g.pgOwner + g.pgApp) || Buffer.from(g.dataKey, 'base64').length !== 32) throw new Hinweis('In dieser Sicherung fehlen die Schlüssel zur Datenbank.');
-    if (g.serverId !== undefined && !/^[0-9a-f-]{36}$/i.test(g.serverId)) delete g.serverId;
-    const passt = passtNicht(r.meta) || kaltBereit(neu); // jetzt mit den geprüften Angaben
+    const schluesselGut = ['pgSuper', 'pgOwner', 'pgApp'].every((n) => typeof g[n] === 'string' && /^[0-9a-f]{16,64}$/.test(g[n]))
+      && typeof g.dataKey === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(g.dataKey)
+      && typeof g.seedPasswort === 'string' && /^[\x21-\x7e]{1,100}$/.test(g.seedPasswort);
+    if (!schluesselGut) throw new Hinweis('In dieser Sicherung fehlen die Schlüssel zur Datenbank.');
+    const passt = passtNicht(r.meta) || kaltBereit(neu) || ordnerHaerten(neu);
     if (passt) throw new Hinweis(`Diese Sicherung lässt sich nicht einspielen: ${passt}`);
     // Windows: Die Datenbank läuft mit eingeschränkten Rechten und braucht ausdrücklich Zugriff auf den neuen Ordner
     if (process.platform === 'win32') await zugriffGeben(neu, await benutzerSid()).catch((e) => protokoll(`Zugriff auf ${neu}: ${e.message}`));
-    await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g));
+    const kennung = fremd && checkboxChecked === true && KENNUNG.test(r.meta.kennung ?? '') ? r.meta.kennung : null;
+    await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g, kennung));
   } finally {
     await rm(neu, weg).catch(() => {}); // nach dem Tausch gibt es den Ordner nicht mehr
   }
@@ -656,6 +757,7 @@ async function sicherungEinspielen(passwort) {
 
 /** Die Datenbank an einen anderen Ort auf diesem PC verschieben */
 async function speicherortAendern() {
+  if (wartungLauf) throw new Hinweis('Es läuft schon eine Arbeit. Bitte warten.');
   const { canceled, filePaths } = await dialog.showOpenDialog(datenFenster.fenster, { title: 'Ordner für die Daten wählen', buttonLabel: 'Diesen Ordner wählen', properties: ['openDirectory', 'dontAddToRecent'] });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
   // Immer mit dem echten Pfad prüfen: Ein Laufwerksbuchstabe kann ein Netzlaufwerk sein, ein Ordner eine Verknüpfung in die Cloud
@@ -673,13 +775,19 @@ async function speicherortAendern() {
   };
   const p = pfadPruefen(gewuenscht, regeln);
   if (!p.ok) throw new Hinweis(p.grund);
-  if (existsSync(join(p.pfad, 'datenbank'))) throw new Hinweis(`In diesem Ordner liegt schon eine Datenbank: ${join(p.pfad, 'datenbank')}. Bitte einen anderen Ordner wählen.`);
-  const angelegt = !existsSync(p.pfad);
+  // Den Unterordner legt immer dieses Programm selbst an: So gehört er sicher dem eigenen Benutzer, und kein fremdes
+  // Recht bleibt daran hängen. Einen vorhandenen Ordner nimmt es nur, wenn er leer ist.
+  if (existsSync(p.pfad)) {
+    rmSync(join(p.pfad, 'datenbank.teil'), weg); // Rest eines abgebrochenen Umzugs
+    if (existsSync(join(p.pfad, 'datenbank'))) throw new Hinweis(`In diesem Ordner liegt schon eine Datenbank: ${join(p.pfad, 'datenbank')}. Bitte einen anderen Ordner wählen.`);
+    try { rmdirSync(p.pfad); } catch { throw new Hinweis(`Den Ordner «${p.pfad}» gibt es schon, und er ist nicht leer. Bitte einen anderen Ort wählen oder den Ordner zuerst leeren.`); }
+  }
   let umgezogen = false;
   try {
-    mkdirSync(p.pfad, { recursive: true });
+    mkdirSync(dirname(p.pfad), { recursive: true });
+    mkdirSync(p.pfad); // wirft, wenn inzwischen jemand anders den Ordner angelegt hat
     const nach = echt(p.pfad);
-    if (nach !== p.pfad) { // den Unterordner gab es schon, und er zeigt woanders hin
+    if (nach !== p.pfad) { // zeigt woanders hin als gedacht
       const nochmals = pfadPruefen(nach, regeln);
       if (!nochmals.ok) throw new Hinweis(nochmals.grund);
     }
@@ -690,14 +798,13 @@ async function speicherortAendern() {
       if (nach.startsWith('\\\\')) throw new Hinweis('Die Datenbank darf nicht auf einem Netzlaufwerk liegen. Bitte eine Festplatte in diesem PC wählen.');
       fortschritt('Das Laufwerk wird geprüft …');
       const laufwerk = await laufwerkFragen(nach);
-      protokoll(`Laufwerk für ${nach}: ${JSON.stringify(laufwerk)}`);
+      protokoll(`Laufwerk für ${nach}: ${JSON.stringify({ ...laufwerk, sid: undefined })}`);
       const urteil = laufwerkUrteil(laufwerk);
       if (urteil) throw new Hinweis(urteil);
       if (!laufwerk.BusType) ungeprueft = '\n\nOb diese Festplatte fest eingebaut ist, liess sich nicht prüfen. Externe Festplatten (USB) eignen sich nicht für die laufende Datenbank.';
       sid = laufwerk.sid ?? await benutzerSid();
     }
     if (!schreibbar(nach)) throw new Hinweis('In diesem Ordner darf das Programm nicht schreiben. Bitte einen anderen Ordner wählen.');
-    rmSync(join(nach, 'datenbank.teil'), weg); // Rest eines abgebrochenen Umzugs
     const bytes = datenGroesse();
     const frei = freierPlatz(nach);
     if (frei !== null && frei < bytes * 1.1 + 200e6) throw new Hinweis(`Am neuen Ort ist zu wenig Platz (frei: ${gross(frei)}, nötig: ${gross(bytes * 1.1 + 200e6)}).`);
@@ -709,11 +816,11 @@ async function speicherortAendern() {
     if (response !== 0) return { ok: true, meldung: '' };
     // Ausserhalb des Benutzerordners könnten sonst alle Windows-Konten dieses PCs die Dateien lesen
     if (windows) await nurFuerMich(nach, sid).catch((e) => { protokoll(e.message); throw new Hinweis('Der Ordner liess sich nicht vor anderen Windows-Konten schützen. Bitte einen anderen Ordner wählen.'); });
-    await wartung('Die Daten werden verschoben …', () => umziehen(nach));
+    const rest = await wartung('Die Daten werden verschoben …', () => umziehen(nach));
     umgezogen = true;
-    return { ok: true, meldung: `Die Daten liegen jetzt in: ${nach}` };
+    return { ok: true, meldung: `Die Daten liegen jetzt in: ${nach}${rest ? `. Der alte Ordner liess sich nicht ganz löschen: ${rest}. Das Programm versucht es beim nächsten Start nochmals.` : ''}` };
   } finally {
-    if (angelegt && !umgezogen) { try { rmdirSync(p.pfad); } catch { /* nicht leer oder schon weg */ } }
+    if (!umgezogen && echt(p.pfad) !== echt(datenOrdner())) { try { rmdirSync(p.pfad); } catch { /* nicht leer oder schon weg */ } }
   }
 }
 
@@ -722,20 +829,27 @@ async function umziehen(nach) {
   const vorher = einstellung.datenOrdner;
   const teil = join(nach, 'datenbank.teil');
   const ziel = join(nach, 'datenbank');
+  const zurueck = () => {
+    if (vorher) einstellung.datenOrdner = vorher; else delete einstellung.datenOrdner;
+    delete einstellung.alterOrdner;
+  };
   try {
     fortschritt('Der Server hält an …');
     await diensteStoppen();
     await kopieren(von, teil, (anteil) => fortschritt(`Die Daten werden kopiert und geprüft … ${prozent(anteil, 1)}`));
+    weiter(); // wird das Programm gerade beendet: nicht mehr umstellen, die Daten bleiben am bisherigen Ort
     await mitGeduld(() => renameSync(teil, ziel));
+    // Ab jetzt gilt der neue Ort. Der alte Ordner bleibt, bis der Server am neuen Ort wirklich läuft.
+    einstellung.datenOrdner = nach;
+    einstellung.alterOrdner = von;
+    speichern();
   } catch (e) {
+    zurueck();
     await rm(teil, weg).catch(() => {});
+    await rm(ziel, weg).catch(() => {});
     await wiederStarten();
     throw e;
   }
-  // Ab jetzt gilt der neue Ort. Der alte Ordner bleibt, bis der Server am neuen Ort wirklich läuft.
-  einstellung.datenOrdner = nach;
-  einstellung.alterOrdner = von;
-  speichern();
   try {
     fortschritt('Der Server startet am neuen Ort …');
     await diensteStarten();
@@ -743,14 +857,13 @@ async function umziehen(nach) {
     if (e instanceof Abbruch) throw e; // das Programm wird beendet: Der nächste Start arbeitet am neuen Ort und räumt den alten auf
     protokoll(`Umzug: Start am neuen Ort gescheitert. ${e.stack ?? e.message}`);
     await diensteStoppen(false);
-    if (vorher) einstellung.datenOrdner = vorher; else delete einstellung.datenOrdner;
-    delete einstellung.alterOrdner;
+    zurueck();
     speichern();
     await rm(ziel, weg).catch((x) => protokoll(x.message));
     await wiederStarten();
     throw new Hinweis(`Am neuen Ort liess sich die Datenbank nicht starten. Die Daten liegen weiter am bisherigen Ort. Einzelheiten stehen im Protokoll: ${protokollDatei}`);
   }
-  await alterOrdnerWeg();
+  return alterOrdnerWeg();
 }
 
 function datenZeigen() {
@@ -762,15 +875,15 @@ function datenZeigen() {
   });
   f.removeMenu();
   datenFenster = { fenster: f, url: '' };
-  // Während einer Arbeit bleibt das Fenster offen (ausser das Programm wird beendet)
-  f.on('close', (e) => { if (inWartung && !amBeenden && !schluss) e.preventDefault(); });
+  // Solange eine Arbeit aus diesem Fenster läuft, bleibt es offen (ausser das Programm wird beendet)
+  f.on('close', (e) => { if ((inWartung || datenLauf) && !amBeenden && !schluss) e.preventDefault(); });
   f.on('closed', () => { datenFenster = null; gewaehlt = null; });
   f.webContents.on('will-navigate', (e) => e.preventDefault());
   f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   return f.loadFile(join(hier, 'daten.html')).then(() => { if (datenFenster) datenFenster.url = f.webContents.getURL(); }, () => f.destroy());
 }
 
-/** Aufrufe aus dem Fenster «Daten und Sicherung». Antwort immer { ok, meldung, … }. */
+/** Aufrufe aus dem Fenster «Daten und Sicherung». Antwort immer { ok, meldung, … }. Immer nur ein Aufruf gleichzeitig. */
 function datenRuf(name, tun) {
   ipcMain.handle(`daten:${name}`, async (e, ...werte) => {
     const inhalt = datenFenster?.fenster.webContents;
@@ -778,23 +891,30 @@ function datenRuf(name, tun) {
     if (inhalt && !datenFenster.url && /^file:.*\/daten\.html$/.test(inhalt.getURL())) datenFenster.url = inhalt.getURL();
     if (!inhalt || !datenFenster.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== datenFenster.url) throw new Error('Nicht erlaubt');
     if (!istServer() || !bereit || schluss) return { ok: false, meldung: 'Das geht im Moment nicht.' };
-    try {
-      return await tun(...werte);
-    } catch (x) {
-      if (x instanceof Abbruch) return { ok: false, meldung: 'Abgebrochen: Das Programm wird beendet.' };
-      if (x instanceof Hinweis) return { ok: false, meldung: x.message };
-      protokoll(x.stack ?? x.message);
-      return { ok: false, meldung: fehlerText(x) };
-    }
+    if (name === 'stand') return tun();
+    if (datenLauf) return { ok: false, meldung: 'Es läuft schon eine Arbeit. Bitte warten.' };
+    letzterStand = '';
+    const lauf = (async () => {
+      try {
+        return await tun(...werte);
+      } catch (x) {
+        if (x instanceof Abbruch) return { ok: false, meldung: 'Abgebrochen: Das Programm wird beendet.' };
+        if (x instanceof Hinweis) return { ok: false, meldung: x.message };
+        protokoll(x.stack ?? x.message);
+        return { ok: false, meldung: fehlerText(x) };
+      }
+    })();
+    datenLauf = lauf.finally(() => { datenLauf = null; });
+    return lauf;
   });
 }
 datenRuf('stand', () => ({
-  ok: true, datenOrdner: datenOrdner(), sicherungOrdner: einstellung.sicherungOrdner ?? '', passwortGesetzt: !!geheim?.sicherungPasswort, passwortMin: PASSWORT_MIN,
-  letzte: einstellung.letzteSicherung ?? null, kopie: einstellung.vorEinspielen ?? null,
+  ok: true, datenOrdner: datenOrdner(), sicherungOrdner: einstellung.sicherungOrdner ?? '', passwortGesetzt: !!geheim?.sicherungPasswort, passwortSeit: einstellung.passwortSeit ?? null,
+  passwortMin: PASSWORT_MIN, letzte: einstellung.letzteSicherung ?? null, kopie: einstellung.vorEinspielen ? { ordner: einstellung.vorEinspielen.ordner, am: einstellung.vorEinspielen.am } : null,
 }));
 datenRuf('speicherort', speicherortAendern);
 datenRuf('ziel', async () => {
-  const vorgabe = einstellung.sicherungOrdner && existsSync(einstellung.sicherungOrdner) ? { defaultPath: einstellung.sicherungOrdner } : {};
+  const vorgabe = einstellung.sicherungOrdner && await ordnerDa(einstellung.sicherungOrdner) ? { defaultPath: einstellung.sicherungOrdner } : {};
   const { canceled, filePaths } = await dialog.showOpenDialog(datenFenster.fenster, { title: 'Ordner für die Sicherungen wählen', buttonLabel: 'Diesen Ordner wählen', ...vorgabe, properties: ['openDirectory', 'dontAddToRecent'] });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
   const p = pfadPruefen(echt(filePaths[0]), { art: 'sicherung', quelle: echt(dbOrdner()) });
@@ -807,23 +927,25 @@ datenRuf('ziel', async () => {
 });
 datenRuf('passwort', (passwort) => {
   if (typeof passwort !== 'string' || [...passwort.normalize('NFC')].length < PASSWORT_MIN) throw new Hinweis(`Das Passwort braucht mindestens ${PASSWORT_MIN} Zeichen.`);
+  if (/[\u0000-\u001f\u007f]/.test(passwort)) throw new Hinweis('Das Passwort enthält ein unsichtbares Zeichen (zum Beispiel einen Zeilenumbruch). Bitte neu eintippen.');
   geheim = { ...geheim, sicherungPasswort: passwort };
   geheimSchreiben(geheim);
+  einstellung.passwortSeit = new Date().toISOString(); // so fällt auf, wenn jemand das Passwort geändert hat
+  speichern();
   return { ok: true, meldung: 'Das Sicherungs-Passwort ist festgelegt. Bitte auf Papier notieren und getrennt von den Sicherungen aufbewahren.' };
 });
 datenRuf('sichern', sicherungErstellen);
 datenRuf('waehlen', async () => {
-  const vorgabe = einstellung.sicherungOrdner && existsSync(einstellung.sicherungOrdner) ? { defaultPath: einstellung.sicherungOrdner } : {};
+  const vorgabe = einstellung.sicherungOrdner && await ordnerDa(einstellung.sicherungOrdner) ? { defaultPath: einstellung.sicherungOrdner } : {};
   const { canceled, filePaths } = await dialog.showOpenDialog(datenFenster.fenster, {
     title: 'Sicherung auswählen', buttonLabel: 'Auswählen', ...vorgabe, filters: [{ name: 'Sicherung von Rapport CRM', extensions: ['rcs'] }], properties: ['openFile', 'dontAddToRecent'],
   });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
   const k = await sicherungKopf(filePaths[0]); // ohne Passwort lesbar, noch ungeprüft: nur als Text zeigen
   gewaehlt = filePaths[0];
-  const am = new Date(String(k.meta.erstellt));
   return {
     ok: true, meldung: '', gewaehlt: true,
-    beschreibung: `${basename(gewaehlt)} · erstellt am ${Number.isNaN(am.getTime()) ? '?' : am.toLocaleString('de-CH', { dateStyle: 'medium', timeStyle: 'short' })} · Server «${String(k.meta.server ?? '?')}» · Version ${String(k.meta.version ?? '?')} · ${gross(k.bytes)} Daten`,
+    beschreibung: `${basename(gewaehlt)} · erstellt am ${tagZeit(k.meta.erstellt)} · Server «${String(k.meta.server ?? '?')}» · Version ${String(k.meta.version ?? '?')} · ${gross(k.bytes)} Daten`,
   };
 });
 datenRuf('einspielen', sicherungEinspielen);
@@ -835,7 +957,10 @@ datenRuf('kopieLoeschen', async () => {
     detail: `${k.ordner}\n\nDas lässt sich nicht rückgängig machen.`, buttons: ['Kopie löschen', 'Abbrechen'], defaultId: 1, cancelId: 1,
   });
   if (response !== 0) return { ok: true, meldung: '' };
-  await kopieWeg();
+  await vorletzteWeg();
+  await kopieEntfernen(k);
+  if (einstellung.vorEinspielen?.davor) einstellung.vorEinspielen = { ...einstellung.vorEinspielen.davor, am: null }; else delete einstellung.vorEinspielen;
+  speichern();
   return { ok: true, meldung: 'Die Kopie ist gelöscht.' };
 });
 
@@ -1016,40 +1141,69 @@ async function aufraeumen() {
   if (pgLaeuft) await pgCtl(['stop', '-m', 'fast', '-w']).catch((e) => protokoll(e.message));
 }
 
+/** «Ohne diese Daten starten»: leere Datenbank im Standard-Ordner. Nichts wird gelöscht: Was dort noch liegt,
+ *  bekommt einen anderen Namen. Antwort false: doch nicht (Rückfrage abgebrochen). */
+async function ohneDatenStarten(schluesselWeg) {
+  const { response } = await frage({
+    type: 'warning', title: 'Rapport CRM', message: 'Wirklich ohne die bisherigen Daten starten?',
+    detail: 'Das Programm legt eine leere Datenbank mit Testdaten an und arbeitet danach nur noch damit, auch wenn das Laufwerk später wieder da ist.\n\nDie bisherigen Daten werden nicht gelöscht. Ins Programm zurück kommen sie aber nur über eine Sicherung (Datei › Daten und Sicherung › Sicherung einspielen).',
+    buttons: ['Ohne diese Daten starten', 'Abbrechen'], defaultId: 1, cancelId: 1,
+  });
+  if (response !== 0) return false;
+  const zeit = stempel();
+  protokoll(`Ohne die bisherigen Daten gestartet. Bisheriger Ordner der Datenbank: ${dbOrdner()}`);
+  await pgCtl(['stop', '-m', 'fast', '-w']).catch(() => {}); // falls sie nach einem gescheiterten Start doch noch läuft
+  for (const feld of ['datenOrdner', 'datenbankDa', 'alterOrdner', 'letzteSicherung']) delete einstellung[feld];
+  // Was im Standard-Ordner liegt, bleibt unter anderem Namen erhalten
+  if (existsSync(dbOrdner())) geduldig(() => renameSync(dbOrdner(), `${dbOrdner()}.alt-${zeit}`));
+  if (schluesselWeg && existsSync(schluesselDatei)) geduldig(() => renameSync(schluesselDatei, `${schluesselDatei}.alt-${zeit}`));
+  rmSync(wartungDatei, { force: true });
+  rmSync(`${schluesselDatei}.neu`, { force: true });
+  speichern();
+  return true;
+}
+
 function fehlerEnde(e) {
   if (schluss || amBeenden || e instanceof Abbruch) return;
   protokoll(e.stack ?? e.message);
   if (e instanceof DatenFehlen) {
     const neuBeginnen = '«Ohne diese Daten starten» legt im Standard-Ordner dieses PCs eine leere Datenbank mit Testdaten an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.';
-    frage({
-      type: 'error', title: 'Rapport CRM', message: e.schluessel ? 'Die Schlüssel zu den Daten lassen sich nicht lesen' : 'Der Ordner mit den Daten wurde nicht gefunden',
-      detail: e.schluessel
-        ? `${e.pfad}\n\nDas kommt vor, wenn ein Administrator das Windows-Passwort zurückgesetzt hat oder die Datei fehlt. Ohne die Schlüssel lässt sich die Datenbank nicht öffnen.\n\n${neuBeginnen}`
-        : `${e.pfad}\n\nIst das Laufwerk angeschlossen und entsperrt? Dann «Erneut versuchen».\n\n${neuBeginnen}`,
-      buttons: ['Erneut versuchen', 'Ohne diese Daten starten', 'Beenden'], defaultId: 0, cancelId: 2,
-    }).then(({ response }) => {
-      if (response === 1) {
-        const zeit = stempel();
-        delete einstellung.datenOrdner;
-        delete einstellung.datenbankDa;
-        // Was im Standard-Ordner noch liegt, bleibt unter anderem Namen erhalten
-        if (existsSync(dbOrdner())) renameSync(dbOrdner(), `${dbOrdner()}.alt-${zeit}`);
-        if (e.schluessel && existsSync(schluesselDatei)) renameSync(schluesselDatei, `${schluesselDatei}.alt-${zeit}`);
-        rmSync(wartungDatei, { force: true });
-        rmSync(`${schluesselDatei}.neu`, { force: true });
-        speichern();
+    (async () => {
+      for (;;) {
+        const { response } = await frage({
+          type: 'error', title: 'Rapport CRM', message: e.schluessel ? 'Die Schlüssel zu den Daten lassen sich nicht lesen' : 'Der Ordner mit den Daten wurde nicht gefunden',
+          detail: e.schluessel
+            ? `${e.pfad}\n\nDas kommt vor, wenn ein Administrator das Windows-Passwort zurückgesetzt hat oder die Datei fehlt. Ohne die Schlüssel lässt sich die Datenbank nicht öffnen.\n\n${neuBeginnen}`
+            : `${e.pfad}\n\nIst das Laufwerk angeschlossen und entsperrt? Dann «Erneut versuchen».\n\n${neuBeginnen}`,
+          buttons: ['Erneut versuchen', 'Ohne diese Daten starten', 'Beenden'], defaultId: 0, cancelId: 2,
+        });
+        if (response === 2) break;
+        if (response === 0 || await ohneDatenStarten(e.schluessel)) { neuStart = true; break; }
       }
-      if (response !== 2) neuStart = true;
       app.quit();
-    }).catch((x) => { protokoll(x.message); app.quit(); });
+    })().catch((x) => { protokoll(x.stack ?? x.message); app.quit(); });
     return;
   }
-  // Server lässt sich nicht starten: Weg zurück zur Auswahl anbieten, sonst käme bei jedem Start derselbe Fehler
+  // Server lässt sich nicht starten: Weg zurück zur Auswahl anbieten, sonst käme bei jedem Start derselbe Fehler.
+  // Scheitert schon der Start der Datenbank (beschädigt), braucht es auch den Weg zum Einspielen einer Sicherung.
   if (istServer() && !bereit) {
-    frage({
-      type: 'error', title: 'Rapport CRM', message: 'Rapport CRM konnte nicht als Server starten',
-      detail: `${e.message}\n\nProtokoll: ${protokollDatei}`, buttons: ['Verbindung ändern', 'Beenden'], defaultId: 1, cancelId: 1,
-    }).then(({ response }) => (response === 0 ? neuEinrichten() : app.quit()), () => app.quit());
+    const ohne = e.dbStart && einstellung.datenbankDa;
+    (async () => {
+      for (;;) {
+        const { response } = await frage({
+          type: 'error', title: 'Rapport CRM', message: 'Rapport CRM konnte nicht als Server starten',
+          detail: `${e.message}\n\n${ohne ? 'Die Datenbank lässt sich nicht starten. «Ohne diese Daten starten» legt eine leere Datenbank mit Testdaten an. Danach lässt sich eine Sicherung einspielen (Datei › Daten und Sicherung). Die bisherigen Dateien werden dabei nicht gelöscht.\n\n' : ''}Protokoll: ${protokollDatei}`,
+          buttons: ['Verbindung ändern', ...(ohne ? ['Ohne diese Daten starten'] : []), 'Beenden'], defaultId: ohne ? 2 : 1, cancelId: ohne ? 2 : 1,
+        });
+        if (response === 0) return neuEinrichten();
+        if (ohne && response === 1) {
+          if (!await ohneDatenStarten(false)) continue;
+          neuStart = true;
+        }
+        break;
+      }
+      return app.quit();
+    })().catch((x) => { protokoll(x.stack ?? x.message); app.quit(); });
     return;
   }
   dialog.showErrorBox('Rapport CRM konnte nicht starten', `${e.message}\n\nProtokoll: ${protokollDatei}`);
@@ -1116,7 +1270,7 @@ async function beenden() {
 function menue() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Datei', submenu: [
-      ...(istServer() ? [{ label: 'Daten und Sicherung …', id: 'daten', click: () => { datenZeigen(); } }, { type: 'separator' }] : []),
+      ...(istServer() ? [{ label: 'Daten und Sicherung …', id: 'daten', enabled: bereit, click: () => { datenZeigen(); } }, { type: 'separator' }] : []),
       { label: 'Verbindung ändern …', enabled: !!einstellung.art, click: async () => {
         const { response } = await frage({
           type: 'question', title: 'Verbindung ändern', message: 'Neu wählen, ob dieser PC der Server ist oder sich mit einem Server verbindet?',
@@ -1187,14 +1341,6 @@ function fensterOeffnen() {
   // Fremde Adressen (E-Mail, Telefon, Webseiten) öffnet das Standardprogramm des Computers
   inhalt.setWindowOpenHandler(({ url }) => { if (!fremd(url)) return { action: 'allow' }; aussen(url); return { action: 'deny' }; });
   inhalt.on('will-navigate', (e, url) => { if (fremd(url)) { e.preventDefault(); aussen(url); } });
-  // Die Web-App warnt vor ungespeicherten Änderungen: hier als Rückfrage
-  inhalt.on('will-prevent-unload', (e) => {
-    const wahl = dialog.showMessageBoxSync(fenster, {
-      type: 'question', buttons: ['Bleiben', 'Verlassen'], defaultId: 0, cancelId: 0,
-      message: 'Es gibt ungespeicherte Änderungen.', detail: 'Wirklich verlassen? Die Änderungen gehen verloren.',
-    });
-    if (wahl === 1) e.preventDefault(); else { amBeenden = false; neuWahl = false; beiBleiben?.(); }
-  });
   // Rechtsklick wie im Browser
   inhalt.on('context-menu', (_e, p) => {
     const punkte = [];
@@ -1224,7 +1370,19 @@ function fensterOeffnen() {
 async function start() {
   mkdirSync(daten, { recursive: true });
   if (existsSync(protokollDatei) && statSync(protokollDatei).size > 2_000_000) rmSync(protokollDatei);
-  try { einstellung = JSON.parse(readFileSync(einstellungDatei, 'utf8')); } catch { einstellung = {}; }
+  try {
+    einstellung = JSON.parse(geduldig(() => readFileSync(einstellungDatei, 'utf8')));
+  } catch (e) {
+    // Nur «gibt es nicht» ist ein erster Start. Sonst stehen dort der Speicherort der Daten und der Schutz vor einer
+    // leeren Datenbank: nicht überschreiben, sondern melden.
+    if (e.code !== 'ENOENT') {
+      protokoll(`Einstellungen: ${e.message}`);
+      dialog.showErrorBox('Rapport CRM', `Die Einstellungen lassen sich nicht lesen. Bitte Rapport CRM nochmals starten.\n\n${einstellungDatei}\n${e.message}`);
+      app.quit();
+      return;
+    }
+    einstellung = {};
+  }
   einstellung.id ??= randomUUID(); // Kennung dieses PCs als Server: so finden ihn die anderen wieder
   menue();
   if (!einstellung.art) {
@@ -1238,6 +1396,7 @@ async function start() {
   await startLauf;
   if (schluss || !adresse) return;
   bereit = true;
+  menue(); // jetzt ist «Daten und Sicherung» wählbar
   if (!fenster) return; // Fenster während des Starts geschlossen: das Programm beendet sich
   await fenster.loadURL(adresse).catch(() => {});
   if (istServer() && netzOffen && !einstellung.adresseGezeigt) {
@@ -1249,6 +1408,25 @@ async function start() {
   const angemeldet = await fenster?.webContents.executeJavaScript("fetch('/api/me').then((r) => r.ok, () => false)").catch(() => true);
   if (angemeldet === false) await anmeldungZeigen();
 }
+
+// Die Web-App warnt vor ungespeicherten Änderungen: hier als Rückfrage. Für alle Fenster (auch solche, die die
+// Web-App selbst öffnet): Ohne Rückfrage würde so ein Fenster das Beenden still abbrechen.
+app.on('web-contents-created', (_ereignis, inhalt) => {
+  inhalt.on('will-prevent-unload', (e) => {
+    const f = BrowserWindow.fromWebContents(inhalt);
+    const optionen = {
+      type: 'question', buttons: ['Bleiben', 'Verlassen'], defaultId: 0, cancelId: 0,
+      message: 'Es gibt ungespeicherte Änderungen.', detail: 'Wirklich verlassen? Die Änderungen gehen verloren.',
+    };
+    const wahl = f ? dialog.showMessageBoxSync(f, optionen) : dialog.showMessageBoxSync(optionen);
+    if (wahl === 1) { e.preventDefault(); return; }
+    amBeenden = false;
+    neuWahl = false;
+    if (f && f === fenster) beiBleiben?.();
+    // Das Beenden ist abgebrochen. Stand der Server gerade für eine Arbeit still, läuft er jetzt wieder an.
+    if (istServer() && bereit && !schluss && !wartungLauf && !diensteLaufen()) wiederStarten(true).catch(() => {});
+  });
+});
 
 app.setAppUserModelId('ch.rapport-crm.desktop');
 if (!app.requestSingleInstanceLock()) {

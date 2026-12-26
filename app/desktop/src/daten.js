@@ -25,11 +25,12 @@ function zeigen(s) {
   passwortGesetzt = s.passwortGesetzt;
   $('datenOrdner').textContent = s.datenOrdner;
   $('zielOrdner').textContent = s.sicherungOrdner || 'Noch kein Ordner gewählt';
+  $('passwortText').textContent = s.passwortSeit ? `Das Passwort ist festgelegt (seit ${datum(s.passwortSeit).split(',')[0]}).` : 'Das Passwort ist festgelegt.';
   passwortFeld(!passwortGesetzt);
   $('letzte').textContent = s.letzte ? `${datum(s.letzte.am)} (${name(s.letzte.datei)})` : 'noch keine';
   $('sichern').disabled = !s.sicherungOrdner || !s.passwortGesetzt;
   $('kopie').hidden = !s.kopie;
-  if (s.kopie) { $('kopieOrdner').textContent = s.kopie.ordner; $('kopieAm').textContent = datum(s.kopie.am); }
+  if (s.kopie) { $('kopieOrdner').textContent = s.kopie.ordner; $('kopieAm').textContent = s.kopie.am ? datum(s.kopie.am) : 'älter'; }
 }
 
 /** Eine Arbeit ausführen: Knöpfe sperren, Ergebnis zeigen, Stand neu laden */
@@ -74,10 +75,11 @@ $('waehlen').addEventListener('click', async () => {
 $('einspielForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const pw = $('pwE').value;
-  if (!gewaehlt || !pw) return;
+  if (!gewaehlt) return;
+  if (!pw) { melden('Bitte das Passwort der Sicherung eingeben.', 'schlecht'); $('pwE').focus(); return; }
   $('pwE').value = '';
   const ergebnis = await arbeit(() => window.rapport.einspielen(pw), 'Das Passwort wird geprüft …');
-  if (ergebnis?.ok && ergebnis.meldung) { gewaehlt = false; $('einspielForm').hidden = true; }
+  if (ergebnis?.ok && ergebnis.meldung) { gewaehlt = false; $('einspielForm').hidden = true; } else $('pwE').focus();
 });
 $('kopieLoeschen').addEventListener('click', () => arbeit(() => window.rapport.kopieLoeschen(), ''));
 

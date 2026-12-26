@@ -33,6 +33,7 @@ const TIEFE_MAX = 64;
 const GEHEIM_MAX = 1024 * 1024;
 const EINTRAEGE_MAX = 2_000_000;
 const LESE_STUECK = 256 * 1024;
+const PROBE = 16 * 1024;
 const RESERVE = 64 * 1024 * 1024; // so viel Platz muss beim Einspielen über den Daten frei bleiben
 const WEG = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }; // Windows gibt Dateien manchmal spät frei (Virenscanner)
 
@@ -40,7 +41,7 @@ const gibtEs = (pfad) => lstat(pfad).then(() => true, () => false);
 const packen = promisify(deflateRaw);
 const entpacken = promisify(inflateRaw);
 
-/** Fehler mit Kennung: PASSWORT, PASSWORT_KURZ, FORMAT, BESCHAEDIGT, QUELLE, ZIEL, PLATZ */
+/** Fehler mit Kennung: PASSWORT, PASSWORT_KURZ, PASSWORT_ZEICHEN, FORMAT, BESCHAEDIGT, QUELLE, ZIEL, PLATZ */
 export class SicherungFehler extends Error {
   constructor(code, text, cause) {
     super(text, cause ? { cause } : undefined);
@@ -56,6 +57,7 @@ const kaputt = (was) => new SicherungFehler('BESCHAEDIGT', `Die Sicherung ist be
 const RESERVIERT = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i;
 // Steuerzeichen und was Windows in Namen nicht kennt. Der Doppelpunkt wäre dort ein Laufwerk oder ein zweiter Datenstrom.
 const VERBOTEN = /[\u0000-\u001f\u007f<>:"/\\|?*]/;
+const STEUERZEICHEN = /[\u0000-\u001f\u007f]/;
 
 /** Ein Pfad im Behälter: Namen mit «/» getrennt. Wirft, wenn er auf Windows oder Linux nicht sicher anzulegen ist. */
 function pfadPruefen(rel, fehler) {
@@ -126,6 +128,8 @@ async function kopfLesen(fh) {
  *  Die zwei Schlüssel sind getrennte HKDF-Ableitungen: Das Siegel im Kopf verrät nichts über den Daten-Schlüssel. */
 function ableiten(passwort, salz, N) {
   if (typeof passwort !== 'string') throw new TypeError('passwort fehlt');
+  // scrypt beginnt mit HMAC, und HMAC füllt kurze Schlüssel mit Null-Bytes auf: «abc» und «abc\0» wären dasselbe Passwort
+  if (STEUERZEICHEN.test(passwort)) throw new SicherungFehler('PASSWORT', 'Das Passwort stimmt nicht.');
   // NFC: dasselbe Passwort ergibt auf jedem Computer dieselben Bytes (ä als ein oder als zwei Zeichen)
   const pw = Buffer.from(passwort.normalize('NFC'), 'utf8');
   return new Promise((ok, fehler) => {
@@ -243,7 +247,11 @@ async function bloeckeSchreiben(fh, klar, schluessel, aad, signal) {
     signal?.throwIfAborted();
     if (nr >= 2 ** 32) throw new SicherungFehler('QUELLE', 'Die Daten sind zu gross für eine Sicherung.');
     const roh = puffer.subarray(0, voll);
-    const klein = await packen(roh, { level: 1 }); // Stufe 1: schnell, Datenbankdateien werden trotzdem viel kleiner
+    // Packen mit Stufe 1: schnell, Datenbankdateien werden trotzdem viel kleiner. Zuerst eine Probe vom Anfang:
+    // Was sich nicht packen lässt (Verschlüsseltes, PDF, Bilder), bleibt roh. Das spart dort fast die ganze Rechenzeit.
+    const probe = roh.subarray(0, PROBE);
+    const lohnt = voll <= PROBE || (await packen(probe, { level: 1 })).length < 0.9 * PROBE;
+    const klein = lohnt ? await packen(roh, { level: 1 }) : roh;
     const [art, inhalt] = klein.length < voll ? [1, klein] : [0, roh];
     const c = createCipheriv('aes-256-gcm', schluessel, nonce(nr++, letzter), { authTagLength: SIEGEL });
     c.setAAD(aad);
@@ -277,6 +285,7 @@ export async function sichern({ ordner, datei, passwort, geheim = {}, meta = {},
   if (typeof passwort !== 'string' || [...passwort.normalize('NFC')].length < PASSWORT_MIN) {
     throw new SicherungFehler('PASSWORT_KURZ', `Das Passwort braucht mindestens ${PASSWORT_MIN} Zeichen.`);
   }
+  if (STEUERZEICHEN.test(passwort)) throw new SicherungFehler('PASSWORT_ZEICHEN', 'Das Passwort enthält ein unsichtbares Zeichen (zum Beispiel einen Zeilenumbruch).');
   const quelle = resolve(ordner);
   const ziel = resolve(datei);
   const teil = `${ziel}.teil`;
@@ -294,22 +303,22 @@ export async function sichern({ ordner, datei, passwort, geheim = {}, meta = {},
     bytes: liste.reduce((s, e) => s + (e.groesse ?? 0), 0),
   };
   const salz = randomBytes(32);
-  const kopf = Buffer.concat([MAGIE, Buffer.from(`${JSON.stringify({
+  const kopfRoh = Buffer.concat([MAGIE, Buffer.from(`${JSON.stringify({
     format: 'rapport-crm-sicherung', version: 1,
     kdf: { art: 'scrypt', N: SCRYPT_N, r: 8, p: 1, salz: salz.toString('base64') },
     chiffre: 'aes-256-gcm', block: BLOCK, ...mengen, meta: angaben,
   })}\n`)]);
-  if (kopf.length > MAGIE.length + KOPF_MAX) throw new TypeError('meta ist zu gross');
+  if (kopfRoh.length > MAGIE.length + KOPF_MAX) throw new TypeError('meta ist zu gross');
 
   await rm(teil, WEG); // Rest eines früheren Abbruchs
   let s;
   try {
     s = await ableiten(passwort, salz, SCRYPT_N);
-    const siegel = createHmac('sha256', s.kopf).update(kopf).digest();
+    const siegel = createHmac('sha256', s.kopf).update(kopfRoh).digest();
     const melden = melder(fortschritt, 'packen', mengen.bytes);
     const fh = await open(teil, 'wx', 0o600);
     try {
-      await ganzSchreiben(fh, Buffer.concat([kopf, siegel]));
+      await ganzSchreiben(fh, Buffer.concat([kopfRoh, siegel]));
       await bloeckeSchreiben(fh, saetze(liste, geheimBytes, melden), s.daten, siegel, signal);
       await fh.sync(); // wirklich auf dem Datenträger, bevor die Datei ihren richtigen Namen bekommt
     } finally {
@@ -365,7 +374,8 @@ async function* bloeckeLesen(fh, ab, groesse, schluessel, aad, signal) {
     if (klar[0] === 1) {
       try { daten = await entpacken(daten, { maxOutputLength: BLOCK, rejectGarbageAfterEnd: true }); } catch { throw kaputt(`Block ${nr + 1} lässt sich nicht entpacken`); }
     } else if (klar[0] !== 0) throw kaputt('Blockart');
-    if (daten.length > BLOCK || (!letzter && daten.length !== BLOCK)) throw kaputt('Blockgrösse');
+    // Jeder Block ausser dem letzten ist genau voll, und ein leerer Block kommt nur in einer leeren Datei vor
+    if (daten.length > BLOCK || (!letzter && daten.length !== BLOCK) || (nr > 0 && !daten.length)) throw kaputt('Blockgrösse');
     yield daten;
     if (letzter) return;
   }
@@ -403,7 +413,7 @@ class Leser {
 }
 
 /** Liest die Sätze und reicht sie an die Senke. Prüft alles, auch wenn die Blöcke schon echt sind (doppelter Boden). */
-async function auspacken(leser, kopf, senke, melden) {
+async function auspacken(leser, k, senke, melden) {
   if ((await leser.genau(1))[0] !== 0x47) throw kaputt('Anfang fehlt'); // G
   const laenge = (await leser.genau(4)).readUInt32BE();
   if (laenge > GEHEIM_MAX) throw kaputt('Anfang zu gross');
@@ -436,24 +446,24 @@ async function auspacken(leser, kopf, senke, melden) {
     if (offen.at(-1).zuletzt !== null && key <= offen.at(-1).zuletzt) throw kaputt('Name doppelt oder falsche Reihenfolge');
     offen.at(-1).zuletzt = key;
     if (art === 0x4f) {
-      if (++ordner > kopf.ordner) throw kaputt('mehr Ordner als angegeben');
+      if (++ordner > k.ordner) throw kaputt('mehr Ordner als angegeben');
       offen.push({ pfad: rel, zuletzt: null });
       await senke.ordner?.(teile);
       continue;
     }
     const gross = (await leser.genau(8)).readBigUInt64BE();
     // Nie mehr schreiben, als der Kopf angibt: so füllt auch eine präparierte Datei den Datenträger nicht
-    if (++dateien > kopf.dateien || gross > BigInt(kopf.bytes - bytes)) throw kaputt('mehr Daten als angegeben');
+    if (++dateien > k.dateien || gross > BigInt(k.bytes - bytes)) throw kaputt('mehr Daten als angegeben');
     const anfang = bytes;
     const inhalt = leser.strecke(Number(gross));
     if (senke.datei) await senke.datei(teile, inhalt, (m) => melden(anfang + m));
     else for await (const b of inhalt) melden(bytes += b.length);
     bytes = anfang + Number(gross);
   }
-  if (dateien !== kopf.dateien || ordner !== kopf.ordner || bytes !== kopf.bytes) throw kaputt('Mengen stimmen nicht');
+  if (dateien !== k.dateien || ordner !== k.ordner || bytes !== k.bytes) throw kaputt('Mengen stimmen nicht');
   if (!await leser.amEnde()) throw kaputt('Daten nach dem Ende');
   melden(bytes, true);
-  return { meta: kopf.meta, geheim, dateien, ordner, bytes };
+  return { meta: k.meta, geheim, dateien, ordner, bytes };
 }
 
 async function lesen({ datei, passwort, senke, fortschritt, phase, signal }) {
@@ -461,14 +471,14 @@ async function lesen({ datei, passwort, senke, fortschritt, phase, signal }) {
   let s;
   let bloecke;
   try {
-    const { kopf, roh, siegel, ab } = await kopfLesen(fh);
-    s = await ableiten(passwort, kopf.salz, kopf.N);
+    const { kopf: k, roh, siegel, ab } = await kopfLesen(fh);
+    s = await ableiten(passwort, k.salz, k.N);
     if (!timingSafeEqual(createHmac('sha256', s.kopf).update(roh).digest(), siegel)) {
       throw new SicherungFehler('PASSWORT', 'Das Passwort stimmt nicht. (Oder der Anfang der Datei ist beschädigt.)');
     }
-    await senke.platz?.(kopf.bytes);
+    await senke.platz?.(k.bytes);
     bloecke = bloeckeLesen(fh, ab, (await fh.stat()).size, s.daten, siegel, signal);
-    return await auspacken(new Leser(bloecke), kopf, senke, melder(fortschritt, phase, kopf.bytes));
+    return await auspacken(new Leser(bloecke), k, senke, melder(fortschritt, phase, k.bytes));
   } finally {
     await bloecke?.return().catch(() => {});
     vergessen(s);
@@ -503,6 +513,9 @@ export async function passwortStimmt({ datei, passwort }) {
     const { kopf: k, roh, siegel } = await kopfLesen(fh);
     s = await ableiten(passwort, k.salz, k.N);
     return timingSafeEqual(createHmac('sha256', s.kopf).update(roh).digest(), siegel);
+  } catch (e) {
+    if (e?.code === 'PASSWORT') return false;
+    throw e;
   } finally {
     vergessen(s);
     await fh.close();

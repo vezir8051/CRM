@@ -45,7 +45,7 @@
   <div class="zeile"><span class="pfad" id="zielOrdner"></span><button class="knopf leise" id="ziel" type="button">Ordner wählen …</button></div>
 
   <label>Sicherungs-Passwort</label>
-  <div class="zeile" id="passwortDa" hidden><span class="klein">Das Passwort ist festgelegt.</span><button class="knopf leise" id="passwortAendern" type="button">Passwort ändern</button></div>
+  <div class="zeile" id="passwortDa" hidden><span class="klein" id="passwortText">Das Passwort ist festgelegt.</span><button class="knopf leise" id="passwortAendern" type="button">Passwort ändern</button></div>
   <form id="passwortNeu" hidden>
     <div class="zwei">
       <div><label for="pw1" id="pw1Text">Neues Passwort</label><input id="pw1" type="password" autocomplete="new-password"></div>
@@ -61,7 +61,7 @@
 
 <section>
   <h2>Sicherung einspielen</h2>
-  <p class="klein">Ersetzt die heutigen Daten durch den Stand einer Sicherung. Die heutigen Daten bleiben als Kopie auf diesem PC liegen.</p>
+  <p class="klein">Ersetzt die heutigen Daten durch den Stand einer Sicherung. Die heutigen Daten bleiben zur Sicherheit als Kopie auf diesem PC liegen, immer nur die vom letzten Einspielen. Das Programm kann diese Kopie nicht selbst wieder einsetzen: Wer zurück können will, erstellt vorher eine Sicherung.</p>
   <button class="knopf leise" id="waehlen" type="button">Sicherung auswählen …</button>
   <form id="einspielForm" hidden>
     <p style="margin-top:10px" class="klein">Gewählt: <span id="gewaehlt"></span></p>

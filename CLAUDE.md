@@ -92,6 +92,12 @@ Offen:
   Honorar), 4. Vorlagen-Kontrolle.
 - **Lohnsperre:** hält heute auch die Faktura zurück, weil die Freigabe beides zusammen macht. Entscheid steht aus.
 - **«Keine Mahnung verschicken»** blockiert nichts: es gibt noch keinen Mahnlauf.
+- **Desktop «Daten und Sicherung» (Version 0.3.0, auf Windows bei GitHub geprüft), bewusst offen gelassen:**
+  Das Fenster kann jeder öffnen, der am Server-PC sitzt (Schutz nach Rolle kommt mit eigenen Benutzern).
+  Die Kopie von vor dem Einspielen lässt sich nur löschen, nicht vom Programm wieder einsetzen. Nach «Ohne diese
+  Daten starten» gibt es keinen Knopf, einen vorhandenen Datenordner wieder anzuhängen (nur über eine Sicherung).
+  Einspielen heisst der Datei vertrauen: nur eigene Sicherungen. Nicht geprüft sind eine echte zweite Festplatte,
+  USB-Datenträger, NAS, ein Windows-Konto ohne Administrator-Rechte und zwei echte PCs.
 - **Desktop, danach:** Schritt 4 eigene
   Benutzer, verschlüsselte Verbindung (heute HTTP im Büronetz: nur Testdaten), Zertifikat für die Installationsdatei.
   Vor echten Daten ausserdem: Login-Sperre nicht nur pro Konto (ein PC kann heute alle Konten sperren), und der

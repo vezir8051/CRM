@@ -399,7 +399,9 @@ async function aufraeumen() {
   // Geheimnisse: der Code, der Schlüssel dieses PCs und das Geheimnis des Servers stehen in keiner lesbaren Datei (Werte nie ausgeben)
   const geschuetzt = (e, d) => e.evaluate(({ safeStorage }, datei) => { const r = process.getBuiltinModule('node:fs').readFileSync(datei); return JSON.parse(r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r)); }, d);
   const pcSchluesselText = (await geschuetzt(client, path.join(clientOrdner, 'verbindung'))).schluessel;
-  const serverGeheim = (await geschuetzt(server, path.join(serverOrdner, 'schluessel'))).pcGeheim;
+  // Jedes Programm kann nur die geschützten Dateien des eigenen Ordners lesen (Windows): Stand des Servers hier merken
+  const gAlt = await geschuetzt(server, path.join(serverOrdner, 'schluessel'));
+  const serverGeheim = gAlt.pcGeheim;
   const lesbar = [serverOrdner, clientOrdner].flatMap((o) => ['einstellung.json', 'protokoll.log'].map((d) => path.join(o, d))).filter((d) => fs.existsSync(d)).map((d) => fs.readFileSync(d, 'utf8'));
   pruef('Verbundene PCs: Code, PC-Schlüssel und Geheimnis des Servers stehen in keiner lesbaren Datei (Server und Client)',
     typeof pcSchluesselText === 'string' && pcSchluesselText.length > 40 && typeof serverGeheim === 'string' && serverGeheim.length > 40
@@ -982,9 +984,7 @@ async function aufraeumen() {
   pruef('Neuer PC: verschlüsseltes Feld ist lesbar (der Schlüssel dazu kam aus der Sicherung)', (await holen(sw, `/api/kandidat/${id}`)).daten?.ahvNr === testAhv);
   pruef('Neuer PC: Schlüssel kommen aus der Sicherung, die eigene Kennung bleibt (ohne Häkchen)',
     !fs.readFileSync(path.join(neuerPc, 'schluessel')).equals(schlNeuerPc) && JSON.parse(fs.readFileSync(path.join(neuerPc, 'einstellung.json'), 'utf8')).id === idNeuerPc);
-  const lesen = (d) => server.evaluate(({ safeStorage }, datei) => { const r = process.getBuiltinModule('node:fs').readFileSync(datei); return JSON.parse(r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r)); }, d);
-  const gNeu = await lesen(path.join(neuerPc, 'schluessel'));
-  const gAlt = await lesen(path.join(serverOrdner, 'schluessel'));
+  const gNeu = await geschuetzt(server, path.join(neuerPc, 'schluessel'));
   pruef('Neuer PC ohne Häkchen: Die verbundenen PCs des bisherigen Servers werden nicht übernommen (eigenes Geheimnis, leere Liste)',
     gNeu.pgOwner === gAlt.pgOwner && gAlt.pcs.length >= 1 && Array.isArray(gNeu.pcs) && gNeu.pcs.length === 0 && typeof gNeu.pcGeheim === 'string' && gNeu.pcGeheim !== gAlt.pcGeheim, `${gAlt.pcs.length} / ${gNeu.pcs?.length}`);
   await beenden(server);

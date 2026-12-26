@@ -15,7 +15,7 @@ import pg from 'pg';
 import { baum, kaltBereit, kontrolle, kopieren, mitGeduld, pgVersion, summe } from './kalt.js';
 import { SUCH_PORT, antworter, suchen } from './netz.js';
 import { PASSWORT_MIN, einspielen as sicherungAuspacken, kopf as sicherungKopf, passwortStimmt, pruefen as sicherungPruefen, sichern } from './sicherung.js';
-import { cloudWurzeln, freierPlatz, laufwerkFragen, laufwerkUrteil, nurFuerMich, pfadPruefen, schreibbar, vorhandenerOrdner } from './ziel.js';
+import { benutzerSid, cloudWurzeln, freierPlatz, laufwerkFragen, laufwerkUrteil, nurFuerMich, pfadPruefen, schreibbar, zugriffGeben } from './ziel.js';
 
 const hier = dirname(fileURLToPath(import.meta.url));
 const daten = app.getPath('userData'); // Windows: %APPDATA%\Rapport CRM
@@ -644,6 +644,8 @@ async function sicherungEinspielen(passwort) {
     if (g.serverId !== undefined && !/^[0-9a-f-]{36}$/i.test(g.serverId)) delete g.serverId;
     const passt = passtNicht(r.meta) || kaltBereit(neu); // jetzt mit den geprüften Angaben
     if (passt) throw new Hinweis(`Diese Sicherung lässt sich nicht einspielen: ${passt}`);
+    // Windows: Die Datenbank läuft mit eingeschränkten Rechten und braucht ausdrücklich Zugriff auf den neuen Ordner
+    if (process.platform === 'win32') await zugriffGeben(neu, await benutzerSid()).catch((e) => protokoll(`Zugriff auf ${neu}: ${e.message}`));
     await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g));
   } finally {
     await rm(neu, weg).catch(() => {}); // nach dem Tausch gibt es den Ordner nicht mehr
@@ -692,7 +694,7 @@ async function speicherortAendern() {
       const urteil = laufwerkUrteil(laufwerk);
       if (urteil) throw new Hinweis(urteil);
       if (!laufwerk.BusType) ungeprueft = '\n\nOb diese Festplatte fest eingebaut ist, liess sich nicht prüfen. Externe Festplatten (USB) eignen sich nicht für die laufende Datenbank.';
-      sid = laufwerk.sid;
+      sid = laufwerk.sid ?? await benutzerSid();
     }
     if (!schreibbar(nach)) throw new Hinweis('In diesem Ordner darf das Programm nicht schreiben. Bitte einen anderen Ordner wählen.');
     rmSync(join(nach, 'datenbank.teil'), weg); // Rest eines abgebrochenen Umzugs

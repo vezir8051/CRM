@@ -157,16 +157,38 @@ export function laufwerkUrteil(l) {
   return '';
 }
 
+const icacls = (args) => new Promise((ok, fehler) => {
+  const p = spawn(path.join(system32(), 'icacls.exe'), args, { windowsHide: true, stdio: 'ignore' });
+  p.on('error', fehler);
+  p.on('exit', (code) => (code === 0 ? ok() : fehler(new Error(`icacls ${args[1]}: Code ${code}`))));
+});
+const istSid = (sid) => /^S-1-[\d-]+$/.test(sid ?? '');
+
+/** Windows: Kennung (SID) des angemeldeten Benutzers, oder null */
+export function benutzerSid() {
+  return new Promise((ok) => {
+    const p = spawn(path.join(system32(), 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    let aus = '';
+    p.stdout.on('data', (d) => { aus += d; });
+    p.on('error', () => ok(null));
+    p.on('exit', () => ok(aus.match(/S-1-[\d-]+/)?.[0] ?? null));
+  });
+}
+
+/** Windows: dem eigenen Benutzer ausdrücklich vollen Zugriff auf den Ordner und alles darin geben.
+ *  Nötig für Ordner, die dieses Programm selbst angelegt hat (Einspielen): PostgreSQL läuft immer mit eingeschränkten
+ *  Rechten. Lief das Programm als Administrator, gehören die Dateien sonst der Gruppe der Administratoren, und
+ *  PostgreSQL darf sie nicht öffnen. */
+export async function zugriffGeben(ordner, sid) {
+  if (!istSid(sid)) throw new Error('Benutzer-Kennung fehlt');
+  await icacls([ordner, '/grant:r', `*${sid}:(OI)(CI)F`, '/Q']);
+}
+
 /** Windows: Ordner nur für den eigenen Benutzer, das System und Administratoren. Ausserhalb des Benutzerordners
  *  (zum Beispiel D:\) könnten sonst alle Windows-Konten dieses PCs die Datenbank-Dateien lesen.
  *  Zuerst Rechte geben, dann die geerbten entfernen: so steht der Ordner nie ohne Zugriff da. */
 export async function nurFuerMich(ordner, sid) {
-  if (!/^S-1-[\d-]+$/.test(sid ?? '')) throw new Error('Benutzer-Kennung fehlt');
-  const icacls = (args) => new Promise((ok, fehler) => {
-    const p = spawn(path.join(system32(), 'icacls.exe'), args, { windowsHide: true, stdio: 'ignore' });
-    p.on('error', fehler);
-    p.on('exit', (code) => (code === 0 ? ok() : fehler(new Error(`icacls ${args[1]}: Code ${code}`))));
-  });
+  if (!istSid(sid)) throw new Error('Benutzer-Kennung fehlt');
   await icacls([ordner, '/grant:r', `*${sid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q']);
   await icacls([ordner, '/inheritance:r', '/Q']);
 }

@@ -1,6 +1,6 @@
 /* Erste Einrichtung der Desktop-Software: Firma, erste Filiale und das eigene Konto (Administration) anlegen.
    Läuft als Eigentümer-Rolle. Der Auftrag kommt als JSON über die Standardeingabe: So steht das Passwort nie in der
-   Umgebung oder der Befehlszeile. Antwort: eine Zeile «ERGEBNIS {…}». Fehlertexte enthalten nie die Eingabe. */
+   Umgebung oder der Befehlszeile. Antwort: eine Zeile «ERGEBNIS {…}». Fehlertexte enthalten nie das Passwort und nie die Werte einer Abfrage. */
 import { text } from 'node:stream/consumers';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -14,12 +14,19 @@ import * as s from './schema';
 const Auftrag = z.discriminatedUnion('auftrag', [
   /** leer = noch keine Firma · test = nur Testdaten einer Demo · bereit = eingerichtet */
   z.strictObject({ auftrag: z.literal('stand') }),
-  /** Testdaten einer Demo löschen (nur wenn nichts anderes da ist) */
+  /** Alles löschen, wenn die Firma das Kennzeichen «Test» trägt (Demo bis Version 0.3): auch, was dort selbst erfasst wurde.
+   *  Die Rückfrage stellt das Desktop-Programm. Eine Firma ohne dieses Kennzeichen wird nie gelöscht. */
   z.strictObject({ auftrag: z.literal('leeren') }),
   z.strictObject({ auftrag: z.literal('anlegen'), daten: ErsteinrichtungInput }),
 ]);
 
 class Meldung extends Error {}
+/** Grund eines Fehlers ohne Werte: drizzle hängt an seine Meldung alle Werte der Abfrage (Name, E-Mail, Passwort-Hash) */
+const ursache = (e: unknown) => {
+  const x = e as Error & { query?: string; cause?: Error & { code?: string } };
+  const grund = typeof x.query === 'string' ? x.cause : x;
+  return `${(grund as { code?: string } | undefined)?.code ?? grund?.name ?? 'Fehler'}: ${typeof x.query === 'string' ? (x.cause?.message ?? 'Abfrage gescheitert') : x.message}`;
+};
 
 const url = process.env.DATABASE_URL_OWNER;
 const pool = new pg.Pool({ connectionString: url });
@@ -73,7 +80,9 @@ async function arbeit() {
   } finally {
     c.release();
   }
-  if (a.auftrag === 'anlegen') await gavAbgleichen(pool); // GAV-Werte aus den Bundesratsbeschlüssen für die neue Firma
+  // GAV-Werte aus den Bundesratsbeschlüssen für die neue Firma. Klappt das nicht, ist die Firma trotzdem angelegt:
+  // Jeder Start des Programms gleicht die Werte wieder ab (migrate).
+  if (a.auftrag === 'anlegen') await gavAbgleichen(pool).catch((e) => console.error(`GAV-Werte: ${ursache(e)}`));
   return { stand: await stand(pool) };
 }
 
@@ -82,9 +91,9 @@ try {
   console.log(`ERGEBNIS ${JSON.stringify(await arbeit())}`);
 } catch (e) {
   code = 1;
-  // Fehler der Datenbank: nur der Text ohne Einzelheiten (dort könnten Werte stehen)
-  console.log(`FEHLER ${JSON.stringify({ meldung: e instanceof Meldung ? e.message : `Die Einrichtung ist gescheitert (${(e as { code?: string }).code ?? (e as Error).name}).` })}`);
-  if (!(e instanceof Meldung)) console.error((e as Error).message);
+  // Fehler der Datenbank: nur der Grund ohne die Werte der Abfrage
+  console.log(`FEHLER ${JSON.stringify({ meldung: e instanceof Meldung ? e.message : 'Die Einrichtung ist gescheitert.' })}`);
+  if (!(e instanceof Meldung)) console.error(ursache(e));
 }
 await pool.end().catch(() => {});
 process.exit(code);

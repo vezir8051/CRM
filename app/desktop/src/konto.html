@@ -18,6 +18,7 @@
   .knopf { margin-top: 16px; padding: 9px 16px; font: inherit; color: #fff; background: #176b6b; border: 0; border-radius: 6px; cursor: pointer; }
   .knopf:disabled { opacity: .5; cursor: default; }
   .klein { font-size: 13px; color: #4b5563; margin: 4px 0 0; }
+  .link { padding: 0; font: inherit; color: #176b6b; background: none; border: 0; text-decoration: underline; cursor: pointer; }
   .fehler { color: #b91c1c; min-height: 22px; margin: 10px 0 0; white-space: pre-line; }
 </style>
 </head>
@@ -49,6 +50,7 @@
   <p class="fehler" id="fehler" role="alert"></p>
 </form>
 <p class="klein">Sie haben schon eine Sicherung von Rapport CRM? Legen Sie trotzdem zuerst ein Konto an und spielen Sie die Sicherung danach ein (Datei › Daten und Sicherung). Dann gelten wieder die Konten aus der Sicherung.</p>
+<p class="klein">Dieser PC soll doch nicht der Server sein? <button class="link" id="zurueck" type="button">Zurück zur Auswahl</button></p>
 
 <script src="konto.js"></script>
 </body>

@@ -274,8 +274,6 @@ async function aufraeumen() {
     await w.waitForSelector('text=Startseite', { timeout: 20000 }).catch(() => {});
     return holen(w, '/api/me');
   };
-  const anmeldungAlt = await api(sw, 'POST', '/api/login', { email: 'adm@example.com', passwort: 'Test-00000000' });
-  pruef('Server: die Testbenutzer der Demo gibt es nicht', anmeldungAlt.status === 401, `Status ${anmeldungAlt.status}`);
   const ich = (await anmelden(sw)).daten;
   pruef('Server: Anmeldung mit dem eigenen Konto, Firma ohne Test-Kennzeichen', ich?.user?.visum === KONTO.visum && ich?.tenant?.name === KONTO.firma && ich?.tenant?.isTest === false && ich?.filiale?.name === 'Hauptsitz', JSON.stringify(ich?.tenant));
   pruef('Server: das eigene Konto darf alles (Benutzer, Kandidaten, Lohn, Datenschutz)', ['einstellungen.verwalten', 'kandidat.schreiben', 'lohn.lesen', 'datenschutz.verwalten'].every((r) => ich?.rechte?.includes(r)));
@@ -709,6 +707,19 @@ async function aufraeumen() {
   // ---------- Ernstfall: Der Server-PC ist ersetzt. Neu einrichten und die Sicherung einspielen (andere Schlüssel) ----------
   server = await starten(neuerPc, 1); // ohne Freigabe in der Firewall: Dieser Teil braucht das Netz nicht
   await (await einrichtung(server)).click('#server');
+  // Erste Einrichtung abbrechen: Fenster schliessen beendet das Programm, nichts ist angelegt
+  const kontoWarten = (e) => bis(async () => e.windows().find((x) => /konto\.html/.test(x.url())), 240000);
+  let kw = await kontoWarten(server);
+  let kontoZu = server.waitForEvent('close', { timeout: 60000 }).then(() => true, () => false);
+  await kw?.close();
+  pruef('Erste Einrichtung: Fenster schliessen beendet das Programm', !!kw && await kontoZu);
+  dbPfad = path.join(neuerPc, 'datenbank');
+  await dbGestoppt();
+  server = await starten(neuerPc, 1);
+  kw = await kontoWarten(server);
+  pruef('Erste Einrichtung: nach dem Abbruch fragt der nächste Start wieder (ohne neue Auswahl Server/Client)', !!kw && !server.windows().some((x) => /einrichtung\.html/.test(x.url())));
+  // «Zurück zur Auswahl» gibt es als Ausweg (nicht angeklickt: Das Programm würde sich selbst neu starten)
+  pruef('Erste Einrichtung: Ausweg «Zurück zur Auswahl» ist da', await kw?.locator('#zurueck').isVisible().catch(() => false) === true);
   sw = await hauptFenster(server, 240000, ERSATZ);
   dbPfad = path.join(neuerPc, 'datenbank');
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
@@ -749,13 +760,30 @@ async function aufraeumen() {
     try { return (await db.query(sql)).rows; } finally { await db.end(); }
   };
   await alsEigentuemer('UPDATE tenant SET is_test = true');
+  // Eine Sicherung dieser «Demo» erstellen und wieder einspielen: Die Meldung sagt klar, dass damit keine Anmeldung mehr geht
+  const demoOrdner = path.join(basis, 'demo sicherung');
+  fs.mkdirSync(demoOrdner);
+  const dw4 = await datenFenster(server);
+  await imFenster(server, dw4, () => dw4.click('#ziel'), { auswahl: demoOrdner });
+  await dw4.fill('#pw1', sicherungsPasswort);
+  await dw4.fill('#pw2', sicherungsPasswort);
+  await imFenster(server, dw4, () => dw4.click('#passwortNeu button[type=submit]'));
+  m = await imFenster(server, dw4, () => dw4.click('#sichern'), { ms: 240000 });
+  const demoDatei = path.join(demoOrdner, fs.readdirSync(demoOrdner).find((d) => d.endsWith('.rcs')) ?? 'fehlt');
+  await imFenster(server, dw4, () => dw4.click('#waehlen'), { auswahl: demoDatei, ms: 30000 });
+  await antwort(server, 'Sicherung einspielen', 0);
+  await dw4.fill('#pwE', sicherungsPasswort);
+  const demoSicherung = m.gut;
+  m = await imFenster(server, dw4, () => dw4.click('#einspielForm button[type=submit]'), { ms: 300000 });
+  pruef('Sicherung mit Testdaten der Demo eingespielt: Die Meldung sagt, dass keine Anmeldung mehr geht und was der nächste Start fragt',
+    demoSicherung && m.gut && /Testdaten der Demo/.test(m.text) && /keine Anmeldung/.test(m.text) && /nächsten Start/.test(m.text), m.text.slice(0, 120));
   await beenden(server);
   await dbGestoppt();
   server = await starten(neuerPc, 1);
   const demoZu = server.waitForEvent('close', { timeout: 180000 }).then(() => true, () => false);
   const demoFrage = await warteDialog(server, (d) => /Testdaten der Demo/.test(d.message ?? ''), 120000);
   pruef('Update mit Demo-Daten: Das Programm fragt, bevor es etwas löscht (Vorgabe «Beenden»)',
-    !!demoFrage && demoFrage.defaultId === 1 && demoFrage.cancelId === 1 && /nicht rückgängig/.test(demoFrage.detail) && demoFrage.buttons[0] === 'Testdaten löschen und leer beginnen');
+    !!demoFrage && demoFrage.defaultId === 2 && demoFrage.cancelId === 2 && demoFrage.buttons[2] === 'Beenden' && /nicht rückgängig/.test(demoFrage.detail) && demoFrage.buttons[0] === 'Testdaten löschen und leer beginnen');
   pruef('Update mit Demo-Daten: «Beenden» beendet das Programm', await demoZu);
   await dbGestoppt();
   server = await starten(neuerPc, 1);
@@ -768,6 +796,10 @@ async function aufraeumen() {
     (await api(sw, 'POST', '/api/logout')).status === 200 && (await api(sw, 'POST', '/api/login', { email: KONTO.email, passwort: KONTO.passwort })).status === 401
     && nachLeeren?.user?.visum === ERSATZ.visum && nachLeeren?.tenant?.name === ERSATZ.firma && nachLeeren?.tenant?.isTest === false
     && (await alsEigentuemer('SELECT (SELECT count(*) FROM candidate)::int AS k, (SELECT count(*) FROM app_user)::int AS b, (SELECT count(*) FROM activity)::int AS a'))[0].k === 0, JSON.stringify(nachLeeren?.tenant));
+  const geheimes = [KONTO.passwort, ZWEI.passwort, ERSATZ.passwort, 'scrypt$'];
+  const verraten = [serverOrdner, neuerPc, clientOrdner].flatMap((o) => ['protokoll.log', 'einstellung.json', 'datenbank.log'].map((d) => path.join(o, d)))
+    .filter((d) => fs.existsSync(d) && geheimes.some((g) => fs.readFileSync(d).includes(g)));
+  pruef('Passwörter der Konten (auch als Hash) stehen in keinem Protokoll und in keiner Einstellung', verraten.length === 0, verraten.join(', '));
   await beenden(server);
   await dbGestoppt();
 })().catch((x) => { fehler.push(`Abbruch: ${x.message.split('\n')[0]}`); }).finally(async () => {

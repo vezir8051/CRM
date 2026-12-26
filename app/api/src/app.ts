@@ -27,6 +27,14 @@ declare module 'fastify' {
   }
 }
 
+/** Text eines Fehlers fürs Protokoll. Fehler der Datenbank kommen von drizzle als «Failed query: … params: …» mit allen
+ *  Werten der Abfrage (Personendaten, Passwort-Hash): dann nur die Abfrage und die Ursache ohne Werte. */
+export function ohneWerte(err: unknown): string {
+  const e = err as Error & { query?: string; cause?: Error };
+  if (typeof e?.query === 'string' && e.cause) return `Datenbankfehler bei: ${e.query}\n${e.cause.stack ?? e.cause.message}`;
+  return e?.stack ?? String(err);
+}
+
 export async function buildApp(opts: { secureCookie?: boolean } = {}) {
   schluesselPruefen();
   const app = Fastify({ logger: false, bodyLimit: 256 * 1024 });
@@ -39,7 +47,7 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
     }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     // Nur Stack loggen: DB-Fehler enthalten in 'detail' sonst Feldwerte (Personendaten)
-    if (status >= 500) console.error((err as Error).stack ?? String(err));
+    if (status >= 500) console.error(ohneWerte(err));
     return reply.status(status).type('application/problem+json').send({ status, title: status >= 500 ? 'Interner Fehler' : (err as Error).message });
   });
 

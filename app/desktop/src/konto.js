@@ -38,3 +38,5 @@ $('form').addEventListener('submit', async (e) => {
   $('anlegen').disabled = false;
   $('anlegen').textContent = 'Anlegen und starten';
 });
+
+$('zurueck').addEventListener('click', () => { window.rapport.zurueck(); });

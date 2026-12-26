@@ -7,7 +7,6 @@ import { PASSWORT_MIN, ROLLEN, type BenutzerZeile, type Rolle } from '@crm/share
 import { api } from '@/lib/api';
 import { fmtDatum } from '@/lib/format';
 import { useMe } from '@/lib/session';
-import { useFilialen } from '@/lib/schritt5';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { WorkArea, type Meldung } from '@/components/WorkArea';
 import { Auswahl, JaNein, Raster, Text } from '@/components/form';
@@ -30,12 +29,13 @@ function NeuesPasswort({ neu, nochmal, onChange }: { neu: string; nochmal: strin
 
 /** Eigenes Passwort ändern (für alle, im Menü Systemverwaltung) */
 export function PasswortDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
   const [f, setF] = useState({ alt: '', neu: '', nochmal: '' });
   const [fertig, setFertig] = useState(false);
   const zu = () => { setF({ alt: '', neu: '', nochmal: '' }); setFertig(false); aendern.reset(); onClose(); };
   const aendern = useMutation({
     mutationFn: () => api('/me/passwort', { method: 'POST', body: { alt: f.alt, neu: f.neu } }),
-    onSuccess: () => setFertig(true),
+    onSuccess: () => { setFertig(true); void qc.invalidateQueries({ queryKey: ['system-benutzer'] }); },
   });
   const fehlt = !f.alt || !!passwortFehler(f.neu, f.nochmal);
   return (
@@ -74,7 +74,7 @@ export function BenutzerAnsicht() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useMe();
-  const filialen = useFilialen();
+  const filialen = useQuery({ queryKey: ['system-filialen'], queryFn: () => api<{ id: string; name: string }[]>('/system/filialen') });
   const q = useQuery({ queryKey: ['system-benutzer'], queryFn: () => api<BenutzerZeile[]>('/system/benutzer') });
   const [edit, setEdit] = useState<{ b: BenutzerZeile | null; f: Entwurf } | null>(null);
   const [pw, setPw] = useState<{ b: BenutzerZeile; neu: string; nochmal: string } | null>(null);
@@ -126,8 +126,9 @@ export function BenutzerAnsicht() {
       <p className="mb-2 max-w-3xl text-[13px] text-muted">
         Wer sich anmelden darf und was die Person sieht. Gesperrte Benutzer können sich nicht anmelden; ihre Einträge bleiben erhalten.
       </p>
+      {q.isError && <p role="alert" className="mb-2 text-danger">Die Benutzer lassen sich nicht laden: {q.error.message}</p>}
       <div className="mb-2 flex gap-2">
-        <Button variant="primary" onClick={() => setEdit({ b: null, f: leer() })}>Neuer Benutzer</Button>
+        <Button variant="primary" disabled={!q.data} onClick={() => setEdit({ b: null, f: leer() })}>Neuer Benutzer</Button>
         <Button onClick={() => navigate(-1)}>Zurück</Button>
       </div>
       <DataTable

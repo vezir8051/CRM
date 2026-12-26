@@ -26,8 +26,14 @@ async function zeilen(tx: Tx, a: Auth, id?: string): Promise<BenutzerZeile[]> {
   }));
 }
 
-/** Immer nur eine Änderung an den Benutzern eines Mandanten gleichzeitig: Die Prüfungen unten gelten dann sicher. */
-const nacheinander = (tx: Tx, a: Auth) => tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`benutzer:${a.tenantId}`}))`);
+/** Immer nur eine Änderung an den Benutzern eines Mandanten gleichzeitig: Die Prüfungen unten gelten dann sicher.
+ *  Danach nochmals prüfen, ob die handelnde Person noch aktiv ist und verwalten darf: Die Sitzung wurde vor dem
+ *  Warten geprüft, und inzwischen kann jemand anderes ihr die Rolle genommen haben. So bleibt immer eine Administration. */
+async function nacheinander(tx: Tx, a: Auth) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`benutzer:${a.tenantId}`}))`);
+  const [ich] = await zeilen(tx, a, a.userId);
+  if (!ich?.aktiv || !ich.rollen.includes('admin')) throw new Problem(403, 'Keine Berechtigung', 'Das Konto darf keine Benutzer mehr verwalten.');
+}
 
 /** Kürzel im Mandanten und E-Mail überhaupt nur einmal; die Filiale gehört zum Mandanten */
 async function pruefen(tx: Tx, a: Auth, input: { visum: string; email: string; filialeId: string }, ausser?: string) {
@@ -51,6 +57,12 @@ export async function benutzerRoutes(app: FastifyInstance) {
   app.get('/api/system/benutzer', async (req): Promise<BenutzerZeile[]> => {
     need(req, 'einstellungen.verwalten');
     return withCtx(ctxOf(req.auth), (tx) => zeilen(tx, req.auth));
+  });
+
+  /** Alle Filialen der Firma (für die Auswahl in der Maske; /api/filialen zeigt nur die eigenen) */
+  app.get('/api/system/filialen', async (req) => {
+    need(req, 'einstellungen.verwalten');
+    return withCtx(ctxOf(req.auth), (tx) => tx.select({ id: branch.id, name: branch.name }).from(branch).orderBy(asc(branch.name)));
   });
 
   app.post('/api/system/benutzer', async (req): Promise<BenutzerZeile> => {
@@ -95,9 +107,9 @@ export async function benutzerRoutes(app: FastifyInstance) {
       await tx.update(appUser).set({ name: input.name, visum: input.visum, email: input.email, aktiv: input.aktiv, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(appUser.id, id));
       await tx.update(membership).set(mitglied(input)).where(and(eq(membership.userId, id), eq(membership.tenantId, a.tenantId)));
       await protokoll(tx, a, 'aendern', 'app_user', id, felder);
+      if (!input.aktiv) await destroySessionsOf(tx, id); // gesperrt: sofort abgemeldet
       return (await zeilen(tx, a, id))[0]!;
     });
-    if (!neu.aktiv) await destroySessionsOf(id); // gesperrt: sofort abgemeldet
     return neu;
   });
 
@@ -110,11 +122,12 @@ export async function benutzerRoutes(app: FastifyInstance) {
     if (id === a.userId) throw new Problem(409, 'Das geht beim eigenen Konto nicht', 'Das eigene Passwort unter «Passwort ändern» ändern.');
     const passwordHash = await hashPassword(passwort);
     await withCtx(ctxOf(a), async (tx) => {
+      await nacheinander(tx, a);
       if (!(await zeilen(tx, a, id)).length) throw new Problem(404, 'Benutzer nicht gefunden');
       await tx.update(appUser).set({ passwordHash, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(appUser.id, id));
       await protokoll(tx, a, 'aendern', 'app_user', id, ['passwort']);
+      await destroySessionsOf(tx, id);
     });
-    await destroySessionsOf(id);
     return { ok: true };
   });
 
@@ -133,8 +146,8 @@ export async function benutzerRoutes(app: FastifyInstance) {
     await withCtx(ctxOf(a), async (tx) => {
       await tx.update(appUser).set({ passwordHash, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(appUser.id, a.userId));
       await protokoll(tx, a, 'aendern', 'app_user', a.userId, ['passwort']);
+      await destroySessionsOf(tx, a.userId, req.cookies[COOKIE]);
     });
-    await destroySessionsOf(a.userId, req.cookies[COOKIE]);
     return { ok: true };
   });
 }

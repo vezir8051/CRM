@@ -144,6 +144,30 @@ describe('Benutzer verwalten', () => {
     expect((await login('nora.keller@example.com', 'Zurueckgesetzt-2026')).status).toBe(200);
   });
 
+  it('Passwort zurücksetzen hebt die Sperre nach Fehlversuchen auf', async () => {
+    const adm = (await login('adm@example.com')).cookie;
+    const z = (await liste(adm)).find((b) => b.visum === 'NKE')!;
+    for (let i = 0; i < 5; i++) await login('nora.keller@example.com', `falsch-falsch-${i}`);
+    expect((await login('nora.keller@example.com', 'Zurueckgesetzt-2026')).status).toBe(429);
+    expect((await senden(adm, 'POST', `/api/system/benutzer/${z.id}/passwort`, { passwort: 'Zurueckgesetzt-2026' })).statusCode).toBe(200);
+    expect((await login('nora.keller@example.com', 'Zurueckgesetzt-2026')).status).toBe(200);
+  });
+
+  it('Auswahl der Filialen für die Verwaltung: alle Filialen, nur für die Administration', async () => {
+    const adm = (await login('adm@example.com')).cookie;
+    const vha = (await login('vha@example.com')).cookie;
+    expect(((await get(adm, '/api/system/filialen')).json() as { name: string }[]).map((f) => f.name)).toEqual(['Bern', 'Zürich']);
+    expect((await get(vha, '/api/system/filialen')).statusCode).toBe(403);
+  });
+
+  it('Protokoll des Servers: Datenbankfehler ohne die Werte der Abfrage', async () => {
+    const { ohneWerte } = await import('./app');
+    const fehler = Object.assign(new Error('Failed query: insert into app_user\nparams: geheim@example.com,scrypt$hash'), { query: 'insert into app_user', params: ['geheim@example.com'], cause: new Error('duplicate key value') });
+    expect(ohneWerte(fehler)).toContain('insert into app_user');
+    expect(ohneWerte(fehler)).toContain('duplicate key value');
+    expect(ohneWerte(fehler)).not.toMatch(/geheim@example\.com|scrypt/);
+  });
+
   it('eigenes Passwort ändern: nur mit dem bisherigen, andere Sitzungen enden', async () => {
     const eins = await login('nora.keller@example.com', 'Zurueckgesetzt-2026');
     const zwei = await login('nora.keller@example.com', 'Zurueckgesetzt-2026');

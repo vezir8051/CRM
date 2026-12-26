@@ -67,7 +67,7 @@ Am Server-PC gibt es im Menü «Datei › Daten und Sicherung»:
   Server an und tauscht die Ordner. Die Daten von vorher bleiben als Kopie liegen (`datenbank.vor-einspielen-<Datum>`,
   immer nur die vom letzten Einspielen, im Fenster löschbar; das Programm setzt sie nicht selbst wieder ein). Startet
   die Datenbank aus der Sicherung nicht, kommt der Stand von vorher zurück. Auf einem neuen PC: Programm installieren,
-  als Server einrichten, Sicherung einspielen. Ersetzt der neue PC den alten Server, in der Rückfrage das Häkchen
+  als Server einrichten, ein Konto anlegen, Sicherung einspielen (danach gelten die Konten aus der Sicherung). Ersetzt der neue PC den alten Server, in der Rückfrage das Häkchen
   setzen: Dann finden ihn die anderen PCs wieder (sie fragen vor dem Wechsel nach). Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
   ganzen Inhalt der Datenbank.
 

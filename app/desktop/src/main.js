@@ -2,7 +2,7 @@
 // Beim ersten Start wählt man: «Dieser PC ist der Server» oder «Mit Server verbinden».
 //   Server: eingebaute Datenbank + Programm-Server, erreichbar im Büronetz. Läuft weiter, wenn das Fenster zu ist.
 //   Client: keine eigene Datenbank. Das Fenster arbeitet mit dem Server-PC.
-import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, safeStorage, shell } from 'electron';
+import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, safeStorage, screen, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, writeSync } from 'node:fs';
@@ -308,6 +308,7 @@ const weiter = () => { if (amBeenden || schluss) throw new Abbruch('Start abgebr
 
 // ---------- Server: erste Einrichtung (Firma, erste Filiale, eigenes Konto) ----------
 
+let dbEigentuemer = ''; // Adresse der Datenbank als Eigentümer, vom letzten Start der Dienste (für die Einrichtung)
 let konto = null; // { fenster, url, owner, fertig, lauf } solange das Fenster «Firma und eigenes Konto» offen ist
 
 /** Skript der Einrichtung als Eigentümer der Datenbank. Der Auftrag (mit Passwort) geht über die Standardeingabe
@@ -322,7 +323,8 @@ function einrichtenLauf(owner, auftrag) {
     p.stdout.on('data', (d) => { aus += d; });
     p.stderr.on('data', (d) => { nebenbei += d; });
     p.on('error', fehler);
-    p.on('exit', () => {
+    // «close» statt «exit»: Erst dann ist die Ausgabe ganz gelesen
+    p.on('close', () => {
       if (nebenbei.trim()) protokoll(`Einrichtung: ${nebenbei.trim().slice(-600)}`);
       const zeile = aus.split(/\r?\n/).find((l) => l.startsWith('ERGEBNIS ') || l.startsWith('FEHLER ')) ?? '';
       try {
@@ -338,59 +340,83 @@ function einrichtenLauf(owner, auftrag) {
   });
 }
 
-/** Fenster «Firma und eigenes Konto». Antwort true: angelegt. false: Fenster geschlossen. */
+/** Fenster «Firma und eigenes Konto». Antwort true: angelegt. false: Fenster geschlossen, nichts angelegt.
+ *  Wird das Fenster geschlossen, während gerade angelegt wird, wartet die Antwort auf das Ergebnis: Die Datenbank
+ *  wird nie unter der laufenden Arbeit angehalten. */
 function kontoFenster(owner) {
-  return new Promise((ok) => {
+  return new Promise((ok, fehler) => {
     const f = new BrowserWindow({
-      width: 580, height: 800, resizable: false, title: 'Rapport CRM: Firma und eigenes Konto', icon: symbol, backgroundColor: '#ffffff',
+      // Kleine Bildschirme: nie höher als der Platz, der Inhalt lässt sich dann rollen
+      width: 580, height: Math.min(820, screen.getPrimaryDisplay().workAreaSize.height - 20), resizable: false, minimizable: false,
+      title: 'Rapport CRM: Firma und eigenes Konto', icon: symbol, backgroundColor: '#ffffff',
       ...(fenster ? { parent: fenster, modal: true } : {}),
       webPreferences: { preload: join(hier, 'konto-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
     f.removeMenu();
-    let angelegt = false;
-    konto = { fenster: f, url: '', owner, lauf: false, fertig: () => { angelegt = true; f.close(); } };
-    f.on('closed', () => { konto = null; ok(angelegt); });
+    const k = { fenster: f, url: '', owner, arbeit: null, angelegt: false, ladeFehler: null };
+    konto = k;
+    f.on('closed', async () => {
+      await k.arbeit?.catch(() => {});
+      if (konto === k) konto = null;
+      if (k.ladeFehler) fehler(k.ladeFehler); else ok(k.angelegt);
+    });
     f.webContents.on('will-navigate', (e) => e.preventDefault());
     f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    f.loadFile(join(hier, 'konto.html')).then(() => { if (konto) konto.url = f.webContents.getURL(); }, () => f.destroy());
+    f.loadFile(join(hier, 'konto.html')).then(() => { k.url = f.webContents.getURL(); }, (e) => {
+      k.ladeFehler = new Error(`Das Fenster «Firma und eigenes Konto» liess sich nicht öffnen: ${e.message}`);
+      f.destroy();
+    });
   });
 }
 
-ipcMain.handle('konto:anlegen', async (e, d) => {
+/** Nur das Fenster «Firma und eigenes Konto» darf diese Aufrufe machen */
+const vonKonto = (e) => {
   const inhalt = konto?.fenster.webContents;
   if (!inhalt || !konto.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== konto.url) throw new Error('Nicht erlaubt');
-  if (konto.lauf) return 'Bitte einen Moment warten …';
-  konto.lauf = true;
+  return konto;
+};
+
+ipcMain.handle('konto:anlegen', async (e, d) => {
+  const k = vonKonto(e);
+  if (k.arbeit) return 'Bitte einen Moment warten …';
+  if (schluss || amBeenden) return 'Das Programm wird gerade beendet.';
   const feld = (wert) => (typeof wert === 'string' ? wert.slice(0, 300) : '');
+  const auftrag = { auftrag: 'anlegen', daten: { firma: feld(d?.firma), filiale: feld(d?.filiale), name: feld(d?.name), visum: feld(d?.visum), email: feld(d?.email), passwort: feld(d?.passwort) } };
+  // Meldet das Skript einen Fehler, obwohl die Firma schon steht (z. B. Antwort ging verloren): Das gilt als angelegt
+  k.arbeit = einrichtenLauf(k.owner, auftrag)
+    .catch(async (x) => { if (x instanceof Hinweis || await einrichtenLauf(k.owner, { auftrag: 'stand' }).catch(() => '') !== 'bereit') throw x; })
+    .then(() => { k.angelegt = true; });
   try {
-    await einrichtenLauf(konto.owner, {
-      auftrag: 'anlegen',
-      daten: { firma: feld(d?.firma), filiale: feld(d?.filiale), name: feld(d?.name), visum: feld(d?.visum), email: feld(d?.email), passwort: feld(d?.passwort) },
-    });
+    await k.arbeit;
     protokoll('Erste Einrichtung: Firma und eigenes Konto angelegt');
-    konto?.fertig();
+    if (!k.fenster.isDestroyed()) k.fenster.close();
     return '';
   } catch (x) {
-    protokoll(`Erste Einrichtung: ${x.message}`); // der Text nennt nie die Eingabe
+    protokoll(`Erste Einrichtung: ${x.message}`); // der Text nennt nie das Passwort
     return x instanceof Hinweis ? x.message : `Das hat nicht geklappt. Einzelheiten stehen im Protokoll:\n${protokollDatei}`;
   } finally {
-    if (konto) konto.lauf = false;
+    k.arbeit = null;
   }
 });
+/** Doch kein Server: zurück zur Auswahl «Server oder verbinden» (das Programm startet dafür neu) */
+ipcMain.handle('konto:zurueck', (e) => { if (!vonKonto(e).arbeit) neuEinrichten(); });
 
 /** Leere Datenbank: Firma und eigenes Konto anlegen lassen. Testdaten einer älteren Demo: nachfragen, dann leeren. */
 async function firmaEinrichten(owner) {
   let stand = await einrichtenLauf(owner, { auftrag: 'stand' });
+  weiter();
   if (stand === 'test') {
     const { response } = await frage({
       type: 'warning', title: 'Rapport CRM', message: 'In der Datenbank liegen noch die Testdaten der Demo',
       detail: 'Ab dieser Version arbeitet Rapport CRM mit eigenen Benutzern und beginnt mit einer leeren Datenbank. Die Testbenutzer der Demo gibt es nicht mehr.\n\n«Testdaten löschen» entfernt alles, was in der Demo erfasst wurde: Kandidaten, Kunden, Einsätze, Dokumente und Benutzer. Das lässt sich nicht rückgängig machen. Danach legen Sie Ihre Firma und Ihr eigenes Konto an.',
-      buttons: ['Testdaten löschen und leer beginnen', 'Beenden'], defaultId: 1, cancelId: 1,
+      buttons: ['Testdaten löschen und leer beginnen', 'Verbindung ändern', 'Beenden'], defaultId: 2, cancelId: 2,
     });
     weiter();
+    if (response === 1) { neuEinrichten(); throw new Abbruch('Verbindung ändern'); }
     if (response !== 0) { app.quit(); throw new Abbruch('Testdaten der Demo behalten: beendet'); }
     stand = await einrichtenLauf(owner, { auftrag: 'leeren' });
     protokoll('Die Testdaten der Demo wurden gelöscht');
+    weiter();
   }
   if (stand !== 'leer') return;
   status('Firma und eigenes Konto anlegen …');
@@ -415,6 +441,7 @@ async function alsServer() {
   status('Tabellen werden geprüft …');
   await knoten('db/migrate.mjs', { DATABASE_URL_OWNER: db.owner });
   weiter();
+  dbEigentuemer = db.owner;
   await firmaEinrichten(db.owner);
   weiter();
   status('Programm startet …');
@@ -469,6 +496,7 @@ async function diensteStoppen(pruefen = true) {
 async function diensteStarten(migrieren = false) {
   weiter();
   const db = await datenbankStarten(geheim);
+  dbEigentuemer = db.owner;
   if (migrieren) await knoten('db/migrate.mjs', { DATABASE_URL_OWNER: db.owner });
   adresse = await serverStarten(geheim, db.app);
   if (netzOffen) antwortenImNetz();
@@ -873,7 +901,15 @@ async function sicherungEinspielen(passwort) {
     await rm(neu, weg).catch(() => {}); // nach dem Tausch gibt es den Ordner nicht mehr
   }
   gewaehlt = null;
-  return { ok: true, meldung: `Die Sicherung ist eingespielt. Die Daten von vorher liegen als Kopie in: ${einstellung.vorEinspielen?.ordner ?? ''}. Bitte neu anmelden.` };
+  // Sicherung aus der Demo (bis Version 0.3): Deren Testbenutzer gibt es nicht mehr. Das klar sagen.
+  const demo = await einrichtenLauf(dbEigentuemer, { auftrag: 'stand' }).then((st) => st === 'test', () => false);
+  const woKopie = `Die Daten von vorher liegen als Kopie in: ${einstellung.vorEinspielen?.ordner ?? ''}.`;
+  return {
+    ok: true,
+    meldung: demo
+      ? `Die Sicherung ist eingespielt. Sie enthält die Testdaten der Demo (bis Version 0.3): Damit ist keine Anmeldung mehr möglich. Beim nächsten Start fragt das Programm, ob es die Testdaten löschen und leer beginnen soll. ${woKopie}`
+      : `Die Sicherung ist eingespielt. ${woKopie} Bitte neu anmelden.`,
+  };
 }
 
 /** Die Datenbank an einen anderen Ort auf diesem PC verschieben */
@@ -1445,7 +1481,7 @@ function trayZeigen() {
 
 async function fensterZeigen() {
   if (einrichtung) return einrichtung.fenster.focus();
-  if (konto) return konto.fenster.focus();
+  if (konto) { if (konto.fenster.isMinimized()) konto.fenster.restore(); return konto.fenster.focus(); }
   if (fenster) { if (fenster.isMinimized()) fenster.restore(); fenster.show(); return fenster.focus(); }
   if (!bereit || schluss) return undefined;
   await fensterOeffnen();

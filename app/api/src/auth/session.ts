@@ -34,9 +34,10 @@ export async function destroySession(token: string) {
   await authDb.delete(session).where(eq(session.idHash, sha(token)));
 }
 
-/** Alle Sitzungen eines Benutzers beenden, ausser der genannten (nach Sperre oder neuem Passwort) */
-export async function destroySessionsOf(userId: string, ausserToken?: string) {
-  await authDb.delete(session).where(and(eq(session.userId, userId), ausserToken ? ne(session.idHash, sha(ausserToken)) : undefined));
+/** Alle Sitzungen eines Benutzers beenden, ausser der genannten (nach Sperre oder neuem Passwort).
+ *  Mit der Transaktion der Änderung aufrufen: Dann gilt beides zusammen oder gar nicht. */
+export async function destroySessionsOf(db: Pick<typeof authDb, 'delete'>, userId: string, ausserToken?: string) {
+  await db.delete(session).where(and(eq(session.userId, userId), ausserToken ? ne(session.idHash, sha(ausserToken)) : undefined));
 }
 
 export async function loadSession(token: string | undefined): Promise<Auth | null> {

@@ -80,6 +80,15 @@ Fertig und getestet:
   auspacken und prüfen, dann Ordner tauschen, alte Daten bleiben als Kopie; `wartung.json` lässt den nächsten Start
   einen unterbrochenen Tausch fertig machen oder zurückstellen). Fehlt der Datenordner beim Start, meldet
   das Programm das und legt nie still eine leere Datenbank an (`einstellung.datenbankDa`).
+  **Eigene Benutzer (Version 0.4.0, Schritt 4a):** Das Desktop-Programm lädt keine Testdaten und keine Testbenutzer mehr.
+  Ist die Datenbank leer, fragt der Server-PC nach Firma, Filiale und dem eigenen Konto (Fenster `src/konto.*`; angelegt
+  wird es vom Skript `api/src/db/einrichten.ts` als Eigentümer der Datenbank, Auftrag über die Standardeingabe; das erste
+  Konto hat die Rollen Administration und Backoffice). Liegen noch Testdaten der Demo darin (Mandant mit `is_test`), fragt
+  das Programm, bevor es sie löscht. Im CRM: Zahnrad › «Benutzer» (`web/src/pages/Benutzer.tsx`, Routen
+  `api/src/routes/benutzer.ts`: anlegen, Rolle, Filiale, sperren, Passwort zurücksetzen; nur Recht
+  `einstellungen.verwalten`) und Zahnrad › «Passwort ändern» für alle. Passwörter: mindestens 12 Zeichen. Die App-Rolle
+  darf Benutzer und Mitgliedschaften nur im eigenen Mandanten ändern (RLS, Migration 0020). Die Docker-Demo und die Tests
+  der API arbeiten weiter mit den Testdaten (`npm run db:seed`).
   Bausteine: `src/kalt.js` (Zustand der Datenbank prüfen, kopieren), `src/sicherung.js` (Dateiformat), `src/ziel.js`
   (Regeln für Ordner und Laufwerk), Fenster `src/daten.*`. Tests: `npm test` (schnell) und `test/rauch.cjs`.
   GitHub baut und prüft bei jeder Änderung in `app/desktop/` auf Windows (`.github/workflows/desktop-demo.yml`,
@@ -98,11 +107,16 @@ Offen:
   Daten starten» gibt es keinen Knopf, einen vorhandenen Datenordner wieder anzuhängen (nur über eine Sicherung).
   Einspielen heisst der Datei vertrauen: nur eigene Sicherungen. Nicht geprüft sind eine echte zweite Festplatte,
   USB-Datenträger, NAS, ein Windows-Konto ohne Administrator-Rechte und zwei echte PCs.
-- **Desktop, danach:** Schritt 4 eigene
-  Benutzer, verschlüsselte Verbindung (heute HTTP im Büronetz: nur Testdaten), Zertifikat für die Installationsdatei.
-  Vor echten Daten ausserdem: Login-Sperre nicht nur pro Konto (ein PC kann heute alle Konten sperren), und der
-  Server muss sich ausweisen (heute kann sich ein Gerät im Netz als Server ausgeben; der Client fragt darum nach,
-  bevor er auf eine neue Adresse wechselt).
+- **Desktop, eigene Benutzer (4a), bewusst offen gelassen:** Vergisst die einzige Administration ihr Passwort, gibt es
+  keinen Weg zurück (ausser einer Sicherung). Weitere Filialen lassen sich im Programm noch nicht anlegen. Benutzer lassen
+  sich sperren, nicht löschen. Eine Sicherung mit Testdaten der Demo lässt sich einspielen, aber nicht mehr benutzen
+  (das Programm sagt es und fragt beim nächsten Start, ob es die Testdaten löschen soll).
+- **Desktop, danach:** 4b sichere Anmeldung (Login-Sperre nicht nur pro Konto: ein PC kann heute alle Konten sperren;
+  viele gleichzeitige Versuche umgehen die Sperre; die Sperre verrät, dass es ein Konto gibt;
+  «Daten und Sicherung» nur nach Anmeldung als Administration), 4c verschlüsselte Verbindung (heute HTTP im Büronetz: nur
+  Testdaten; der Server muss sich ausweisen: heute kann sich ein Gerät im Netz als Server ausgeben, der Client fragt darum
+  nach, bevor er auf eine neue Adresse wechselt; neuer PC wird einmal mit einem Code vom Server verbunden), 4d Zertifikat
+  für die Installationsdatei (kauft der Auftraggeber selbst).
 - **Hosting:** Wunsch ist ein eigener Server im Betrieb mit eigenem VPN fürs Handy und Sicherung auf Datenträger im
   täglichen Wechsel (`app/HOSTING.md`, Abschnitt 7). Gerät und Router sind offen.
 - **Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig und werden am Schluss geändert

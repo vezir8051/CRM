@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import fastifyStatic from '@fastify/static';
-import { buildApp } from './app';
+import { buildApp, ohneWerte } from './app';
+import { adressenLoeschen } from './auth/sperre';
 
 const prod = process.env.NODE_ENV === 'production';
+// Ohne trustProxy: Sonst könnte jeder mit dem Kopf «X-Forwarded-For» behaupten, er sei der Server-PC (Sperre pro PC).
 const app = await buildApp({ secureCookie: prod });
 
 // Im Container liefert die API auch die gebaute Web-App aus (gleiche Adresse: Cookie sameSite=strict bleibt gültig)
@@ -30,3 +32,8 @@ const port = Number(process.env.PORT ?? 3001);
 const host = process.env.HOST ?? '127.0.0.1';
 await app.listen({ port, host });
 console.log(`Rapport CRM läuft auf http://${host}:${port}${webDist ? ' (mit Web-App)' : ''}`);
+
+// Adressen von Fehlversuchen löschen, sobald sie für die Sperre nicht mehr zählen: beim Start und alle 10 Minuten
+const raeumen = () => adressenLoeschen().catch((e) => console.error(ohneWerte(e)));
+void raeumen();
+setInterval(raeumen, 10 * 60_000).unref();

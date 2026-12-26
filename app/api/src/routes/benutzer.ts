@@ -6,7 +6,7 @@ import { authDb, withCtx, type Tx } from '../db/client';
 import { appUser, branch, membership } from '../db/schema';
 import { hashPassword, verifyPassword } from '../auth/password';
 import { COOKIE, destroySessionsOf, type Auth } from '../auth/session';
-import { sperrePruefen, versuchMerken } from '../auth/sperre';
+import { SPERRE_MIN, versuchBuchen, versuchWeg } from '../auth/sperre';
 import { ctxOf, IdParam, need, Problem, veraltet } from '../http';
 import { protokoll } from './stammdaten';
 
@@ -133,14 +133,15 @@ export async function benutzerRoutes(app: FastifyInstance) {
 
   /** Eigenes Passwort ändern: nur mit dem bisherigen. Andere Sitzungen des Kontos enden. */
   app.post('/api/me/passwort', async (req) => {
+    const adresse = req.ip;
     const { alt, neu } = PasswortAendernInput.parse(req.body);
     const a = req.auth;
-    await sperrePruefen(a.userId);
     const [u] = await authDb.select({ h: appUser.passwordHash }).from(appUser).where(eq(appUser.id, a.userId));
-    if (!u || !(await verifyPassword(alt, u.h))) {
-      await versuchMerken(a.userId, false);
-      throw new Problem(403, 'Das bisherige Passwort stimmt nicht');
-    }
+    // Gleicher Topf wie die Anmeldung: 5 Versuche pro Konto und PC, nicht 5 hier und 5 dort
+    const versuch = await versuchBuchen(a.userId, adresse);
+    if (versuch === null) throw new Problem(429, 'Zu viele Fehlversuche', `Bitte in ${SPERRE_MIN} Minuten erneut versuchen.`);
+    if (!u || !(await verifyPassword(alt, u.h))) throw new Problem(403, 'Das bisherige Passwort stimmt nicht'); // die Buchung bleibt als Fehlversuch
+    await versuchWeg(versuch);
     if (alt === neu) throw new Problem(400, 'Das neue Passwort ist gleich wie das bisherige');
     const passwordHash = await hashPassword(neu);
     await withCtx(ctxOf(a), async (tx) => {

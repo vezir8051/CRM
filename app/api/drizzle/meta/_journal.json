@@ -148,6 +148,13 @@
       "when": 1798288230250,
       "tag": "0020_benutzer",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798296209956,
+      "tag": "0021_login_sperre",
+      "breakpoints": true
     }
   ]
 }

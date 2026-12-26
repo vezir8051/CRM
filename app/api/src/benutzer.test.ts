@@ -148,7 +148,7 @@ describe('Benutzer verwalten', () => {
     const adm = (await login('adm@example.com')).cookie;
     const z = (await liste(adm)).find((b) => b.visum === 'NKE')!;
     for (let i = 0; i < 5; i++) await login('nora.keller@example.com', `falsch-falsch-${i}`);
-    expect((await login('nora.keller@example.com', 'Zurueckgesetzt-2026')).status).toBe(429);
+    expect((await login('nora.keller@example.com', 'Zurueckgesetzt-2026')).status).toBe(401); // gesperrt: gleiche Antwort wie «falsch»
     expect((await senden(adm, 'POST', `/api/system/benutzer/${z.id}/passwort`, { passwort: 'Zurueckgesetzt-2026' })).statusCode).toBe(200);
     expect((await login('nora.keller@example.com', 'Zurueckgesetzt-2026')).status).toBe(200);
   });
@@ -181,10 +181,40 @@ describe('Benutzer verwalten', () => {
     expect((await login('nora.keller@example.com', 'Mein-eigenes-Passwort')).status).toBe(200);
   });
 
-  it('eigenes Passwort ändern: nach 5 falschen Versuchen gesperrt', async () => {
+  it('eigenes Passwort ändern: nach 5 falschen Versuchen gesperrt, gleicher Topf wie die Anmeldung an diesem PC', async () => {
     const lbr = (await login('lbr@example.com')).cookie;
     for (let i = 0; i < 5; i++) expect((await senden(lbr, 'POST', '/api/me/passwort', { alt: `falsch-${i}`, neu: 'Mein-eigenes-Passwort' })).statusCode).toBe(403);
     expect((await senden(lbr, 'POST', '/api/me/passwort', { alt: PW(), neu: 'Mein-eigenes-Passwort' })).statusCode).toBe(429);
+    expect((await login('lbr@example.com')).status).toBe(401); // am selben PC ist auch die Anmeldung gesperrt
+    const anderswo = await app.inject({ method: 'POST', url: '/api/login', headers: H, payload: { email: 'lbr@example.com', passwort: PW() }, remoteAddress: '192.168.1.20' });
+    expect(anderswo.statusCode).toBe(200); // an einem anderen PC nicht
+  });
+
+  it('eigenes Passwort ändern: viele gleichzeitige falsche Versuche, höchstens 5 werden geprüft', async () => {
+    const sme = (await login('sme@example.com')).cookie;
+    const r = await Promise.all(Array.from({ length: 20 }, (_, i) => senden(sme, 'POST', '/api/me/passwort', { alt: `falsch-falsch-${i}`, neu: 'Mein-eigenes-Passwort' })));
+    expect(r.filter((x) => x.statusCode === 403).length).toBe(5);
+    expect(r.filter((x) => x.statusCode === 429).length).toBe(15);
+  }, 60000);
+
+  it('eigenes Passwort ändern mit richtigem Passwort: zählt weder als Anmeldung noch als Fehlversuch', async () => {
+    const vha = (await login('vha@example.com')).cookie;
+    const zaehlen = () => owner(async (c) => (await c.query("SELECT count(*)::int AS n FROM login_attempt WHERE user_id = (SELECT id FROM app_user WHERE email = 'vha@example.com')")).rows[0].n as number);
+    const vorher = await zaehlen();
+    const meVorher = ((await get(vha, '/api/me')).json() as Me).login;
+    expect((await senden(vha, 'POST', '/api/me/passwort', { alt: PW(), neu: 'Veras-neues-Passwort' })).statusCode).toBe(200);
+    expect(await zaehlen()).toBe(vorher);
+    expect(((await get(vha, '/api/me')).json() as Me).login).toEqual(meVorher);
+    expect((await login('vha@example.com', 'Veras-neues-Passwort')).status).toBe(200);
+  });
+
+  it('Sperre von einem anderen PC: Wer sein Passwort selbst ändert, hebt sie auf', async () => {
+    const von = (ip: string, passwort: string) => app.inject({ method: 'POST', url: '/api/login', headers: H, payload: { email: 'vha@example.com', passwort }, remoteAddress: ip });
+    const vha = (await login('vha@example.com', 'Veras-neues-Passwort')).cookie;
+    for (let i = 0; i < 5; i++) await von('192.168.1.50', 'falsch-falsch');
+    expect((await von('192.168.1.50', 'Veras-neues-Passwort')).statusCode).toBe(401);
+    expect((await senden(vha, 'POST', '/api/me/passwort', { alt: 'Veras-neues-Passwort', neu: 'Veras-drittes-Passwort' })).statusCode).toBe(200);
+    expect((await von('192.168.1.50', 'Veras-drittes-Passwort')).statusCode).toBe(200);
   });
 
   it('Datenbank: Die App-Rolle kann ausserhalb des eigenen Mandanten nichts an Benutzern ändern', async () => {

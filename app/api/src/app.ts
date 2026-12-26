@@ -8,7 +8,7 @@ import { authDb, pool, withCtx } from './db/client';
 import { activity, appUser, branch, candidate, contact, customer, loginAttempt, membership, savedSearch, tenant, userPref, vacancy } from './db/schema';
 import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
-import { sperrePruefen, versuchMerken } from './auth/sperre';
+import { versuchBuchen, versuchGut } from './auth/sperre';
 import { auditNew, ctxOf, IdParam, like, need, Problem } from './http';
 import { nextNr, protokoll, stammdatenRoutes } from './routes/stammdaten';
 import { startRoutes } from './routes/start';
@@ -73,20 +73,21 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
 
   app.post('/api/login', async (req, reply) => {
     if (req.headers['x-requested-with'] !== 'crm') throw new Problem(403, 'Anfrage abgelehnt');
+    const adresse = req.ip; // zuerst lesen: Nach einem Abbruch der Verbindung ist sie weg
     const { email, passwort } = LoginInput.parse(req.body);
     const [u] = await authDb.select().from(appUser).where(sql`lower(${appUser.email}) = lower(${email})`);
+    // Immer dieselbe Antwort und dieselben Schritte: unbekannte E-Mail, gesperrtes Konto, falsches Passwort und
+    // «zu viele Fehlversuche» lassen sich von aussen nicht unterscheiden.
     const fehler = new Problem(401, 'Anmeldung fehlgeschlagen', 'E-Mail oder Passwort stimmt nicht.');
-    if (!u || !u.aktiv) {
-      await verifyPassword(passwort, DUMMY_HASH);
-      throw fehler;
-    }
-    await sperrePruefen(u.id);
-    const ok = await verifyPassword(passwort, u.passwordHash);
-    await versuchMerken(u.id, ok);
-    if (!ok) throw fehler;
-    const [m] = await authDb.select().from(membership).where(eq(membership.userId, u.id)).limit(1);
+    const konto = u?.aktiv ? u : null;
+    const versuch = await versuchBuchen(konto?.id ?? null, adresse, email.toLowerCase());
+    // Immer genau eine Prüfung. Bei einer Sperre wird das echte Passwort gar nicht geprüft.
+    const ok = await verifyPassword(passwort, konto && versuch !== null ? konto.passwordHash : DUMMY_HASH);
+    if (!konto || versuch === null || !ok) throw fehler;
+    await versuchGut(versuch);
+    const [m] = await authDb.select().from(membership).where(eq(membership.userId, konto.id)).limit(1);
     if (!m) throw new Problem(403, 'Kein Zugang', 'Der Benutzer ist keinem Mandanten zugeordnet.');
-    setCookie(reply, await createSession(u.id, m.tenantId));
+    setCookie(reply, await createSession(konto.id, m.tenantId));
     return { ok: true };
   });
 

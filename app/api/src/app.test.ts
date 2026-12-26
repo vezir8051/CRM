@@ -46,14 +46,110 @@ describe('Anmeldung', () => {
     expect(me.rechte).not.toContain('lohn.lesen');
     expect(me.login.fehlversuche).toBe(1);
   });
-  it('Sperre nach 5 Fehlversuchen', async () => {
+  it('Sperre nach 5 Fehlversuchen: auch das richtige Passwort gilt nicht, die Antwort ist dieselbe wie bei «falsch»', async () => {
     for (let i = 0; i < 5; i++) await login('lbr@example.com', 'falsch-falsch');
-    expect((await login('lbr@example.com')).status).toBe(429);
+    const r = await login('lbr@example.com');
+    expect(r.status).toBe(401);
+    expect(r.cookie).toBe('');
   });
   it('Logout macht Sitzung ungültig', async () => {
     const { cookie } = await login('sme@example.com');
     await app.inject({ method: 'POST', url: '/api/logout', headers: { ...H, cookie } });
     expect((await get(cookie, '/api/me')).statusCode).toBe(401);
+  });
+});
+
+describe('Sperre pro Konto und PC', () => {
+  // Konto adm kommt in dieser Datei sonst nicht vor. Andere PCs: remoteAddress (ohne Angabe 127.0.0.1 = der Server-PC selbst).
+  const ADM = 'adm@example.com';
+  const von = (ip: string, email: string, passwort = PW()) => app.inject({ method: 'POST', url: '/api/login', headers: H, payload: { email, passwort }, remoteAddress: ip });
+  const eigentuemer = async <T>(fn: (c: pg.Client) => Promise<T>) => {
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL_OWNER });
+    await c.connect();
+    try { return await fn(c); } finally { await c.end(); }
+  };
+  const zeilen = (email = ADM) => eigentuemer(async (c) => (await c.query('SELECT ok, quelle FROM login_attempt WHERE user_id = (SELECT id FROM app_user WHERE email = $1) ORDER BY id', [email])).rows as { ok: boolean; quelle: string | null }[]);
+  const leeren = () => eigentuemer((c) => c.query('DELETE FROM login_attempt WHERE user_id = (SELECT id FROM app_user WHERE email = $1)', [ADM]));
+
+  it('ein PC sperrt nur sich selbst: andere PCs und der Server-PC melden sich weiter an', async () => {
+    await leeren();
+    for (let i = 0; i < 5; i++) expect((await von('192.168.1.10', ADM, 'falsch-falsch')).statusCode).toBe(401);
+    expect((await von('192.168.1.10', ADM)).statusCode).toBe(401);
+    expect((await von('192.168.1.11', ADM)).statusCode).toBe(200);
+    expect((await von('127.0.0.1', ADM)).statusCode).toBe(200);
+    expect((await von('::ffff:192.168.1.10', ADM)).statusCode).toBe(401); // dieselbe Adresse in anderer Schreibweise
+  });
+
+  it('verrät kein Konto: unbekannt, falsch und gesperrt antworten gleich, für unbekannte E-Mails wird nichts gespeichert', async () => {
+    await leeren();
+    const vorher = await eigentuemer(async (c) => (await c.query('SELECT count(*)::int AS n FROM login_attempt')).rows[0].n as number);
+    const unbekannt = [];
+    for (let i = 0; i < 6; i++) unbekannt.push(await von('192.168.1.12', 'gibt-es-nicht@example.com', 'falsch-falsch'));
+    expect(unbekannt.map((r) => r.statusCode)).toEqual([401, 401, 401, 401, 401, 401]);
+    expect(await eigentuemer(async (c) => (await c.query('SELECT count(*)::int AS n FROM login_attempt')).rows[0].n as number)).toBe(vorher);
+    const falsch = await von('192.168.1.12', ADM, 'falsch-falsch');
+    for (let i = 0; i < 4; i++) await von('192.168.1.12', ADM, 'falsch-falsch');
+    const gesperrt = await von('192.168.1.12', ADM);
+    expect(gesperrt.statusCode).toBe(401);
+    expect(gesperrt.json()).toEqual(falsch.json());
+    expect(gesperrt.json()).toEqual(unbekannt[5]!.json());
+    for (const r of [falsch, gesperrt, ...unbekannt]) expect(r.cookies).toEqual([]);
+  });
+
+  it('viele gleichzeitige Versuche kommen nicht an der Grenze vorbei', async () => {
+    await leeren();
+    await Promise.all(Array.from({ length: 40 }, (_, i) => von('192.168.1.66', ADM, `falsch-falsch-${i}`)));
+    const z = await zeilen();
+    expect(z.filter((x) => !x.ok && x.quelle === '192.168.1.66').length).toBe(5);
+    expect(z.length).toBe(5);
+    expect((await von('192.168.1.66', ADM)).statusCode).toBe(401);
+  }, 60000);
+
+  it('Obergrenze pro Konto über alle fremden PCs (Adresse wechseln hilft nicht); der Server-PC bleibt benutzbar', async () => {
+    await leeren();
+    for (const ip of ['192.168.1.21', '192.168.1.22', '192.168.1.23', '192.168.1.24']) for (let i = 0; i < 5; i++) await von(ip, ADM, 'falsch-falsch');
+    expect((await zeilen()).length).toBe(20);
+    expect((await von('192.168.1.25', ADM)).statusCode).toBe(401);
+    expect((await von('127.0.0.1', ADM)).statusCode).toBe(200);
+    expect((await von('192.168.1.25', 'sme@example.com')).statusCode).toBe(200); // andere Konten sind nicht betroffen
+  });
+
+  it('gesperrtes Konto (nicht aktiv): gleiche Antwort, keine Buchung', async () => {
+    await leeren();
+    await eigentuemer((c) => c.query('UPDATE app_user SET aktiv = false WHERE email = $1', [ADM]));
+    try {
+      for (let i = 0; i < 6; i++) expect((await von('192.168.1.30', ADM)).statusCode).toBe(401);
+      expect((await zeilen()).length).toBe(0);
+    } finally {
+      await eigentuemer((c) => c.query('UPDATE app_user SET aktiv = true WHERE email = $1', [ADM]));
+    }
+    expect((await von('192.168.1.30', ADM)).statusCode).toBe(200);
+  });
+
+  it('Adresse: nur beim Fehlversuch gespeichert, nach Erfolg und nach 15 Minuten gelöscht', async () => {
+    const { adressenLoeschen, quelleVon, versuchBuchen } = await import('./auth/sperre');
+    await leeren();
+    await von('192.168.1.40', ADM, 'falsch-falsch');
+    await von('127.0.0.1', ADM, 'falsch-falsch');
+    await von('192.168.1.40', ADM);
+    expect(await zeilen()).toEqual([{ ok: false, quelle: '192.168.1.40' }, { ok: false, quelle: 'lokal' }, { ok: true, quelle: null }]);
+    await eigentuemer((c) => c.query("UPDATE login_attempt SET am = now() - interval '16 minutes' WHERE user_id = (SELECT id FROM app_user WHERE email = $1) AND quelle = 'lokal'", [ADM]));
+    await adressenLoeschen();
+    expect(await zeilen()).toEqual([{ ok: false, quelle: '192.168.1.40' }, { ok: false, quelle: null }, { ok: true, quelle: null }]);
+    // Quelle: der Server-PC selbst ist «lokal», auch über seine eigene Netzadresse; ohne Adresse wird abgelehnt und nichts gebucht
+    const eigene = Object.values((await import('node:os')).networkInterfaces()).flatMap((n) => n ?? []).find((n) => !n.internal)?.address;
+    expect([quelleVon('127.0.0.2'), quelleVon('::1'), quelleVon('::ffff:127.0.0.1'), quelleVon('::ffff:192.168.1.5'), quelleVon(undefined), quelleVon('')]).toEqual(['lokal', 'lokal', 'lokal', '192.168.1.5', null, null]);
+    if (eigene) expect(quelleVon(eigene)).toBe('lokal');
+    const id = await eigentuemer(async (c) => (await c.query('SELECT id FROM app_user WHERE email = $1', [ADM])).rows[0].id as string);
+    expect(await versuchBuchen(id, undefined)).toBeNull();
+    expect((await zeilen()).length).toBe(3);
+  });
+
+  it('Datenbank: Die App-Rolle kann an einer Buchung nur «ok» und die Adresse ändern, nicht Konto und Zeit', async () => {
+    const { pool } = await import('./db/client');
+    await expect(pool.query('UPDATE login_attempt SET user_id = NULL')).rejects.toThrow(/permission denied/);
+    await expect(pool.query('UPDATE login_attempt SET am = now()')).rejects.toThrow(/permission denied/);
+    await leeren();
   });
 });
 

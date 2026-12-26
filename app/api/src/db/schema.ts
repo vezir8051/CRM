@@ -81,7 +81,9 @@ export const loginAttempt = pgTable('login_attempt', {
   userId: uuid('user_id').references(() => appUser.id),
   ok: boolean('ok').notNull(),
   am: now('am'),
-}, (t) => [index('login_attempt_user_idx').on(t.userId, t.am)]);
+  /** Nur bei Fehlversuchen und nur solange sie für die Sperre zählen: «lokal» (der Server-PC selbst) oder die Netzadresse des PCs */
+  quelle: text('quelle'),
+}, (t) => [index('login_attempt_user_idx').on(t.userId, t.am), index('login_attempt_quelle_idx').on(t.am).where(sql`quelle IS NOT NULL`)]);
 
 /* ---------- Benutzer-Einstellungen und Nummernkreise ---------- */
 

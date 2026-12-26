@@ -1,7 +1,7 @@
 /* Anmeldung (vorläufig lokal; später über den Identitätsdienst) */
 import { useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { Button, Field } from '@/components/ui';
 import { Logo } from '@/components/Logo';
 
@@ -11,6 +11,9 @@ export function LoginPage() {
   const [passwort, setPasswort] = useState('');
   const [fehler, setFehler] = useState('');
   const [busy, setBusy] = useState(false);
+  // Der Server antwortet bei einer Sperre gleich wie bei einem falschen Passwort (verrät so kein Konto).
+  // Darum zählt die Seite selbst mit und sagt ab dem fünften Fehlversuch, was los sein kann.
+  const [fehlversuche, setFehlversuche] = useState<Record<string, number>>({});
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -20,7 +23,12 @@ export function LoginPage() {
       await api('/login', { method: 'POST', body: { email, passwort } });
       await qc.resetQueries();
     } catch (err) {
-      setFehler(err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');
+      const wer = email.trim().toLowerCase();
+      const n = err instanceof ApiError && err.status === 401 ? (fehlversuche[wer] ?? 0) + 1 : 0;
+      if (n) setFehlversuche({ ...fehlversuche, [wer]: n });
+      setFehler(n >= 5
+        ? 'Zu viele Fehlversuche. Bitte 15 Minuten warten: In dieser Zeit gilt auch das richtige Passwort nicht. Eilt es? Die Administration kann unter Zahnrad › Benutzer ein neues Passwort setzen.'
+        : err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');
     } finally {
       setBusy(false);
     }
@@ -46,7 +54,7 @@ export function LoginPage() {
           <Button type="submit" variant="primary" disabled={busy} className="w-full justify-center">
             {busy ? 'Anmelden …' : 'Anmelden'}
           </Button>
-          <p className="mt-4 text-[12px] text-muted">Nach 5 Fehlversuchen ist die Anmeldung 15 Minuten gesperrt.</p>
+          <p className="mt-4 text-[12px] text-muted">Nach 5 Fehlversuchen ist die Anmeldung für dieses Konto an diesem PC 15 Minuten gesperrt. In dieser Zeit gilt auch das richtige Passwort nicht.</p>
         </div>
       </form>
     </main>

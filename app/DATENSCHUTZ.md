@@ -31,6 +31,11 @@ mit einer Fachperson (Datenschutz, Arbeitsrecht) klären.
 
 ## Anmeldung: Sperre nach Fehlversuchen (Schritt 4b)
 
+- **Am Desktop ab 0.6.0:** Die Quelle eines Fehlversuchs ist «lokal» (Server-PC) oder die Nummer des verbundenen PCs
+  («pc:…»), keine Netzadresse mehr. Die Liste der verbundenen PCs (Nummer, Name des PCs mit Windows-Benutzer, Datum, Kürzel
+  der Administration) liegt in der geschützten Schlüssel-Datei des Server-PCs und in jeder Sicherung. Die Verbindung
+  zwischen den PCs ist verschlüsselt (TLS 1.2 mit einem Schlüssel pro PC). Im Klartext sichtbar bleiben im Büronetz: die
+  Netzsuche (Kennung, Name, Port des Servers) und die Nummer des PCs beim Aufbau der Verbindung.
 - **Was gespeichert wird:** Bei einem Fehlversuch für ein bestehendes, aktives Konto steht in `login_attempt` neben Konto,
   Zeit und Ergebnis neu die Quelle: «lokal» (der Server-PC selbst) oder die Netzadresse des PCs im Büronetz. Für unbekannte
   E-Mails und gesperrte Konten wird nichts gespeichert.

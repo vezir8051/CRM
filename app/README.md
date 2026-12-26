@@ -29,19 +29,35 @@ Braucht Docker Desktop (offen) und Git. Teile: `live.ps1`, `docker-compose.live.
 ## Desktop-Software für Windows (Demo)
 
 Der Ordner `desktop/` macht aus dem CRM ein eigenes Programm mit eigenem Fenster. Es beginnt mit einer leeren Datenbank
-und eigenen Benutzern. Solange die Verbindung im Büronetz nicht verschlüsselt ist: nur erfundene Testdaten erfassen.
+und eigenen Benutzern. Die Verbindung im Büronetz ist verschlüsselt. Trotzdem weiter nur erfundene Testdaten erfassen,
+bis Sicherung und Bewilligung stehen.
 
 Beim ersten Start wählt man:
 
 - **Dieser PC ist der Server:** Die Datenbank liegt auf diesem PC (`%APPDATA%\Rapport CRM`, dort entstehen beim ersten
-  Start auch Passwörter und Schlüssel). Die anderen PCs im gleichen Büronetz greifen über Port 47311 zu. Windows fragt
+  Start auch Passwörter und Schlüssel). Die anderen PCs im gleichen Büronetz greifen über Port 47311 zu (verschlüsselt,
+  nur verbundene PCs); das Fenster des Server-PCs selbst arbeitet über Port 47310, der nur auf diesem PC hört. Windows fragt
   einmal nach der Freigabe in der Firewall (für Geräte im gleichen Netz: den Server-PC nicht in fremde Netze mitnehmen). Das Programm läuft weiter, wenn das Fenster zu ist
   (Symbol bei der Uhr). Der PC muss eingeschaltet und der Windows-Benutzer angemeldet sein.
 - **Mit Server verbinden:** Der PC sucht den Server im Büronetz (oder man gibt die Adresse ein) und arbeitet mit dessen
-  Daten. Er hat keine eigene Datenbank.
+  Daten. Er hat keine eigene Datenbank. Beim ersten Mal fragt er nach einem Code vom Server-PC.
 
-Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen. Die Verbindung im Büronetz ist noch nicht
-verschlüsselt: keine echten Daten erfassen.
+Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen.
+
+**Verschlüsselte Verbindung und verbundene PCs (ab 0.6.0):** Zwischen den PCs und dem Server läuft TLS 1.2 mit einem
+eigenen Schlüssel pro PC (ohne Zertifikat). Nur verbundene PCs erreichen das Programm. Ein neuer PC wird einmal verbunden:
+Am Server-PC als Administration «Datei › Verbundene PCs › Neuen PC verbinden» wählen, das Programm zeigt einen Code aus
+10 Zeichen (gültig 10 Minuten, für einen PC). Am neuen PC «Mit Server verbinden» wählen, den Server anklicken und den Code
+eintippen. Danach verbindet sich der PC von selbst, und der Server weist sich bei jedem Aufbau mit dem Schlüssel aus: Ein
+fremdes Gerät im Netz bekommt keine Passwörter und keine Daten. Im selben Fenster lässt sich ein PC wieder entfernen (er
+ist sofort getrennt). Die Liste der verbundenen PCs liegt in der Schlüssel-Datei des Server-PCs, nicht in der Datenbank.
+Die Sperre nach Fehlversuchen zählt am Desktop pro verbundenem PC.
+
+**Update von 0.5 oder älter:** Zuerst den Server-PC aktualisieren, dann jeden anderen PC. Der Server-PC erklärt die
+Umstellung beim ersten Start einmal («Beenden» ändert noch nichts). Jeder andere PC fragt nach dem Update einmal nach
+einem Code; Adresse und Einstellungen bleiben. Ein PC mit alter Version sieht nur den Hinweis «Dieser PC braucht die neue
+Version». Test-Notizen (Pins), die im Fenster des Server-PCs gespeichert waren, sind nach dem Update dort einmal weg:
+vorher als Text herauskopieren.
 
 **Eigene Benutzer:** Ist die Datenbank leer, fragt der Server-PC beim Start nach Firma, Filiale und dem eigenen Konto
 (Name, Kürzel, E-Mail, Passwort mit mindestens 12 Zeichen). Dieses Konto hat die Rollen Administration und Backoffice.
@@ -51,7 +67,7 @@ im Desktop-Programm nicht mehr. Liegen nach einem Update noch die Testdaten der 
 fragt das Programm beim Start, ob es sie löschen und leer beginnen soll; ohne Zustimmung beendet es sich und löscht nichts.
 
 **Anmeldung und Sperre:** Nach 5 Fehlversuchen in 15 Minuten ist ein Konto an dem PC gesperrt, von dem die Versuche
-kamen; an den anderen PCs geht die Anmeldung weiter. Von allen anderen PCs zusammen sind es höchstens 20 Fehlversuche pro
+kamen (am Desktop: der verbundene PC, sonst die Netzadresse); an den anderen PCs geht die Anmeldung weiter. Von allen anderen PCs zusammen sind es höchstens 20 Fehlversuche pro
 Konto. Am Server-PC selbst zählt nur die Grenze 5: Aus dem Netz kann ihn niemand aussperren. Während der Sperre gilt auch
 das richtige Passwort nicht, die Meldung ist dieselbe wie bei einem falschen Passwort (so verrät sie kein Konto). Setzt
 die Administration ein neues Passwort (Zahnrad › «Benutzer»), geht die Anmeldung sofort wieder.
@@ -76,7 +92,10 @@ also so ein Konto):
   immer nur die vom letzten Einspielen, im Fenster löschbar; das Programm setzt sie nicht selbst wieder ein). Startet
   die Datenbank aus der Sicherung nicht, kommt der Stand von vorher zurück. Auf einem neuen PC: Programm installieren,
   als Server einrichten, ein Konto anlegen, Sicherung einspielen (danach gelten die Konten aus der Sicherung). Ersetzt der neue PC den alten Server, in der Rückfrage das Häkchen
-  setzen: Dann finden ihn die anderen PCs wieder (sie fragen vor dem Wechsel nach). Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
+  setzen: Dann finden ihn die anderen PCs wieder (sie fragen vor dem Wechsel nach), und die verbundenen PCs aus der
+  Sicherung gelten wieder (danach «Datei › Verbundene PCs» prüfen). Ohne Häkchen bleibt die Liste des PCs, auf dem
+  eingespielt wird: Ein entfernter PC kommt mit einer alten Sicherung nicht zurück. Eine Sicherung enthält neu auch das
+  Geheimnis für die Schlüssel der PCs: Wer Datei und Sicherungs-Passwort hat, könnte sich als Server ausgeben. Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
   ganzen Inhalt der Datenbank.
 
 **Passwort der einzigen Administration vergessen:** Im Programm gibt es dafür keinen Weg, und ohne Anmeldung als

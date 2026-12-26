@@ -63,7 +63,7 @@ async function starten(ordner, firewall = 0) {
       const o = a[a.length - 1];
       global.__dialoge.push(o);
       // Zeit, damit der Test die Meldung lesen kann (danach beendet sich das Programm)
-      if (o.type === 'error' || /Wirklich ohne|Testdaten der Demo/.test(o.message ?? '')) await new Promise((r) => setTimeout(r, 3000));
+      if (o.type === 'error' || /Wirklich ohne|Testdaten der Demo|wird verschlüsselt/.test(o.message ?? '')) await new Promise((r) => setTimeout(r, 3000));
       if (/Firewall/.test(o.title ?? '')) return { response: global.__firewall };
       if (/neuer Adresse/.test(o.title ?? '')) return { response: 0 };
       const vorher = [o.message, o.title].map((x) => global.__vorAntwort[x]).find(Boolean);
@@ -754,6 +754,21 @@ async function aufraeumen() {
   pruef('Verbundene PCs: Der andere PC arbeitet weiter', (await bis(async () => (await holen(cw, '/api/health')).daten?.ok === true, 20000)) === true);
   await beenden(client);
 
+  // ---------- Update von 0.5 am Client: Adresse und Einstellungen sind da, aber noch kein Schlüssel ----------
+  await umbenennen(path.join(clientOrdner, 'verbindung'), path.join(clientOrdner, 'verbindung.weg'));
+  client = await starten(clientOrdner);
+  const uw = await einrichtung(client);
+  await uw.waitForSelector('#code:not([hidden])', { timeout: 30000 }).catch(() => {});
+  pruef('Update am Client: Das Programm kennt den Server noch und fragt nur nach dem Code',
+    await uw.locator('#code').isVisible() && /Neu in dieser Version/.test(await uw.locator('#meldung').innerText()) && /Mit dem Server «/.test(await uw.locator('#codeTitel').innerText()), (await uw.locator('#meldung').innerText()).slice(0, 60));
+  const pw3 = await pcsFenster(server);
+  const code3 = await codeHolen(pw3);
+  pruef('Update am Client: mit dem Code verbunden, Adresse und Einstellungen bleiben', (await codeTippen(uw, code3)) === '' && JSON.parse(fs.readFileSync(path.join(clientOrdner, 'einstellung.json'), 'utf8')).art === 'client');
+  cw = await hauptFenster(client, 60000);
+  pruef('Update am Client: arbeitet wieder (verschlüsselt)', (await bis(async () => (await holen(cw, '/api/health')).daten?.ok === true, 20000)) === true && fs.existsSync(path.join(clientOrdner, 'verbindung')));
+  await pw3.close();
+  await beenden(client);
+
   // ---------- Absturz: Das Hauptprogramm endet hart. Der nächste Start muss trotzdem gehen. ----------
   const hart = server.waitForEvent('close', { timeout: 30000 }).catch(() => {});
   await server.evaluate(() => process.kill(process.pid, 'SIGKILL')).catch(() => {});
@@ -763,6 +778,25 @@ async function aufraeumen() {
   server = await starten(serverOrdner);
   sw = await hauptFenster(server, 120000);
   pruef('Absturz: Server startet danach wieder', (await bis(async () => (await holen(sw, '/api/me')).status === 200)) === true);
+  await beenden(server);
+  await dbGestoppt();
+  // ---------- Update von 0.5 am Server: einmal sagen, dass die anderen PCs jetzt einen Code brauchen ----------
+  const einstS = path.join(serverOrdner, 'einstellung.json');
+  const ohneMerker = () => { const { kopplungGezeigt: _k, ...rest } = JSON.parse(fs.readFileSync(einstS, 'utf8')); fs.writeFileSync(einstS, JSON.stringify(rest)); };
+  ohneMerker();
+  let um = await startenMitWahl(serverOrdner);
+  server = um.e;
+  const umZu = server.waitForEvent('close', { timeout: 120000 }).then(() => true, () => false);
+  await um.wahl();
+  const umFrage = await warteDialog(server, (d) => /wird verschlüsselt/.test(d.message ?? ''), 60000);
+  pruef('Update am Server: Das Programm erklärt die Umstellung, «Beenden» ändert noch nichts',
+    !!umFrage && /Verbundene PCs/.test(umFrage.detail) && umFrage.buttons.length === 2 && await umZu && !JSON.parse(fs.readFileSync(einstS, 'utf8')).kopplungGezeigt && !fs.existsSync(path.join(dbPfad, 'postmaster.pid')));
+  um = await startenMitWahl(serverOrdner);
+  server = um.e;
+  await antwort(server, 'Neu: Die Verbindung zu den anderen PCs wird verschlüsselt', 0);
+  await um.wahl();
+  sw = await hauptFenster(server, 120000);
+  pruef('Update am Server: nach «Jetzt umstellen» läuft der Server, die Frage kommt nicht wieder', (await bis(async () => (await holen(sw, '/api/health')).status === 200)) === true && JSON.parse(fs.readFileSync(einstS, 'utf8')).kopplungGezeigt === true);
   await beenden(server);
   pruef('Server: Datenbank am Schluss gestoppt', await dbGestoppt());
 
@@ -911,6 +945,11 @@ async function aufraeumen() {
   pruef('Neuer PC: verschlüsseltes Feld ist lesbar (der Schlüssel dazu kam aus der Sicherung)', (await holen(sw, `/api/kandidat/${id}`)).daten?.ahvNr === testAhv);
   pruef('Neuer PC: Schlüssel kommen aus der Sicherung, die eigene Kennung bleibt (ohne Häkchen)',
     !fs.readFileSync(path.join(neuerPc, 'schluessel')).equals(schlNeuerPc) && JSON.parse(fs.readFileSync(path.join(neuerPc, 'einstellung.json'), 'utf8')).id === idNeuerPc);
+  const lesen = (d) => server.evaluate(({ safeStorage }, datei) => { const r = process.getBuiltinModule('node:fs').readFileSync(datei); return JSON.parse(r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r)); }, d);
+  const gNeu = await lesen(path.join(neuerPc, 'schluessel'));
+  const gAlt = await lesen(path.join(serverOrdner, 'schluessel'));
+  pruef('Neuer PC ohne Häkchen: Die verbundenen PCs des bisherigen Servers werden nicht übernommen (eigenes Geheimnis, leere Liste)',
+    gNeu.pgOwner === gAlt.pgOwner && gAlt.pcs.length >= 1 && Array.isArray(gNeu.pcs) && gNeu.pcs.length === 0 && typeof gNeu.pcGeheim === 'string' && gNeu.pcGeheim !== gAlt.pcGeheim, `${gAlt.pcs.length} / ${gNeu.pcs?.length}`);
   await beenden(server);
   await dbGestoppt();
   anlauf = await startenMitWahl(neuerPc, 1);

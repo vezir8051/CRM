@@ -1600,6 +1600,8 @@ function einrichten(meldung = '', vorgabe = null) {
 /** Nur das Einrichtungsfenster darf diese Aufrufe machen */
 const vonEinrichtung = (e) => {
   const inhalt = einrichtung?.fenster.webContents;
+  // Die Seite ruft schon beim Laden (bekannter Server): Dann steht die Adresse des Fensters noch nicht in «url»
+  if (inhalt && !einrichtung.url && /^file:[^?#]*\/einrichtung\.html(\?[^#]*)?$/.test(inhalt.getURL())) einrichtung.url = inhalt.getURL();
   if (!inhalt || !einrichtung.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== einrichtung.url) throw new Error('Nicht erlaubt');
 };
 ipcMain.handle('einrichtung:server', async (e, trotzdem) => {

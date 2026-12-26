@@ -98,6 +98,20 @@ Fertig und getestet:
   Administration: Das Hauptprogramm liest die Anmeldung des Hauptfensters und fragt die eigene API (`adminFehlt` in
   `main.js`), beim Öffnen, bei jedem Aufruf, nach jeder Rückfrage und vor dem Anhalten. Ausnahme: Im offenen Fenster nach
   einem Einspielen bleiben «Sicherung wählen» und «Einspielen» 2 Stunden möglich, bis sich wieder jemand anmeldet.
+  **Verschlüsselte Verbindung (Version 0.6.0, Schritt 4c):** Zwischen den PCs läuft alles über TLS 1.2 mit einem eigenen
+  Schlüssel pro PC (PSK, `ECDHE-PSK-CHACHA20-POLY1305`; TLS 1.3 mit PSK geht in diesem Electron nicht; keine Zertifikate,
+  kein neues Paket). Die API selbst hört nur noch auf 127.0.0.1:47310 (Fenster am Server-PC). Im Netz hört der Zugang
+  `api/src/netz/tor.ts` auf 47311: Er nimmt nur verbundene PCs an, Klartext bekommt feste Antworten (`/api/health` und sonst
+  426 «braucht die neue Version») und erreicht die API nie. Ein neuer PC wird einmal mit einem Code verbunden
+  (`api/src/netz/kopplung.ts`: 10 Zeichen, 10 Minuten, ein PC, nur ein offener Code). Am Server-PC: «Datei › Verbundene PCs»
+  (Fenster `src/pcs.*`, nur Administration: Code erzeugen, Liste, PC entfernen wirkt sofort). Die Liste der PCs und das
+  Geheimnis dazu liegen in der Datei `schluessel` des Servers (nicht in der Datenbank) und sind in der Sicherung
+  (`src/pcliste.js`: nach dem Einspielen bleibt die heutige Liste; nur «Dieser PC ersetzt den Server» nimmt die Liste aus
+  der Sicherung). Der Client hat seinen Schlüssel in der Datei `verbindung` (Windows-Schutz DPAPI). Kennt der Server den PC
+  nicht mehr, sagt das Programm das und fragt neu nach einem Code. Sperre nach Fehlversuchen: Quelle ist jetzt der
+  verbundene PC (`pc:<id>`), nicht mehr die Adresse. Update von 0.5: zuerst der Server-PC, dann jeder andere PC einmal mit
+  eigenem Code (das Programm sagt es an beiden Orten). Harte Regel im Code: auf einem Client-TLS-Socket nach einem Fehler
+  nie `getProtocol()`, `getSession()` oder `isSessionReused()` rufen (Absturz in Electrons Node).
   Bausteine: `src/kalt.js` (Zustand der Datenbank prüfen, kopieren), `src/sicherung.js` (Dateiformat), `src/ziel.js`
   (Regeln für Ordner und Laufwerk), Fenster `src/daten.*`. Tests: `npm test` (schnell) und `test/rauch.cjs`.
   GitHub baut und prüft bei jeder Änderung in `app/desktop/` auf Windows (`.github/workflows/desktop-demo.yml`,
@@ -119,17 +133,18 @@ Offen:
   keinen Weg zurück (ausser einer Sicherung). Weitere Filialen lassen sich im Programm noch nicht anlegen. Benutzer lassen
   sich sperren, nicht löschen. Eine Sicherung mit Testdaten der Demo lässt sich einspielen, aber nicht mehr benutzen
   (das Programm sagt es und fragt beim nächsten Start, ob es die Testdaten löschen soll).
-- **Desktop, sichere Anmeldung (4b), bewusst offen gelassen:** Wer im Büronetz seine Adresse wechselt, kann ein Konto mit
-  20 Versuchen für die anderen PCs 15 Minuten sperren (der Server-PC bleibt benutzbar; Abhilfe ist die PC-Kopplung in 4c).
-  Hinter einer gemeinsamen Adresse (Docker-Demo, später ein Proxy) gilt die Sperre wie früher pro Konto. Wer die tägliche
+- **Desktop, sichere Anmeldung (4b), bewusst offen gelassen:** Hinter einer gemeinsamen Adresse (Docker-Demo, später ein
+  Proxy) gilt die Sperre wie früher pro Konto (im Desktop-Programm zählt seit 4c der verbundene PC). Wer die tägliche
   Sicherung macht, braucht ein Konto mit Rolle «Administration». Vergisst die einzige Administration ihr Passwort, geht
   auch keine Sicherung mehr (Weg von Hand im README). Die Zeilen der Anmeldungen ohne Adresse werden nie gelöscht
   (Löschfrist ist ein offener Entscheid). Keine Bremse gegen eine Flut von Anfragen aus dem Büronetz.
-- **Desktop, danach:** 4c verschlüsselte Verbindung (heute HTTP im Büronetz: nur
-  Testdaten; der Server muss sich ausweisen: heute kann sich ein Gerät im Netz als Server ausgeben, der Client fragt darum
-  nach, bevor er auf eine neue Adresse wechselt; neuer PC wird einmal mit einem Code vom Server verbunden; läuft dann ein
-  TLS-Teil vor der API, muss die Sperre «lokal» anders erkennen), 4d Zertifikat für die Installationsdatei (kauft der
-  Auftraggeber selbst).
+- **Desktop, verschlüsselte Verbindung (4c), bewusst offen gelassen:** Ein verlorener oder ersetzter PC muss am Server-PC
+  von Hand entfernt werden. Notizen (Pins), die im Fenster am Server-PC gespeichert waren, sind nach dem Update einmal weg
+  (das Fenster hat eine neue Adresse). Keine Bremse gegen falsche Codes (der Code hat 50 Bit und gilt 10 Minuten). Nicht
+  geprüft: zwei echte PCs, ein echter 0.5-Client gegen den neuen Server, der Ersatz-Server mit Häkchen von Anfang bis Ende.
+- **Desktop, danach:** 4d Zertifikat für die Installationsdatei ist zurückgestellt: Der Auftraggeber kauft es selbst, und
+  das «kommt noch lange nicht». Bis dahin zeigt Windows beim Installieren «Unbekannter Herausgeber». 0.6.0 ist vorerst die
+  letzte Version des Desktop-Plans.
 - **Hosting:** Wunsch ist ein eigener Server im Betrieb mit eigenem VPN fürs Handy und Sicherung auf Datenträger im
   täglichen Wechsel (`app/HOSTING.md`, Abschnitt 7). Gerät und Router sind offen.
 - **Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig und werden am Schluss geändert

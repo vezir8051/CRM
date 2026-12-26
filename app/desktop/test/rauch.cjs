@@ -395,7 +395,8 @@ async function aufraeumen() {
   await pw.waitForFunction(() => document.querySelectorAll('#liste tr').length === 1, null, { timeout: 20000 }).catch(() => {});
   pruef('Verbundene PCs: Der neue PC steht in der Liste, der Code ist verbraucht', (await pw.locator('#liste tr').count()) === 1 && await pw.locator('#ohneCode').isVisible() && /ist verbunden/.test(await pw.locator('#meldung').innerText()), (await pw.locator('#liste tr').first().innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 60));
   const zeile1 = (await pw.locator('#liste tr').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
-  pruef('Verbundene PCs: Die Zeile zeigt Datum und Kürzel der Administration', zeile1.includes(KONTO.visum) && /\d{4}/.test(zeile1), zeile1.slice(0, 60));
+  const zellen1 = await pw.locator('#liste tr').first().locator('td').allInnerTexts();
+  pruef('Verbundene PCs: Die Zeile zeigt Datum und Kürzel der Administration', /^\d\d\.\d\d\.\d{4}/.test((zellen1[1] ?? '').trim()) && (zellen1[2] ?? '').trim() === KONTO.visum, zeile1.slice(0, 60));
   // Geheimnisse: der Code, der Schlüssel dieses PCs und das Geheimnis des Servers stehen in keiner lesbaren Datei (Werte nie ausgeben)
   const geschuetzt = (e, d) => e.evaluate(({ safeStorage }, datei) => { const r = process.getBuiltinModule('node:fs').readFileSync(datei); return JSON.parse(r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r)); }, d);
   const pcSchluesselText = (await geschuetzt(client, path.join(clientOrdner, 'verbindung'))).schluessel;
@@ -793,7 +794,7 @@ async function aufraeumen() {
   pruef('Update am Client: arbeitet wieder (verschlüsselt)', (await bis(async () => (await holen(cw, '/api/health')).daten?.ok === true, 20000)) === true && fs.existsSync(path.join(clientOrdner, 'verbindung')));
   await beenden(client);
   // Offener Code, dann meldet sich die Administration ab: Der Code verschwindet und gilt nicht mehr, die Anmeldeseite bleibt ruhig
-  await codeHolen(pw3);
+  const code4 = await codeHolen(pw3);
   await sw.evaluate(() => { window.__marke = 1; });
   await api(sw, 'POST', '/api/logout');
   await pw3.waitForSelector('#mitCode', { state: 'hidden', timeout: 15000 }).catch(() => {});
@@ -801,12 +802,21 @@ async function aufraeumen() {
   pruef('Verbundene PCs: Nach dem Abmelden ist der offene Code weg, und das Hauptfenster wird nicht immer wieder neu geladen',
     await pw3.locator('#ohneCode').isVisible() && (await pw3.locator('#code').innerText()) === '' && /Administration/.test(await pw3.locator('#meldung').innerText())
     && (await sw.evaluate(() => window.__marke).catch(() => null)) === 1, (await pw3.locator('#meldung').innerText()).slice(0, 60));
+  // Nicht nur die Anzeige: Der Code gilt auch am Netz-Zugang nicht mehr (den Code nie ausgeben)
+  if (process.features.typescript) {
+    const { pathToFileURL: alsUrl } = require('url');
+    const { koppeln, codeNormal } = await import(alsUrl(path.join(__dirname, '..', '..', 'api', 'src', 'netz', 'kopplung.ts')).href);
+    const nachAbmelden = await koppeln({ host: '127.0.0.1', port: 47311, code: codeNormal(code4), name: 'Probe' });
+    pruef('Verbundene PCs: Nach dem Abmelden gilt der Code auch am Netz-Zugang nicht mehr', nachAbmelden.fehler === 'kein-code', nachAbmelden.fehler ?? 'verbunden');
+  }
   await pw3.click('#neu');
   await warte(1500);
   pruef('Verbundene PCs: Ohne Anmeldung gibt es keinen neuen Code', !(await pw3.locator('#mitCode').isVisible()));
   await pw3.close();
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
   pruef('Server: wieder als Administration angemeldet (nach der Probe mit dem Code)', (await anmelden(sw, KONTO)).daten?.user?.visum === KONTO.visum);
+  // Chromium schreibt Cookies sonst erst nach bis zu 30 s auf die Platte: Die Anmeldung soll das harte Ende gleich danach überstehen
+  await server.evaluate(({ session }) => session.defaultSession.cookies.flushStore());
 
   // ---------- Absturz: Das Hauptprogramm endet hart. Der nächste Start muss trotzdem gehen. ----------
   const hart = server.waitForEvent('close', { timeout: 30000 }).catch(() => {});

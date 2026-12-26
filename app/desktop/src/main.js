@@ -604,10 +604,14 @@ class Gesperrt extends Hinweis {}
 const NACH_EINSPIELEN_MS = 2 * 3600_000;
 let anmeldungWeg = false; // die letzte Prüfung scheiterte, weil niemand (mehr) angemeldet ist
 let adminVisum = ''; // Kürzel der Administration aus der letzten geglückten Prüfung (für «verbunden durch»)
+// Gründe, die nichts über die Anmeldung sagen: Die Prüfung ging gerade nicht. Ein offener Code bleibt dann gültig.
+const GEHT_NICHT = 'Das geht im Moment nicht.';
+const SERVER_ARBEITET = 'Der Server arbeitet gerade. Bitte in einem Moment nochmals versuchen.';
+const NICHT_PRUEFBAR = 'Die Anmeldung liess sich nicht prüfen. Bitte nochmals versuchen.';
 async function adminFehlt(name = '') {
   anmeldungWeg = false;
-  if (!istServer() || !bereit || schluss) return 'Das geht im Moment nicht.';
-  if (inWartung || !diensteLaufen() || !adresse) return 'Der Server arbeitet gerade. Bitte in einem Moment nochmals versuchen.';
+  if (!istServer() || !bereit || schluss) return GEHT_NICHT;
+  if (inWartung || !diensteLaufen() || !adresse) return SERVER_ARBEITET;
   const ausnahme = () => ['stand', 'waehlen', 'einspielen'].includes(name) && !!datenFenster?.nachEinspielen && Date.now() - datenFenster.nachEinspielen < NACH_EINSPIELEN_MS;
   try {
     const [c] = await session.defaultSession.cookies.get({ url: adresse, name: 'sid' });
@@ -627,7 +631,7 @@ async function adminFehlt(name = '') {
   } catch (e) {
     protokoll(`Prüfung der Anmeldung: ${e.message}`);
   }
-  return 'Die Anmeldung liess sich nicht prüfen. Bitte nochmals versuchen.';
+  return NICHT_PRUEFBAR;
 }
 /** Nach einer Ablehnung: Ist das Hauptfenster zu, wird es gezeigt (dort meldet man sich an). Ist niemand mehr angemeldet
  *  (zum Beispiel nach 2 Stunden ohne Aktivität) und das Hauptfenster zeigt noch das CRM: neu laden, dann steht dort die
@@ -1319,7 +1323,7 @@ async function pcsZeigen() {
     });
     f.removeMenu();
     pcsFenster = { fenster: f, url: '' };
-    f.on('closed', () => { pcsFenster = null; codeVerwerfen(); }); // Fenster zu: Ein offener Code gilt nicht mehr
+    f.on('closed', () => { pcsFenster = null; codeVerwerfen(); pcMeldung = null; }); // Fenster zu: Ein offener Code gilt nicht mehr
     f.webContents.on('will-navigate', (e) => e.preventDefault());
     f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     return await f.loadFile(join(hier, 'pcs.html')).then(() => { if (pcsFenster) pcsFenster.url = f.webContents.getURL(); }, () => f.destroy());
@@ -1337,7 +1341,13 @@ function pcsRuf(name, tun) {
     if (!inhalt || !pcsFenster.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== pcsFenster.url) throw new Error('Nicht erlaubt');
     // Ohne Administration gilt auch ein offener Code nicht mehr. Zur Anmeldung nur nach einem Klick: Die stille Abfrage
     // des Fensters darf die Anmeldeseite nicht immer wieder neu laden.
-    const abgelehnt = (grund) => { codeVerwerfen(); if (name !== 'stand') zurAnmeldung(); return { ok: false, gesperrt: true, meldung: grund }; };
+    // Liess sich die Anmeldung nur gerade nicht prüfen (Server hält kurz an, keine Antwort), bleibt alles, wie es ist.
+    const abgelehnt = (grund) => {
+      if ([GEHT_NICHT, SERVER_ARBEITET, NICHT_PRUEFBAR].includes(grund)) return { ok: false, meldung: grund };
+      codeVerwerfen();
+      if (name !== 'stand') zurAnmeldung();
+      return { ok: false, gesperrt: true, meldung: grund };
+    };
     if (name !== 'stand' && pcsLauf) return { ok: false, meldung: 'Bitte einen Moment warten …' };
     if (name !== 'stand') pcsLauf = true;
     try {
@@ -1358,7 +1368,10 @@ pcsRuf('stand', pcsStand);
 pcsRuf('code', async () => {
   if (pcsAus(geheim.pcs).length >= MAX_PCS) throw new Hinweis(`Es sind schon ${MAX_PCS} PCs verbunden. Bitte zuerst einen entfernen.`);
   const text = codeNeu();
+  const f = pcsFenster;
   const psk = await codeSchluessel(text); // der Programm-Server bekommt nur den abgeleiteten Schlüssel, nie den Code
+  // Ging das Fenster inzwischen zu, gibt es keinen Code: Sonst bliebe er offen, ohne dass ihn jemand sieht
+  if (pcsFenster !== f) throw new Hinweis('Das Fenster wurde geschlossen. Es ist kein Code offen.');
   const bis = Date.now() + CODE_MINUTEN * 60_000;
   const ersetzt = !!pcCode;
   if (!anTor({ art: 'code', psk: psk.toString('base64'), bis })) throw new Hinweis('Der Server arbeitet gerade. Bitte in einem Moment nochmals versuchen.');

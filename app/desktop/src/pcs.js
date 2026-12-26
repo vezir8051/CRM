@@ -73,7 +73,11 @@ $('zurueck').addEventListener('click', () => { seite -= 1; liste(); });
 $('vor').addEventListener('click', () => { seite += 1; liste(); });
 for (const k of document.querySelectorAll('[data-sort]')) k.addEventListener('click', () => { sort = { feld: k.dataset.sort, ab: sort.feld === k.dataset.sort ? !sort.ab : false }; liste(); });
 
-const laden = () => window.rapport.stand().then((s) => { zeigen(s); if (s && !s.ok) melden(s.meldung, 'schlecht'); }, () => {});
+let stoerung = false; // die letzte stille Abfrage ging nicht: Ihre Meldung verschwindet wieder, sobald es klappt
+const laden = () => window.rapport.stand().then((s) => {
+  zeigen(s);
+  if (s && !s.ok) { melden(s.meldung, 'schlecht'); stoerung = true; } else if (s && stoerung) { stoerung = false; if (!s.meldung) melden(''); }
+}, () => {});
 laden();
 // Solange ein Code offen ist: nachsehen, ob der neue PC verbunden ist oder der Code abgelaufen ist
 setInterval(() => { if (codeOffen && !laeuft) laden(); }, 3000);

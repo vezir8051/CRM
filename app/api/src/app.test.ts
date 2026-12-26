@@ -107,12 +107,53 @@ describe('Sperre pro Konto und PC', () => {
 
   it('Obergrenze pro Konto über alle fremden PCs (Adresse wechseln hilft nicht); der Server-PC bleibt benutzbar', async () => {
     await leeren();
+    // Tippfehler am Server-PC zählen nicht in die Obergrenze der anderen PCs
+    for (let i = 0; i < 4; i++) await von('127.0.0.1', ADM, 'falsch-falsch');
     for (const ip of ['192.168.1.21', '192.168.1.22', '192.168.1.23', '192.168.1.24']) for (let i = 0; i < 5; i++) await von(ip, ADM, 'falsch-falsch');
-    expect((await zeilen()).length).toBe(20);
+    expect((await zeilen()).length).toBe(24);
     expect((await von('192.168.1.25', ADM)).statusCode).toBe(401);
     expect((await von('127.0.0.1', ADM)).statusCode).toBe(200);
     expect((await von('192.168.1.25', 'sme@example.com')).statusCode).toBe(200); // andere Konten sind nicht betroffen
   });
+
+  it('die Sperre dauert 15 Minuten: nach 14 Minuten noch gesperrt, nach 16 Minuten wieder frei', async () => {
+    await leeren();
+    const alter = (minuten: number) => eigentuemer((c) => c.query("UPDATE login_attempt SET am = now() - make_interval(mins => $2) WHERE user_id = (SELECT id FROM app_user WHERE email = $1)", [ADM, minuten]));
+    // Es zählt nur, was nach der letzten Änderung am Konto liegt: Im Test ist das Konto eben erst angelegt worden
+    await eigentuemer((c) => c.query("UPDATE app_user SET mutiert_am = now() - interval '1 hour' WHERE email = $1", [ADM]));
+    for (let i = 0; i < 5; i++) await von('192.168.1.70', ADM, 'falsch-falsch');
+    await alter(14);
+    expect((await von('192.168.1.70', ADM)).statusCode).toBe(401);
+    await alter(16);
+    expect((await von('192.168.1.70', ADM)).statusCode).toBe(200);
+  });
+
+  it('Anmeldung und neues Passwort gleichzeitig: Keine Sitzung mit dem alten Passwort überlebt', async () => {
+    await leeren();
+    const id = await eigentuemer(async (c) => (await c.query('SELECT id FROM app_user WHERE email = $1', [ADM])).rows[0].id as string);
+    const { hashPassword } = await import('./auth/password');
+    const alt = await eigentuemer(async (c) => (await c.query('SELECT password_hash AS h FROM app_user WHERE id = $1', [id])).rows[0].h as string);
+    const neu = await hashPassword('Ein-ganz-neues-Passwort');
+    try {
+      // Viele Anmeldungen mit dem alten Passwort von verschiedenen PCs, mittendrin setzt jemand ein neues Passwort und beendet alle Sitzungen
+      const laeufe = Array.from({ length: 12 }, (_, i) => von(`192.168.2.${i + 1}`, ADM));
+      await new Promise((r) => setTimeout(r, 30));
+      await eigentuemer(async (c) => {
+        await c.query('BEGIN');
+        await c.query('SELECT pg_advisory_xact_lock(4711, hashtext($1))', [id]);
+        await c.query('UPDATE app_user SET password_hash = $2 WHERE id = $1', [id, neu]);
+        await c.query('DELETE FROM session WHERE user_id = $1', [id]);
+        await c.query('COMMIT');
+      });
+      const antworten = await Promise.all(laeufe);
+      const cookies = antworten.flatMap((r) => r.cookies.filter((x) => x.name === 'sid').map((x) => `sid=${x.value}`));
+      for (const cookie of cookies) expect((await get(cookie, '/api/me')).statusCode).toBe(401);
+      expect(await eigentuemer(async (c) => (await c.query('SELECT count(*)::int AS n FROM session WHERE user_id = $1', [id])).rows[0].n as number)).toBe(0);
+    } finally {
+      await eigentuemer((c) => c.query('UPDATE app_user SET password_hash = $2 WHERE id = $1', [id, alt]));
+      await leeren();
+    }
+  }, 60000);
 
   it('gesperrtes Konto (nicht aktiv): gleiche Antwort, keine Buchung', async () => {
     await leeren();

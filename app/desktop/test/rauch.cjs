@@ -373,7 +373,7 @@ async function aufraeumen() {
   pruef('Daten und Sicherung: nach dem Abmelden lehnt das Programm jeden Aufruf aus dem offenen Fenster ab',
     gesperrtStand.ok === false && !gesperrtStand.datenOrdner && gesperrtSichern.ok === false && gesperrtSichern.gesperrt === true && !gesperrtSichern.stand && gesperrtPw.gesperrt === true
     && /Administration/.test(gesperrtSichern.meldung) && sicherungen().length === 0 && fs.existsSync(path.join(dbPfad, 'postmaster.pid')), `${gesperrtSichern.meldung}`.slice(0, 80));
-  await sw.reload();
+  // Das Programm lädt das Hauptfenster nach der Ablehnung selbst neu: Dort steht dann die Anmeldung
   await sw.waitForSelector('input[type=password]', { timeout: 30000 });
   await anmelden(sw);
   const wiederStand = await dw.evaluate(() => window.rapport.stand());
@@ -507,7 +507,7 @@ async function aufraeumen() {
   m = await imFenster(server, dw, () => dw.click('#kopieLoeschen'));
   await server.evaluate(() => { delete global.__vorAntwort['Kopie löschen']; });
   pruef('Daten und Sicherung: endet die Anmeldung während einer Rückfrage, wird danach nichts gelöscht', !m.gut && /Administration/.test(m.text) && fs.readdirSync(serverOrdner).some((d) => /vor-einspielen/.test(d)), m.text.slice(0, 80));
-  await sw.reload();
+  // Das Programm lädt das Hauptfenster nach der Ablehnung selbst neu: Dort steht dann die Anmeldung
   await sw.waitForSelector('input[type=password]', { timeout: 30000 });
   await anmelden(sw);
   m = await imFenster(server, dw, () => dw.click('#kopieLoeschen'));
@@ -523,6 +523,17 @@ async function aufraeumen() {
     m = await imFenster(server, dw, () => dw.click('#speicherort'), { auswahl: process.env.SystemRoot });
     pruef('Speicherort: Windows-Ordner wird abgelehnt', !m.gut && /gehört Windows/.test(m.text), m.text.slice(0, 80));
   }
+  // Die Anmeldung endet, während die Rückfrage «Speicherort ändern» offen ist: Danach wird nichts verschoben
+  await server.evaluate(({ session }, url) => { global.__vorAntwort['Speicherort ändern'] = () => session.defaultSession.cookies.remove(url, 'sid'); }, new URL(sw.url()).origin);
+  await antwort(server, 'Speicherort ändern', 0);
+  m = await imFenster(server, dw, () => dw.click('#speicherort'), { auswahl: umzugOrdner, ms: 60000 });
+  await server.evaluate(() => { delete global.__vorAntwort['Speicherort ändern']; });
+  await antwort(server, 'Speicherort ändern', null);
+  pruef('Daten und Sicherung: endet die Anmeldung während der Rückfrage «Speicherort ändern», wird nichts verschoben',
+    !m.gut && /Administration/.test(m.text) && fs.existsSync(path.join(serverOrdner, 'datenbank', 'PG_VERSION')) && !fs.existsSync(path.join(umzugOrdner, 'Rapport CRM Daten', 'datenbank')), m.text.slice(0, 80));
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
+  pruef('Daten und Sicherung: ohne Anmeldung zeigt das Hauptfenster von selbst die Anmeldeseite', await sw.locator('input[type=password]').isVisible().catch(() => false));
+  await anmelden(sw);
   m = await imFenster(server, dw, () => dw.click('#speicherort'), { auswahl: umzugOrdner, ms: 60000 }); // Rückfrage: Vorgabe «Abbrechen»
   const ru = (await dialoge(server)).find((d) => d.title === 'Speicherort ändern');
   pruef('Speicherort: Rückfrage mit Vorgabe «Abbrechen», danach ist nichts verändert', m.fertig && !!ru && ru.buttons[ru.defaultId] === 'Abbrechen' && ru.buttons[ru.cancelId] === 'Abbrechen' && fs.existsSync(path.join(dbPfad, 'PG_VERSION')) && fs.readdirSync(umzugOrdner).length === 0, fs.readdirSync(umzugOrdner).join(', '));
@@ -784,6 +795,19 @@ async function aufraeumen() {
   const nachWahl = await imFenster(server, dw3, () => dw3.click('#waehlen'), { auswahl: letzteSicherung, ms: 30000 });
   pruef('Daten und Sicherung nach dem Einspielen: ohne Anmeldung gesperrt, nur «Sicherung wählen» bleibt im offenen Fenster möglich',
     !nachZiel.gut && /Administration/.test(nachZiel.text) && nachWahl.gut && await dw3.locator('#einspielForm').isVisible(), `${nachZiel.text.slice(0, 60)} · ${nachWahl.text.slice(0, 40)}`);
+  await dw3.fill('#pwE', sicherungsPasswort);
+  const nochmal = await imFenster(server, dw3, () => dw3.click('#einspielForm button[type=submit]'), { ms: 300000 });
+  pruef('Daten und Sicherung nach dem Einspielen: eine weitere Sicherung lässt sich im offenen Fenster ohne Anmeldung einspielen', nochmal.gut && /eingespielt/.test(nochmal.text), nochmal.text.slice(0, 60));
+  await bis(async () => (await holen(sw, '/api/health')).status === 200, 60000);
+  await sw.reload().catch(() => {});
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
+  // Sobald sich wieder jemand anmeldet, gilt die normale Regel: Ein Konto ohne Rolle «Administration» darf auch «Sicherung wählen» nicht mehr
+  await anmelden(sw, ZWEI);
+  const nachAnmeldung = await dw3.evaluate(() => window.rapport.sicherungWaehlen());
+  pruef('Daten und Sicherung nach dem Einspielen: Mit der nächsten Anmeldung endet die Ausnahme', nachAnmeldung.ok === false && nachAnmeldung.gesperrt === true && /Rolle «Administration» nicht/.test(nachAnmeldung.meldung), `${nachAnmeldung.meldung}`.slice(0, 70));
+  await api(sw, 'POST', '/api/logout');
+  await sw.reload();
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
   pruef('Neuer PC: nach dem Einspielen gelten die Konten der Sicherung (das Konto von vorhin nicht mehr)', (await api(sw, 'POST', '/api/login', { email: ERSATZ.email, passwort: ERSATZ.passwort })).status === 401);
   pruef('Neuer PC: Anmeldung mit dem Konto des bisherigen Servers, seine Daten sind da', (await anmelden(sw)).daten?.user?.visum === KONTO.visum && await hat(sw, vorher));
   pruef('Neuer PC: verschlüsseltes Feld ist lesbar (der Schlüssel dazu kam aus der Sicherung)', (await holen(sw, `/api/kandidat/${id}`)).daten?.ahvNr === testAhv);

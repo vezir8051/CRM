@@ -24,9 +24,9 @@ export interface Auth {
   sessionStart: Date;
 }
 
-export async function createSession(userId: string, tenantId: string) {
+export async function createSession(userId: string, tenantId: string, db: Pick<typeof authDb, 'insert'> = authDb) {
   const token = randomBytes(32).toString('base64url');
-  await authDb.insert(session).values({ idHash: sha(token), userId, tenantId, laeuftAbAm: new Date(Date.now() + MAX_MS) });
+  await db.insert(session).values({ idHash: sha(token), userId, tenantId, laeuftAbAm: new Date(Date.now() + MAX_MS) });
   return token;
 }
 

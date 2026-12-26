@@ -587,7 +587,9 @@ class Gesperrt extends Hinweis {}
  *  «Sicherung wählen» und «Einspielen» 2 Stunden möglich. Nach dem Einspielen gelten die Konten der Sicherung: Mit einer
  *  falschen Sicherung käme sonst niemand mehr an die richtige. */
 const NACH_EINSPIELEN_MS = 2 * 3600_000;
+let anmeldungWeg = false; // die letzte Prüfung scheiterte, weil niemand (mehr) angemeldet ist
 async function adminFehlt(name = '') {
+  anmeldungWeg = false;
   if (!istServer() || !bereit || schluss) return 'Das geht im Moment nicht.';
   if (inWartung || !diensteLaufen() || !adresse) return 'Der Server arbeitet gerade. Bitte in einem Moment nochmals versuchen.';
   const ausnahme = () => ['stand', 'waehlen', 'einspielen'].includes(name) && !!datenFenster?.nachEinspielen && Date.now() - datenFenster.nachEinspielen < NACH_EINSPIELEN_MS;
@@ -600,12 +602,22 @@ async function adminFehlt(name = '') {
       if (Array.isArray(me?.rechte) && me.rechte.includes('einstellungen.verwalten')) return '';
       return `Angemeldet ist «${String(me?.user?.name ?? '?').slice(0, 80)}». Dieses Konto hat die Rolle «Administration» nicht. Bitte abmelden und mit einem Konto der Administration anmelden.`;
     }
-    if (!r || r.status === 401) return ausnahme() ? '' : 'Bitte zuerst im Hauptfenster von Rapport CRM mit einem Konto der Rolle «Administration» anmelden. Danach nochmals versuchen.';
+    if (!r || r.status === 401) {
+      if (ausnahme()) return '';
+      anmeldungWeg = true;
+      return 'Bitte zuerst im Hauptfenster von Rapport CRM mit einem Konto der Rolle «Administration» anmelden. Danach nochmals versuchen.';
+    }
     protokoll(`Prüfung der Anmeldung: Status ${r.status}`);
   } catch (e) {
     protokoll(`Prüfung der Anmeldung: ${e.message}`);
   }
   return 'Die Anmeldung liess sich nicht prüfen. Bitte nochmals versuchen.';
+}
+/** Niemand ist mehr angemeldet (zum Beispiel nach 2 Stunden ohne Aktivität), das Hauptfenster zeigt aber noch das CRM:
+ *  neu laden, dann steht dort die Anmeldung. Ist das Hauptfenster zu, wird es gezeigt. */
+function zurAnmeldung() {
+  if (!anmeldungWeg || schluss || amBeenden || inWartung) return;
+  if (fenster) fenster.webContents.reload(); else fensterZeigen().catch(() => {});
 }
 /** Nach einer Rückfrage oder Auswahl: Die Anmeldung kann inzwischen weg sein */
 async function nochAdmin(name = '') {
@@ -967,6 +979,7 @@ async function speicherortAendern() {
   }
   const { canceled, filePaths } = await dialog.showOpenDialog(datenFenster.fenster, { title: 'Ordner für die Daten wählen', buttonLabel: 'Diesen Ordner wählen', properties: ['openDirectory', 'dontAddToRecent'] });
   if (canceled || !filePaths?.[0]) return { ok: true, meldung: '' };
+  await nochAdmin();
   // Immer mit dem echten Pfad prüfen: Ein Laufwerksbuchstabe kann ein Netzlaufwerk sein, ein Ordner eine Verknüpfung in die Cloud
   const wahl = echt(filePaths[0]);
   const windows = process.platform === 'win32';
@@ -1084,6 +1097,7 @@ async function datenZeigen() {
   try {
     const grund = await adminFehlt();
     if (grund) {
+      zurAnmeldung();
       await frage({ type: 'info', title: 'Daten und Sicherung', message: 'Nur für die Administration', detail: `${grund}\n\nDie Daten liegen in: ${dbOrdner()}`, buttons: ['Schliessen'] });
       return undefined;
     }
@@ -1116,7 +1130,7 @@ function datenRuf(name, tun) {
     if (!istServer() || !bereit || schluss) return { ok: false, meldung: 'Das geht im Moment nicht.' };
     // Jeder Aufruf prüft die Anmeldung als Administration hier im Hauptprogramm (nicht nur das Öffnen des Fensters)
     const abgelehnt = (grund) => {
-      if (!fenster) fensterZeigen().catch(() => {}); // Hauptfenster zu: zeigen, dort meldet man sich an
+      zurAnmeldung(); // dort meldet man sich an
       return { ok: false, gesperrt: true, meldung: grund };
     };
     if (name === 'stand') {
@@ -1623,6 +1637,8 @@ async function start() {
     einstellung = existsSync(schluesselDatei) ? { datenbankDa: true } : {};
   }
   einstellung.id ??= randomUUID(); // Kennung dieses PCs als Server: so finden ihn die anderen wieder
+  // Meldet sich im Hauptfenster wieder jemand an, endet die Ausnahme «nach dem Einspielen» sofort (siehe adminFehlt)
+  session.defaultSession.cookies.on('changed', (_e, cookie, _grund, entfernt) => { if (!entfernt && cookie.name === 'sid' && datenFenster) delete datenFenster.nachEinspielen; });
   menue();
   if (!einstellung.art) {
     const wahl = await einrichten();

@@ -50,7 +50,7 @@ Die App bleibt anbieterneutral (Container + PostgreSQL), ein Wechsel ist später
 | Fehler-Logs ohne DB-Detailwerte (nur Stack) | erledigt; Request-Logs sind aus |
 | Health-Check `/api/health` im Container | erledigt |
 | Laufzeit | `tsx` bleibt (übersetzt TypeScript beim Start); Umbau auf vorkompiliertes JS erst bei Bedarf |
-| `trustProxy` | nicht nötig: Login-Sperre zählt pro E-Mail, nicht pro IP |
+| `trustProxy` | heute aus. Die Login-Sperre zählt pro Konto und Adresse (`req.ip`). Hinter einem Proxy sehen alle gleich aus: vor dem Hosting entscheiden (`trustProxy` nur für die Adresse des eigenen Proxys) |
 | Image-Grösse ca. 520 MB | ok für den Start; verkleinern optional |
 | Secrets im Secret-Speicher des Anbieters | offen (Phase 3/4) |
 | `DATA_KEY` offline an zwei Orten sichern | offen, vor echten Daten |

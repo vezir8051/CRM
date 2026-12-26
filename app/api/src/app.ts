@@ -8,7 +8,7 @@ import { authDb, pool, withCtx } from './db/client';
 import { activity, appUser, branch, candidate, contact, customer, loginAttempt, membership, savedSearch, tenant, userPref, vacancy } from './db/schema';
 import { DUMMY_HASH, verifyPassword } from './auth/password';
 import { COOKIE, createSession, destroySession, loadSession, type Auth } from './auth/session';
-import { versuchBuchen, versuchGut } from './auth/sperre';
+import { kontoSperre, versuchBuchen, versuchGut } from './auth/sperre';
 import { auditNew, ctxOf, IdParam, like, need, Problem } from './http';
 import { nextNr, protokoll, stammdatenRoutes } from './routes/stammdaten';
 import { startRoutes } from './routes/start';
@@ -87,7 +87,15 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
     await versuchGut(versuch);
     const [m] = await authDb.select().from(membership).where(eq(membership.userId, konto.id)).limit(1);
     if (!m) throw new Problem(403, 'Kein Zugang', 'Der Benutzer ist keinem Mandanten zugeordnet.');
-    setCookie(reply, await createSession(konto.id, m.tenantId));
+    // Die Sitzung nur anlegen, wenn Passwort und «aktiv» noch dieselben sind wie eben geprüft (unter der Sperre des
+    // Kontos): Setzt jemand in diesem Augenblick ein neues Passwort, gilt die Anmeldung mit dem alten nicht mehr.
+    const token = await authDb.transaction(async (tx) => {
+      await kontoSperre(tx, konto.id);
+      const [jetzt] = await tx.select({ h: appUser.passwordHash, aktiv: appUser.aktiv }).from(appUser).where(eq(appUser.id, konto.id));
+      return jetzt?.aktiv && jetzt.h === konto.passwordHash ? createSession(konto.id, m.tenantId, tx) : null;
+    });
+    if (!token) throw fehler;
+    setCookie(reply, token);
     return { ok: true };
   });
 

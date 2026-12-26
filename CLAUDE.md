@@ -89,6 +89,15 @@ Fertig und getestet:
   `einstellungen.verwalten`) und Zahnrad › «Passwort ändern» für alle. Passwörter: mindestens 12 Zeichen. Die App-Rolle
   darf Benutzer und Mitgliedschaften nur im eigenen Mandanten ändern (RLS, Migration 0020). Die Docker-Demo und die Tests
   der API arbeiten weiter mit den Testdaten (`npm run db:seed`).
+  **Sichere Anmeldung (Version 0.5.0, Schritt 4b):** Sperre nach Fehlversuchen pro Konto UND PC (`api/src/auth/sperre.ts`,
+  Migration 0021): 5 in 15 Minuten pro Konto und Quelle («lokal» = Server-PC, sonst Adresse des PCs), höchstens 20 pro
+  Konto von anderen PCs, der Server-PC ist davon ausgenommen. Jeder Versuch wird vor der Prüfung gebucht (gleichzeitige
+  Versuche kommen nicht vorbei). Die Anmeldung antwortet bei jedem Misserfolg gleich mit 401; die Anmeldeseite zählt selbst
+  mit. Adressen werden nach Erfolg und nach 15 Minuten gelöscht (`DATENSCHUTZ.md`). Ein neues Passwort oder «sperren» gilt
+  auch für eine Anmeldung, die gerade läuft (gemeinsame Sperre `kontoSperre`). «Daten und Sicherung» nur für die
+  Administration: Das Hauptprogramm liest die Anmeldung des Hauptfensters und fragt die eigene API (`adminFehlt` in
+  `main.js`), beim Öffnen, bei jedem Aufruf, nach jeder Rückfrage und vor dem Anhalten. Ausnahme: Im offenen Fenster nach
+  einem Einspielen bleiben «Sicherung wählen» und «Einspielen» 2 Stunden möglich, bis sich wieder jemand anmeldet.
   Bausteine: `src/kalt.js` (Zustand der Datenbank prüfen, kopieren), `src/sicherung.js` (Dateiformat), `src/ziel.js`
   (Regeln für Ordner und Laufwerk), Fenster `src/daten.*`. Tests: `npm test` (schnell) und `test/rauch.cjs`.
   GitHub baut und prüft bei jeder Änderung in `app/desktop/` auf Windows (`.github/workflows/desktop-demo.yml`,
@@ -102,7 +111,6 @@ Offen:
 - **Lohnsperre:** hält heute auch die Faktura zurück, weil die Freigabe beides zusammen macht. Entscheid steht aus.
 - **«Keine Mahnung verschicken»** blockiert nichts: es gibt noch keinen Mahnlauf.
 - **Desktop «Daten und Sicherung» (Version 0.3.0, auf Windows bei GitHub geprüft), bewusst offen gelassen:**
-  Das Fenster kann jeder öffnen, der am Server-PC sitzt (Schutz nach Rolle kommt mit eigenen Benutzern).
   Die Kopie von vor dem Einspielen lässt sich nur löschen, nicht vom Programm wieder einsetzen. Nach «Ohne diese
   Daten starten» gibt es keinen Knopf, einen vorhandenen Datenordner wieder anzuhängen (nur über eine Sicherung).
   Einspielen heisst der Datei vertrauen: nur eigene Sicherungen. Nicht geprüft sind eine echte zweite Festplatte,
@@ -111,12 +119,17 @@ Offen:
   keinen Weg zurück (ausser einer Sicherung). Weitere Filialen lassen sich im Programm noch nicht anlegen. Benutzer lassen
   sich sperren, nicht löschen. Eine Sicherung mit Testdaten der Demo lässt sich einspielen, aber nicht mehr benutzen
   (das Programm sagt es und fragt beim nächsten Start, ob es die Testdaten löschen soll).
-- **Desktop, danach:** 4b sichere Anmeldung (Login-Sperre nicht nur pro Konto: ein PC kann heute alle Konten sperren;
-  viele gleichzeitige Versuche umgehen die Sperre; die Sperre verrät, dass es ein Konto gibt;
-  «Daten und Sicherung» nur nach Anmeldung als Administration), 4c verschlüsselte Verbindung (heute HTTP im Büronetz: nur
+- **Desktop, sichere Anmeldung (4b), bewusst offen gelassen:** Wer im Büronetz seine Adresse wechselt, kann ein Konto mit
+  20 Versuchen für die anderen PCs 15 Minuten sperren (der Server-PC bleibt benutzbar; Abhilfe ist die PC-Kopplung in 4c).
+  Hinter einer gemeinsamen Adresse (Docker-Demo, später ein Proxy) gilt die Sperre wie früher pro Konto. Wer die tägliche
+  Sicherung macht, braucht ein Konto mit Rolle «Administration». Vergisst die einzige Administration ihr Passwort, geht
+  auch keine Sicherung mehr (Weg von Hand im README). Die Zeilen der Anmeldungen ohne Adresse werden nie gelöscht
+  (Löschfrist ist ein offener Entscheid). Keine Bremse gegen eine Flut von Anfragen aus dem Büronetz.
+- **Desktop, danach:** 4c verschlüsselte Verbindung (heute HTTP im Büronetz: nur
   Testdaten; der Server muss sich ausweisen: heute kann sich ein Gerät im Netz als Server ausgeben, der Client fragt darum
-  nach, bevor er auf eine neue Adresse wechselt; neuer PC wird einmal mit einem Code vom Server verbunden), 4d Zertifikat
-  für die Installationsdatei (kauft der Auftraggeber selbst).
+  nach, bevor er auf eine neue Adresse wechselt; neuer PC wird einmal mit einem Code vom Server verbunden; läuft dann ein
+  TLS-Teil vor der API, muss die Sperre «lokal» anders erkennen), 4d Zertifikat für die Installationsdatei (kauft der
+  Auftraggeber selbst).
 - **Hosting:** Wunsch ist ein eigener Server im Betrieb mit eigenem VPN fürs Handy und Sicherung auf Datenträger im
   täglichen Wechsel (`app/HOSTING.md`, Abschnitt 7). Gerät und Router sind offen.
 - **Gepinnt:** E-Mail und Passwort der Anmeldung sind vorläufig und werden am Schluss geändert

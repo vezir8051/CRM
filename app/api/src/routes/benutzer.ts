@@ -6,7 +6,7 @@ import { authDb, withCtx, type Tx } from '../db/client';
 import { appUser, branch, membership } from '../db/schema';
 import { hashPassword, verifyPassword } from '../auth/password';
 import { COOKIE, destroySessionsOf, type Auth } from '../auth/session';
-import { SPERRE_MIN, versuchBuchen, versuchWeg } from '../auth/sperre';
+import { kontoSperre, SPERRE_MIN, versuchBuchen, versuchWeg } from '../auth/sperre';
 import { ctxOf, IdParam, need, Problem, veraltet } from '../http';
 import { protokoll } from './stammdaten';
 
@@ -104,6 +104,7 @@ export async function benutzerRoutes(app: FastifyInstance) {
         !gleich(input.rollen, alt.rollen) && 'rollen', (input.filialeId !== alt.filialeId || input.nurEigeneFiliale !== alt.nurEigeneFiliale) && 'filiale',
       ].filter((f): f is string => !!f);
       if (!felder.length) return alt;
+      await kontoSperre(tx, id);
       await tx.update(appUser).set({ name: input.name, visum: input.visum, email: input.email, aktiv: input.aktiv, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(appUser.id, id));
       await tx.update(membership).set(mitglied(input)).where(and(eq(membership.userId, id), eq(membership.tenantId, a.tenantId)));
       await protokoll(tx, a, 'aendern', 'app_user', id, felder);
@@ -124,6 +125,7 @@ export async function benutzerRoutes(app: FastifyInstance) {
     await withCtx(ctxOf(a), async (tx) => {
       await nacheinander(tx, a);
       if (!(await zeilen(tx, a, id)).length) throw new Problem(404, 'Benutzer nicht gefunden');
+      await kontoSperre(tx, id);
       await tx.update(appUser).set({ passwordHash, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(appUser.id, id));
       await protokoll(tx, a, 'aendern', 'app_user', id, ['passwort']);
       await destroySessionsOf(tx, id);
@@ -145,6 +147,7 @@ export async function benutzerRoutes(app: FastifyInstance) {
     if (alt === neu) throw new Problem(400, 'Das neue Passwort ist gleich wie das bisherige');
     const passwordHash = await hashPassword(neu);
     await withCtx(ctxOf(a), async (tx) => {
+      await kontoSperre(tx, a.userId);
       await tx.update(appUser).set({ passwordHash, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(appUser.id, a.userId));
       await protokoll(tx, a, 'aendern', 'app_user', a.userId, ['passwort']);
       await destroySessionsOf(tx, a.userId, req.cookies[COOKIE]);

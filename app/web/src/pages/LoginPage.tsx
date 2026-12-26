@@ -13,7 +13,8 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   // Der Server antwortet bei einer Sperre gleich wie bei einem falschen Passwort (verrät so kein Konto).
   // Darum zählt die Seite selbst mit und sagt ab dem fünften Fehlversuch, was los sein kann.
-  const [fehlversuche, setFehlversuche] = useState<Record<string, number>>({});
+  // Gemerkt werden die Zeitpunkte: Es zählen nur die letzten 15 Minuten, wie auf dem Server.
+  const [fehlversuche, setFehlversuche] = useState<Record<string, number[]>>({});
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -24,10 +25,11 @@ export function LoginPage() {
       await qc.resetQueries();
     } catch (err) {
       const wer = email.trim().toLowerCase();
-      const n = err instanceof ApiError && err.status === 401 ? (fehlversuche[wer] ?? 0) + 1 : 0;
-      if (n) setFehlversuche({ ...fehlversuche, [wer]: n });
-      setFehler(n >= 5
-        ? 'Zu viele Fehlversuche. Bitte 15 Minuten warten: In dieser Zeit gilt auch das richtige Passwort nicht. Eilt es? Die Administration kann unter Zahnrad › Benutzer ein neues Passwort setzen.'
+      const jetzt = Date.now();
+      const zeiten = err instanceof ApiError && err.status === 401 ? [...(fehlversuche[wer] ?? []).filter((z) => jetzt - z < 15 * 60_000), jetzt] : [];
+      if (zeiten.length) setFehlversuche({ ...fehlversuche, [wer]: zeiten });
+      setFehler(zeiten.length >= 5
+        ? 'E-Mail oder Passwort stimmt nicht. Nach 5 Fehlversuchen ist die Anmeldung 15 Minuten gesperrt: Dann gilt auch das richtige Passwort nicht. Eilt es? Die Administration kann unter Zahnrad › Benutzer ein neues Passwort setzen.'
         : err instanceof Error ? err.message : 'Anmeldung fehlgeschlagen');
     } finally {
       setBusy(false);

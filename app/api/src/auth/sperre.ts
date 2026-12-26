@@ -6,7 +6,7 @@
    Anfragen kommen so nie an der Grenze vorbei. */
 import { networkInterfaces } from 'node:os';
 import { sql } from 'drizzle-orm';
-import { authDb } from '../db/client';
+import { authDb, type Tx } from '../db/client';
 
 export const MAX_PC = 5;
 export const MAX_KONTO = 20;
@@ -22,15 +22,35 @@ export function quelleVon(adresse: string | undefined): string | null {
   return eigene.includes(a) ? 'lokal' : a;
 }
 
+/** Sperre pro Konto bis zum Ende der Transaktion. Dieselbe Sperre nehmen: die Buchung eines Versuchs, das Anlegen der
+ *  Sitzung nach der Anmeldung und jede Änderung von Passwort oder «aktiv». So kann eine Anmeldung, die gerade läuft,
+ *  ein neues Passwort oder eine Sperre des Kontos nicht überleben. */
+export const kontoSperre = (tx: Pick<Tx, 'execute'>, schluessel: string) => tx.execute(sql`SELECT pg_advisory_xact_lock(4711, hashtext(${schluessel}))`);
+
+/** Im Programm-Server pro Konto einreihen, BEVOR eine Verbindung zur Datenbank belegt wird: Viele gleichzeitige Versuche
+ *  auf ein Konto warten so hier und nicht im gemeinsamen Vorrat der Verbindungen (sonst stünde die ganze API). */
+const schlange = new Map<string, Promise<unknown>>();
+function eingereiht<T>(schluessel: string, tun: () => Promise<T>): Promise<T> {
+  const lauf = (schlange.get(schluessel) ?? Promise.resolve()).then(tun, tun);
+  const ende = lauf.then(() => {}, () => {});
+  schlange.set(schluessel, ende);
+  void ende.then(() => { if (schlange.get(schluessel) === ende) schlange.delete(schluessel); });
+  return lauf;
+}
+
 /** Versuch als Fehlversuch buchen, wenn noch einer frei ist. Antwort: Nummer der Buchung, oder null = gesperrt
  *  (oder kein solches Konto: userId null). Unbekannte E-Mails durchlaufen dieselben Schritte, gespeichert wird für sie nichts;
  *  sperrText (die getippte E-Mail) dient dann nur als Schlüssel für das Warten. */
 export async function versuchBuchen(userId: string | null, adresse: string | undefined, sperrText = ''): Promise<number | null> {
   const quelle = quelleVon(adresse);
   if (!quelle) return null;
-  return authDb.transaction(async (tx) => {
-    // Pro Konto immer nur eine Buchung gleichzeitig: Die nächste sieht, was die vorige gebucht hat
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(4711, hashtext(${userId ?? sperrText}))`);
+  const schluessel = userId ?? sperrText;
+  return eingereiht(schluessel, () => authDb.transaction(async (tx) => {
+    // Nicht auf die Platte warten: Sonst wäre ein Versuch auf ein echtes Konto messbar langsamer als einer auf eine
+    // erfundene E-Mail (dort wird nichts geschrieben). Die nächste Anfrage sieht die Buchung trotzdem sofort.
+    await tx.execute(sql`SET LOCAL synchronous_commit = off`);
+    // Pro Konto immer nur eine Buchung gleichzeitig (auch über mehrere Programm-Server): Die nächste sieht, was die vorige gebucht hat
+    await kontoSperre(tx, schluessel);
     const r = await tx.execute(sql`
       INSERT INTO login_attempt (user_id, ok, quelle)
       SELECT u.id, false, ${quelle}::text
@@ -44,7 +64,7 @@ export async function versuchBuchen(userId: string | null, adresse: string | und
       RETURNING id`);
     const id = (r.rows[0] as { id?: string | number } | undefined)?.id;
     return id === undefined ? null : Number(id);
-  });
+  }));
 }
 
 /** Das Passwort stimmte: Aus der Buchung wird eine geglückte Anmeldung, die Adresse wird nicht mehr gebraucht */

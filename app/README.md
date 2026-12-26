@@ -84,6 +84,8 @@ Administration auch keine Sicherung. Darum am besten ein zweites Konto mit der R
 von Hand, wenn es doch passiert (braucht eine Sicherung und ihr Passwort): Rapport CRM am Server-PC beenden, den Ordner
 `datenbank` (in `%APPDATA%\Rapport CRM` oder am gewählten Speicherort) umbenennen, das Programm starten, «Ohne diese
 Daten starten» wählen, ein neues Konto anlegen und die Sicherung einspielen. Danach gelten die Konten aus der Sicherung.
+Das hilft also nur mit einer Sicherung aus der Zeit, als das Passwort noch bekannt war; was danach erfasst wurde, fehlt
+dann. Mit einer neueren Sicherung gilt wieder das vergessene Passwort.
 
 ```
 cd desktop

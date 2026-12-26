@@ -19,8 +19,11 @@ function passwortFeld(offen) {
   $('pw1Text').textContent = `Neues Passwort (mindestens ${passwortMin} Zeichen)`;
 }
 
+let letzterStand = null; // der letzte gültige Stand: nach einer Ablehnung gelten wieder dessen Sperren der Knöpfe
 function zeigen(s) {
-  if (!s || !s.datenOrdner) return;
+  if (!s || !s.datenOrdner) s = letzterStand;
+  if (!s) return;
+  letzterStand = s;
   passwortMin = s.passwortMin;
   passwortGesetzt = s.passwortGesetzt;
   $('datenOrdner').textContent = s.datenOrdner;

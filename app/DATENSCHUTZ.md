@@ -39,8 +39,9 @@ mit einer Fachperson (Datenschutz, Arbeitsrecht) klären.
 - **Wie lange:** Nach einer geglückten Anmeldung wird die Adresse sofort gelöscht. Bei einem Fehlversuch wird sie gelöscht,
   sobald er für die Sperre nicht mehr zählt (älter als 15 Minuten; der Server räumt beim Start und alle 10 Minuten auf).
   Das ist eine technische Wahl, keine gesetzliche Frist.
-- **Grenze:** Eine Sicherung, die Kopie von vor dem Einspielen und der alte Ordner nach einem Umzug enthalten den Stand
-  ihres Zeitpunkts. Dort bleibt eine Adresse so lange wie diese Dateien. Die Zeilen ohne Adresse (Konto, Zeit, Ergebnis)
+- **Grenze:** Gelöscht heisst: im Programm nicht mehr abrufbar. In den Dateien der Datenbank können Reste älterer Adressen
+  noch eine Weile liegen. Eine Sicherung, die Kopie von vor dem Einspielen und der alte Ordner nach einem Umzug enthalten
+  den Stand ihres Zeitpunkts. Dort bleibt eine Adresse so lange wie diese Dateien. Die Zeilen ohne Adresse (Konto, Zeit, Ergebnis)
   bleiben wie bisher liegen: Die Startseite zeigt daraus das letzte Login und die Fehlversuche. Eine Löschfrist dafür ist
   ein offener Entscheid.
 

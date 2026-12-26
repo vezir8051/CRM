@@ -1258,7 +1258,9 @@ let pcMeldung = null; // { text, gut }: einmal im Fenster zeigen (z. B. «Der PC
 function torMeldung(kind, m) {
   if (kind !== api || m?.art !== 'pc-neu' || typeof m.id !== 'string' || !KENNUNG.test(m.id)) return;
   const [neu] = pcsAus([{ id: m.id, name: m.name, am: new Date().toISOString(), visum: pcCode?.visum ?? '' }]);
-  pcCode = null;
+  // Der Code ist verbraucht. Verwerfen statt nur vergessen: Wurde im selben Augenblick ein neuer Code erzeugt, bliebe
+  // der sonst am Netz-Zugang offen, ohne dass ihn hier jemand sieht.
+  codeVerwerfen();
   try {
     geheim = { ...geheim, pcs: pcsAus([...pcsAus(geheim.pcs).filter((p) => p.id !== neu.id), neu]) };
     geheimSchreiben(geheim);
@@ -1333,7 +1335,9 @@ function pcsRuf(name, tun) {
     const inhalt = pcsFenster?.fenster.webContents;
     if (inhalt && !pcsFenster.url && /^file:.*\/pcs\.html$/.test(inhalt.getURL())) pcsFenster.url = inhalt.getURL();
     if (!inhalt || !pcsFenster.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== pcsFenster.url) throw new Error('Nicht erlaubt');
-    const abgelehnt = (grund) => { zurAnmeldung(); return { ok: false, gesperrt: true, meldung: grund }; };
+    // Ohne Administration gilt auch ein offener Code nicht mehr. Zur Anmeldung nur nach einem Klick: Die stille Abfrage
+    // des Fensters darf die Anmeldeseite nicht immer wieder neu laden.
+    const abgelehnt = (grund) => { codeVerwerfen(); if (name !== 'stand') zurAnmeldung(); return { ok: false, gesperrt: true, meldung: grund }; };
     if (name !== 'stand' && pcsLauf) return { ok: false, meldung: 'Bitte einen Moment warten …' };
     if (name !== 'stand') pcsLauf = true;
     try {
@@ -1374,8 +1378,10 @@ pcsRuf('entfernen', async (id) => {
   });
   if (response !== 0) return { ok: true, meldung: '' };
   await nochAdmin();
-  geheim = { ...geheim, pcs: pcsAus(geheim.pcs).filter((p) => p.id !== id) };
-  geheimSchreiben(geheim);
+  // Erst speichern, dann gilt es: Scheitert das Speichern, bleibt der PC in Liste, Datei und Netz-Zugang gleich
+  const ohne = { ...geheim, pcs: pcsAus(geheim.pcs).filter((p) => p.id !== id) };
+  geheimSchreiben(ohne);
+  geheim = ohne;
   anTor({ art: 'pc-weg', id }); // läuft der Programm-Server gerade nicht, liest er die Liste beim nächsten Start neu
   protokoll(`Verbundene PCs: «${pc.name}» entfernt${adminVisum ? ` durch ${adminVisum}` : ''}`);
   return { ok: true, meldung: `Der PC «${pc.name}» ist entfernt.` };
@@ -1449,10 +1455,9 @@ async function serverWiederfinden() {
 
 /** «Neu verbinden»: Beim nächsten Start fragt das Programm nach einem Code für diese Adresse. Der bisherige Schlüssel
  *  bleibt, bis die neue Kopplung geklappt hat. */
+let neuKoppeln = null; // gemerkt wird es erst beim wirklichen Beenden (wie «neuWahl»): «Bleiben» bricht es ab
 function neuVerbinden(adr) {
-  einstellung.koppeln = { adresse: adr };
-  speichern();
-  neuStart = true;
+  neuKoppeln = adr;
   app.quit();
 }
 const UNBEKANNT_TEXT = 'Mögliche Gründe: Die Administration hat diesen PC entfernt. Oder der Server-PC wurde neu eingerichtet oder ersetzt.\n\nEs wurden keine Daten und keine Passwörter gesendet. Bitte am Server-PC nachsehen: «Datei › Verbundene PCs». Fehlt dieser PC dort, «Neu verbinden» wählen und den Code vom Server-PC eintippen.';
@@ -1959,7 +1964,11 @@ async function start() {
     verbindung = verbindungLesen();
     if (!verbindung || einstellung.koppeln) {
       const vor = { adresse: einstellung.koppeln?.adresse ?? einstellung.adresse, name: einstellung.name };
-      const wahl = await einrichten(verbindung ? '' : `Neu in dieser Version: Die Verbindung zum Server «${einstellung.name}» ist verschlüsselt. Dieser PC wird dafür einmal mit einem Code verbunden. Ihre Einstellungen bleiben.`, vor);
+      // Die Datei ist da, lässt sich aber nicht lesen (zum Beispiel nach einem zurückgesetzten Windows-Passwort): kein Update
+      const unlesbar = !verbindung && existsSync(verbindungDatei);
+      const wahl = await einrichten(verbindung ? '' : unlesbar
+        ? `Der Schlüssel dieses PCs für den Server «${einstellung.name}» lässt sich nicht mehr lesen (zum Beispiel nach einem neuen Windows-Passwort). Bitte diesen PC einmal neu mit einem Code verbinden und am Server-PC unter «Datei › Verbundene PCs» den alten Eintrag dieses PCs entfernen. Ihre Einstellungen bleiben.`
+        : `Neu in dieser Version: Die Verbindung zum Server «${einstellung.name}» ist verschlüsselt. Dieser PC wird dafür einmal mit einem Code verbunden. Ihre Einstellungen bleiben.`, vor);
       delete einstellung.koppeln;
       if (wahl) Object.assign(einstellung, wahl);
       speichern();
@@ -1973,7 +1982,7 @@ async function start() {
     if (einstellung.adresseGezeigt) {
       const { response } = await frage({
         type: 'info', title: `Rapport CRM ${app.getVersion()}`, message: 'Neu: Die Verbindung zu den anderen PCs wird verschlüsselt',
-        detail: 'Ab jetzt arbeiten nur noch PCs mit dem Server, die einmal mit einem Code verbunden wurden.\n\nSo geht es:\n1. Auf jedem anderen PC die neue Version installieren.\n2. Hier am Server-PC als Administration anmelden und «Datei › Verbundene PCs › Neuen PC verbinden» wählen. Das Programm zeigt einen Code.\n3. Den Code am anderen PC eintippen. Pro PC ein neuer Code.\n\nBis ein PC verbunden ist, kann er nicht arbeiten. Darum erst umstellen, wenn jemand von der Administration hier am Server-PC ist.\n\nDieser Server-PC braucht keinen Code. Daten, Benutzer und Einstellungen bleiben.',
+        detail: 'Ab jetzt arbeiten nur noch PCs mit dem Server, die einmal mit einem Code verbunden wurden.\n\nSo geht es:\n1. Auf jedem anderen PC die neue Version installieren.\n2. Hier am Server-PC als Administration anmelden und «Datei › Verbundene PCs › Neuen PC verbinden» wählen. Das Programm zeigt einen Code.\n3. Den Code am anderen PC eintippen. Pro PC ein neuer Code.\n\nBis ein PC verbunden ist, kann er nicht arbeiten. Darum erst umstellen, wenn jemand von der Administration hier am Server-PC ist.\n\nNach «Beenden» läuft der Server nicht: Bis zur Umstellung kann niemand mit Rapport CRM arbeiten, auch nicht an diesem PC.\n\nDieser Server-PC braucht keinen Code. Daten, Benutzer und Einstellungen bleiben.',
         buttons: ['Jetzt umstellen', 'Beenden (noch nichts ändern)'], defaultId: 0, cancelId: 1,
       });
       if (response !== 0) { app.quit(); return; }
@@ -2008,6 +2017,8 @@ app.on('web-contents-created', (_ereignis, inhalt) => {
     if (wahl === 1) { e.preventDefault(); return; }
     amBeenden = false;
     neuWahl = false;
+    neuKoppeln = null;
+    unbekanntGezeigt = false;
     if (f && f === fenster) beiBleiben?.();
     // Das Beenden ist abgebrochen. Stand der Server gerade für eine Arbeit still, läuft er jetzt wieder an.
     if (istServer() && bereit && !schluss && !wartungLauf && !diensteLaufen()) wiederStarten(true).catch(() => {});
@@ -2042,7 +2053,8 @@ if (!app.requestSingleInstanceLock()) {
       fertig = true;
       try {
         if (neuWahl) { delete einstellung.art; speichern(); }
-        if (neuWahl || neuStart) app.relaunch();
+        else if (neuKoppeln) { einstellung.koppeln = { adresse: neuKoppeln }; speichern(); }
+        if (neuWahl || neuStart || neuKoppeln) app.relaunch();
       } catch (x) {
         protokoll(x.message);
       } finally {

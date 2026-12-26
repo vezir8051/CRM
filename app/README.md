@@ -47,14 +47,18 @@ Die Wahl lässt sich im Menü «Datei › Verbindung ändern» neu treffen.
 **Verschlüsselte Verbindung und verbundene PCs (ab 0.6.0):** Zwischen den PCs und dem Server läuft TLS 1.2 mit einem
 eigenen Schlüssel pro PC (ohne Zertifikat). Nur verbundene PCs erreichen das Programm. Ein neuer PC wird einmal verbunden:
 Am Server-PC als Administration «Datei › Verbundene PCs › Neuen PC verbinden» wählen, das Programm zeigt einen Code aus
-10 Zeichen (gültig 10 Minuten, für einen PC). Am neuen PC «Mit Server verbinden» wählen, den Server anklicken und den Code
+10 Zeichen (gültig 10 Minuten, für einen PC; das Fenster offen lassen, bis der neue PC verbunden ist: Wird es geschlossen
+oder meldet sich die Administration ab, gilt der Code nicht mehr). Am neuen PC «Mit Server verbinden» wählen, den Server anklicken und den Code
 eintippen. Danach verbindet sich der PC von selbst, und der Server weist sich bei jedem Aufbau mit dem Schlüssel aus: Ein
 fremdes Gerät im Netz bekommt keine Passwörter und keine Daten. Im selben Fenster lässt sich ein PC wieder entfernen (er
 ist sofort getrennt). Die Liste der verbundenen PCs liegt in der Schlüssel-Datei des Server-PCs, nicht in der Datenbank.
-Die Sperre nach Fehlversuchen zählt am Desktop pro verbundenem PC.
+Die Sperre nach Fehlversuchen zählt am Desktop pro verbundenem PC. Verbunden ist der PC, nicht der Windows-Benutzer:
+Solange Rapport CRM auf einem verbundenen PC läuft, erreichen auch andere Programme und andere Windows-Benutzer dieses PCs
+die Anmeldeseite (Adresse 127.0.0.1). Daten gibt es erst nach der Anmeldung im CRM.
 
-**Update von 0.5 oder älter:** Zuerst den Server-PC aktualisieren, dann jeden anderen PC. Der Server-PC erklärt die
-Umstellung beim ersten Start einmal («Beenden» ändert noch nichts). Jeder andere PC fragt nach dem Update einmal nach
+**Update von 0.5 oder älter:** Zuerst den Server-PC aktualisieren, dann jeden anderen PC. Die neue Version am Server-PC
+erst installieren, wenn jemand von der Administration da ist. Der Server-PC erklärt die Umstellung beim ersten Start einmal
+(«Beenden» ändert noch nichts an den Daten, der Server läuft dann aber nicht: Bis zur Umstellung kann niemand arbeiten). Jeder andere PC fragt nach dem Update einmal nach
 einem Code; Adresse und Einstellungen bleiben. Ein PC mit alter Version sieht nur den Hinweis «Dieser PC braucht die neue
 Version». Test-Notizen (Pins), die im Fenster des Server-PCs gespeichert waren, sind nach dem Update dort einmal weg:
 vorher als Text herauskopieren.
@@ -94,7 +98,8 @@ also so ein Konto):
   als Server einrichten, ein Konto anlegen, Sicherung einspielen (danach gelten die Konten aus der Sicherung). Ersetzt der neue PC den alten Server, in der Rückfrage das Häkchen
   setzen: Dann finden ihn die anderen PCs wieder (sie fragen vor dem Wechsel nach), und die verbundenen PCs aus der
   Sicherung gelten wieder (danach «Datei › Verbundene PCs» prüfen). Ohne Häkchen bleibt die Liste des PCs, auf dem
-  eingespielt wird: Ein entfernter PC kommt mit einer alten Sicherung nicht zurück. Eine Sicherung enthält neu auch das
+  eingespielt wird: Ein entfernter PC kommt mit einer alten Sicherung nicht zurück (Ausnahme: Die Schlüssel-Datei ging
+  verloren, dann gilt die Liste aus der eigenen Sicherung). Eine Sicherung enthält neu auch das
   Geheimnis für die Schlüssel der PCs: Wer Datei und Sicherungs-Passwort hat, könnte sich als Server ausgeben. Nur eigene Sicherungen einspielen: Eine fremde Sicherung bestimmt den
   ganzen Inhalt der Datenbank.
 

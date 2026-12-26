@@ -106,8 +106,9 @@ Fertig und getestet:
   (`api/src/netz/kopplung.ts`: 10 Zeichen, 10 Minuten, ein PC, nur ein offener Code). Am Server-PC: «Datei › Verbundene PCs»
   (Fenster `src/pcs.*`, nur Administration: Code erzeugen, Liste, PC entfernen wirkt sofort). Die Liste der PCs und das
   Geheimnis dazu liegen in der Datei `schluessel` des Servers (nicht in der Datenbank) und sind in der Sicherung
-  (`src/pcliste.js`: nach dem Einspielen bleibt die heutige Liste; nur «Dieser PC ersetzt den Server» nimmt die Liste aus
-  der Sicherung). Der Client hat seinen Schlüssel in der Datei `verbindung` (Windows-Schutz DPAPI). Kennt der Server den PC
+  (`src/pcliste.js`: nach dem Einspielen bleibt die heutige Liste; nur «Dieser PC ersetzt den Server» oder eine verlorene
+  Schlüssel-Datei nimmt die Liste aus der Sicherung). Ein offener Code gilt nicht mehr, sobald das Fenster zugeht oder
+  niemand mehr als Administration angemeldet ist. Der Client hat seinen Schlüssel in der Datei `verbindung` (Windows-Schutz DPAPI). Kennt der Server den PC
   nicht mehr, sagt das Programm das und fragt neu nach einem Code. Sperre nach Fehlversuchen: Quelle ist jetzt der
   verbundene PC (`pc:<id>`), nicht mehr die Adresse. Update von 0.5: zuerst der Server-PC, dann jeder andere PC einmal mit
   eigenem Code (das Programm sagt es an beiden Orten). Harte Regel im Code: auf einem Client-TLS-Socket nach einem Fehler
@@ -139,7 +140,8 @@ Offen:
   auch keine Sicherung mehr (Weg von Hand im README). Die Zeilen der Anmeldungen ohne Adresse werden nie gelöscht
   (Löschfrist ist ein offener Entscheid). Keine Bremse gegen eine Flut von Anfragen aus dem Büronetz.
 - **Desktop, verschlüsselte Verbindung (4c), bewusst offen gelassen:** Ein verlorener oder ersetzter PC muss am Server-PC
-  von Hand entfernt werden. Notizen (Pins), die im Fenster am Server-PC gespeichert waren, sind nach dem Update einmal weg
+  von Hand entfernt werden. Verbunden ist der PC, nicht der Windows-Benutzer: Die Weiterleitung auf 127.0.0.1 steht jedem
+  Programm und jedem Windows-Benutzer dieses PCs offen (Daten gibt es erst nach der Anmeldung im CRM). Notizen (Pins), die im Fenster am Server-PC gespeichert waren, sind nach dem Update einmal weg
   (das Fenster hat eine neue Adresse). Keine Bremse gegen falsche Codes (der Code hat 50 Bit und gilt 10 Minuten). Nicht
   geprüft: zwei echte PCs, ein echter 0.5-Client gegen den neuen Server, der Ersatz-Server mit Häkchen von Anfang bis Ende.
 - **Desktop, danach:** 4d Zertifikat für die Installationsdatei ist zurückgestellt: Der Auftraggeber kauft es selbst, und

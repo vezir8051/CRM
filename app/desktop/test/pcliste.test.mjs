@@ -41,6 +41,13 @@ test('Eigene Sicherung nach Verlust der Schlüssel (hier ist kein PC verbunden):
   assert.equal(r.ausSicherung, true);
 });
 
+test('Alle PCs entfernt (gleiches Geheimnis), dann eine ältere eigene Sicherung: Die Liste bleibt leer', () => {
+  const r = pcsNachEinspielen({ aktuell: { pcGeheim: G1, pcs: [] }, sicherung: { pcGeheim: G1, pcs: [{ id: id(1) }] }, ersetzt: false, eigeneKennung: true });
+  assert.deepEqual(r.pcs, []);
+  assert.equal(r.pcGeheim, G1);
+  assert.equal(r.ausSicherung, false);
+});
+
 test('Fremde Sicherung ohne Haken (Probe an einem anderen PC): Die eigene Liste bleibt', () => {
   const r = pcsNachEinspielen({ aktuell: { pcGeheim: G1, pcs: [] }, sicherung: { pcGeheim: G2, pcs: [{ id: id(1) }] }, ersetzt: false, eigeneKennung: false });
   assert.equal(r.pcGeheim, G1);
@@ -53,4 +60,12 @@ test('Sicherung von Version 0.5 (ohne Liste) oder mit kaputtem Geheimnis: Die he
     assert.equal(r.pcGeheim, G1);
     assert.deepEqual(r.pcs.map((p) => p.id), [id(5)]);
   }
+});
+
+// Der Client speichert seinen Schlüssel für immer, der Server rechnet ihn bei jedem Aufbau neu: Ändert sich die Ableitung,
+// erkennt der Server nach einem Update keinen PC mehr. Darum feste Prüfwerte (Eingaben sind keine Geheimnisse).
+test('Schlüssel-Ableitung hat feste Prüfwerte (PC-Schlüssel und Code-Schlüssel)', { skip: !process.features.typescript && 'dieses Node liest keine .ts-Dateien' }, async () => {
+  const { pcSchluessel, codeSchluessel } = await import('../../api/src/netz/kopplung.ts');
+  assert.equal(pcSchluessel(Buffer.alloc(32, 7), '00000000-0000-4000-8000-000000000001').toString('hex'), '996a09446427a963b7d6f0067cb44b7054d4031a4cecdcc5b0fcb00bf1d429c8');
+  assert.equal((await codeSchluessel('0123456789')).toString('hex'), '88b50e7418590c930f17a7ea1b88afe571620737c863d5450658d4733d0ad7ec');
 });

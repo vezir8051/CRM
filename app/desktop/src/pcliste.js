@@ -26,7 +26,9 @@ export function pcsAus(roh) {
 
 /** Welche Liste gilt nach dem Einspielen einer Sicherung? Geheimnis und Liste gehören immer zusammen.
  *  - «Dieser PC ersetzt den Server» (ersetzt): aus der Sicherung, damit die verbundenen PCs den Ersatz erkennen.
- *  - Sicherung des eigenen Servers und hier ist noch kein PC verbunden (z. B. nach «Ohne diese Daten starten»): aus der Sicherung.
+ *  - Sicherung des eigenen Servers, hier ist kein PC verbunden UND das Geheimnis ist hier ein anderes (die Schlüssel gingen
+ *    verloren, z. B. nach «Ohne diese Daten starten»): aus der Sicherung. Bei gleichem Geheimnis hat die Administration die
+ *    PCs entfernt: Dann bleibt die Liste leer.
  *  - Sonst bleibt die heutige Liste: Ein entfernter PC kommt mit einer alten Sicherung nicht zurück.
  *  Sicherungen vor Version 0.6.0 haben keine Liste: Dann bleibt immer die heutige. */
 export function pcsNachEinspielen({ aktuell, sicherung, ersetzt, eigeneKennung }) {
@@ -34,6 +36,6 @@ export function pcsNachEinspielen({ aktuell, sicherung, ersetzt, eigeneKennung }
   if (!geheimGut(sicherung?.pcGeheim)) return heute;
   const ausSicherung = { pcGeheim: sicherung.pcGeheim, pcs: pcsAus(sicherung.pcs), ausSicherung: true };
   if (ersetzt) return ausSicherung;
-  if (eigeneKennung && heute.pcs.length === 0 && ausSicherung.pcs.length > 0) return ausSicherung;
+  if (eigeneKennung && heute.pcs.length === 0 && ausSicherung.pcs.length > 0 && heute.pcGeheim !== ausSicherung.pcGeheim) return ausSicherung;
   return heute;
 }

@@ -88,7 +88,8 @@ export async function netzStarten(app: FastifyInstance, { port, host = '0.0.0.0'
   function koppeln(s: TLSSocket, code: OffenerCode) {
     let text = '';
     const zeit = setTimeout(() => s.destroy(), 5000);
-    const antwort = (a: object) => { clearTimeout(zeit); s.removeAllListeners('data'); s.end(`${JSON.stringify({ v: 1, ...a })}\n`); };
+    // Die 5 Sekunden gelten bis zum Schluss: Wer nach der Antwort nicht schliesst, wird getrennt
+    const antwort = (a: object) => { s.removeAllListeners('data'); s.end(`${JSON.stringify({ v: 1, ...a })}\n`); };
     s.on('close', () => clearTimeout(zeit));
     s.on('data', (d: Buffer) => {
       text += d.toString('utf8');
@@ -124,7 +125,7 @@ export async function netzStarten(app: FastifyInstance, { port, host = '0.0.0.0'
     if (menge.size >= MAX_OFFEN_PRO_ADRESSE) { abgelehnt++; roh.destroy(); return; }
     wartend.set(adresse, menge.add(hafen));
     roh.on('error', () => {});
-    const frist = setTimeout(() => roh.destroy(), ersteMs);
+    let frist = setTimeout(() => roh.destroy(), ersteMs);
     roh.on('close', () => { clearTimeout(frist); ausgewiesen(adresse, hafen); });
     roh.once('readable', () => {
       const b = roh.read(1) as Buffer | null;
@@ -137,7 +138,9 @@ export async function netzStarten(app: FastifyInstance, { port, host = '0.0.0.0'
         kopf += d.toString('latin1');
         if (!kopf.includes('\r\n\r\n') && kopf.length < 8192) return;
         roh.removeAllListeners('data');
+        // Nach der festen Antwort ist Schluss, auch wenn die Gegenstelle die Verbindung offen lässt (sonst zählt sie für immer)
         clearTimeout(frist);
+        frist = setTimeout(() => roh.destroy(), 2000);
         const zeile = kopf.slice(0, Math.max(0, kopf.indexOf('\r\n')));
         if (/^GET \/api\/health HTTP\/1\.[01]$/.test(zeile)) { roh.end(fest('200 OK', 'application/json', JSON.stringify({ ok: true, kopplung: 1 }))); return; }
         roh.end(/\r\naccept:[^\r\n]*text\/html/i.test(kopf)

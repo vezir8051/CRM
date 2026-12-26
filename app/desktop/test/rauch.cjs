@@ -348,6 +348,10 @@ async function aufraeumen() {
   const ohneRecht = await nurAdmin(server, (d) => d.detail.includes(ZWEI.name));
   await warte(1500);
   pruef('Daten und Sicherung: mit einem Konto ohne Rolle «Administration» öffnet sich das Fenster nicht', !!ohneRecht && /hat die Rolle «Administration» nicht/.test(ohneRecht.detail) && !datenOffen(server), ohneRecht?.detail?.slice(0, 80));
+  await server.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('pcs').click());
+  const pcsOhneRecht = await warteDialog(server, (d) => d.title === 'Verbundene PCs' && d.message === 'Nur für die Administration', 15000);
+  await warte(1500);
+  pruef('Verbundene PCs: mit einem Konto ohne Rolle «Administration» öffnet sich das Fenster nicht', !!pcsOhneRecht && pcsOhneRecht.detail.includes(ZWEI.name) && !server.windows().some((x) => /pcs\.html/.test(x.url())), pcsOhneRecht?.detail?.slice(0, 80));
   pruef('Server: wieder als Administration angemeldet', (await wechseln(sw, KONTO)).daten?.user?.visum === KONTO.visum);
   pruef('Server: Fenstertitel', (await sw.title()) === 'Rapport CRM');
   pruef('Server: Fenster auf dem festen Port 47310 (nur dieser PC)', new URL(sw.url()).port === '47310', sw.url());
@@ -390,8 +394,18 @@ async function aufraeumen() {
   let cw = await hauptFenster(client, 60000);
   await pw.waitForFunction(() => document.querySelectorAll('#liste tr').length === 1, null, { timeout: 20000 }).catch(() => {});
   pruef('Verbundene PCs: Der neue PC steht in der Liste, der Code ist verbraucht', (await pw.locator('#liste tr').count()) === 1 && await pw.locator('#ohneCode').isVisible() && /ist verbunden/.test(await pw.locator('#meldung').innerText()), (await pw.locator('#liste tr').first().innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 60));
-  pruef('Verbundene PCs: Geheimnisse stehen nicht lesbar in den Dateien des Servers', !['einstellung.json', 'protokoll.log'].some((d) => fs.readFileSync(path.join(serverOrdner, d)).includes(code1) || fs.readFileSync(path.join(serverOrdner, d)).includes(code1.replace('-', ''))));
-  pruef('Client: eigener Schlüssel liegt in der Datei «verbindung»', fs.existsSync(path.join(clientOrdner, 'verbindung')) && !fs.existsSync(path.join(clientOrdner, 'verbindung.neu')));
+  const zeile1 = (await pw.locator('#liste tr').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+  pruef('Verbundene PCs: Die Zeile zeigt Datum und Kürzel der Administration', zeile1.includes(KONTO.visum) && /\d{4}/.test(zeile1), zeile1.slice(0, 60));
+  // Geheimnisse: der Code, der Schlüssel dieses PCs und das Geheimnis des Servers stehen in keiner lesbaren Datei (Werte nie ausgeben)
+  const geschuetzt = (e, d) => e.evaluate(({ safeStorage }, datei) => { const r = process.getBuiltinModule('node:fs').readFileSync(datei); return JSON.parse(r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r)); }, d);
+  const pcSchluesselText = (await geschuetzt(client, path.join(clientOrdner, 'verbindung'))).schluessel;
+  const serverGeheim = (await geschuetzt(server, path.join(serverOrdner, 'schluessel'))).pcGeheim;
+  const lesbar = [serverOrdner, clientOrdner].flatMap((o) => ['einstellung.json', 'protokoll.log'].map((d) => path.join(o, d))).filter((d) => fs.existsSync(d)).map((d) => fs.readFileSync(d, 'utf8'));
+  pruef('Verbundene PCs: Code, PC-Schlüssel und Geheimnis des Servers stehen in keiner lesbaren Datei (Server und Client)',
+    typeof pcSchluesselText === 'string' && pcSchluesselText.length > 40 && typeof serverGeheim === 'string' && serverGeheim.length > 40
+    && !lesbar.some((t) => [code1, code1.replace('-', ''), pcSchluesselText, serverGeheim].some((g) => t.includes(g))), `${lesbar.length} Dateien`);
+  pruef('Client: eigener Schlüssel liegt in der Datei «verbindung»', fs.existsSync(path.join(clientOrdner, 'verbindung')) && !fs.existsSync(path.join(clientOrdner, 'verbindung.neu'))
+    && (process.platform !== 'win32' || fs.readFileSync(path.join(clientOrdner, 'verbindung'))[0] !== 0x7b));
   await pw.close();
   pruef('Client: Fenster arbeitet über diesen PC (sichere Adresse)', new URL(cw.url()).origin !== new URL(sw.url()).origin, cw.url());
   pruef('Client: keine eigene Datenbank', !fs.existsSync(path.join(clientOrdner, 'datenbank')));
@@ -736,6 +750,15 @@ async function aufraeumen() {
   pruef('Client: Adresse von Hand verbindet', (await holen(cw, '/api/health')).daten?.ok === true);
   await pw2.waitForFunction(() => document.querySelectorAll('#liste tr').length === 2, null, { timeout: 20000 }).catch(() => {});
   pruef('Verbundene PCs: jetzt zwei PCs, jeder Code galt für genau einen', (await pw2.locator('#liste tr').count()) === 2 && code2 !== code1);
+  const ersteNummer = () => pw2.locator('#liste tr button[data-pc]').first().getAttribute('data-pc');
+  await pw2.fill('#filter', 'gibt-es-nicht');
+  const gefiltert = await pw2.locator('#liste tr').count();
+  await pw2.fill('#filter', '');
+  await pw2.click('button[data-sort="am"]');
+  const zuerstAlt = await ersteNummer();
+  await pw2.click('button[data-sort="am"]');
+  const zuerstNeu = await ersteNummer();
+  pruef('Verbundene PCs: Liste lässt sich filtern und sortieren', gefiltert === 0 && (await pw2.locator('#liste tr').count()) === 2 && !!zuerstAlt && !!zuerstNeu && zuerstAlt !== zuerstNeu && /2 von 2/.test(await pw2.locator('#bereich').innerText()));
   // Entfernen: Der zweite PC kann sofort nicht mehr arbeiten, das Programm dort sagt warum
   const zweiterPc = JSON.parse(await client.evaluate(({ safeStorage }, d) => { const r = process.getBuiltinModule('node:fs').readFileSync(d); return r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r); }, path.join(handOrdner, 'verbindung'))).pc;
   await antwort(server, 'PC entfernen', 0);
@@ -766,8 +789,22 @@ async function aufraeumen() {
   pruef('Update am Client: mit dem Code verbunden, Adresse und Einstellungen bleiben', (await codeTippen(uw, code3)) === '' && JSON.parse(fs.readFileSync(path.join(clientOrdner, 'einstellung.json'), 'utf8')).art === 'client');
   cw = await hauptFenster(client, 60000);
   pruef('Update am Client: arbeitet wieder (verschlüsselt)', (await bis(async () => (await holen(cw, '/api/health')).daten?.ok === true, 20000)) === true && fs.existsSync(path.join(clientOrdner, 'verbindung')));
-  await pw3.close();
   await beenden(client);
+  // Offener Code, dann meldet sich die Administration ab: Der Code verschwindet und gilt nicht mehr, die Anmeldeseite bleibt ruhig
+  await codeHolen(pw3);
+  await sw.evaluate(() => { window.__marke = 1; });
+  await api(sw, 'POST', '/api/logout');
+  await pw3.waitForSelector('#mitCode', { state: 'hidden', timeout: 15000 }).catch(() => {});
+  await warte(7000); // zwei weitere Takte der stillen Abfrage
+  pruef('Verbundene PCs: Nach dem Abmelden ist der offene Code weg, und das Hauptfenster wird nicht immer wieder neu geladen',
+    await pw3.locator('#ohneCode').isVisible() && (await pw3.locator('#code').innerText()) === '' && /Administration/.test(await pw3.locator('#meldung').innerText())
+    && (await sw.evaluate(() => window.__marke).catch(() => null)) === 1, (await pw3.locator('#meldung').innerText()).slice(0, 60));
+  await pw3.click('#neu');
+  await warte(1500);
+  pruef('Verbundene PCs: Ohne Anmeldung gibt es keinen neuen Code', !(await pw3.locator('#mitCode').isVisible()));
+  await pw3.close();
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
+  pruef('Server: wieder als Administration angemeldet (nach der Probe mit dem Code)', (await anmelden(sw, KONTO)).daten?.user?.visum === KONTO.visum);
 
   // ---------- Absturz: Das Hauptprogramm endet hart. Der nächste Start muss trotzdem gehen. ----------
   const hart = server.waitForEvent('close', { timeout: 30000 }).catch(() => {});

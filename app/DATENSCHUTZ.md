@@ -33,7 +33,10 @@ mit einer Fachperson (Datenschutz, Arbeitsrecht) klären.
 
 - **Am Desktop ab 0.6.0:** Die Quelle eines Fehlversuchs ist «lokal» (Server-PC) oder die Nummer des verbundenen PCs
   («pc:…»), keine Netzadresse mehr. Die Liste der verbundenen PCs (Nummer, Name des PCs mit Windows-Benutzer, Datum, Kürzel
-  der Administration) liegt in der geschützten Schlüssel-Datei des Server-PCs und in jeder Sicherung. Die Verbindung
+  der Administration) liegt in der geschützten Schlüssel-Datei des Server-PCs und in jeder Sicherung. Name des PCs mit
+  Windows-Benutzer und Kürzel der Administration stehen beim Verbinden und Entfernen auch im Protokoll des Server-PCs
+  (`protokoll.log`, ungeschützt; das Programm löscht es beim Start, sobald es über 2 MB gross ist: technische Wahl, keine
+  gesetzliche Frist). Die Verbindung
   zwischen den PCs ist verschlüsselt (TLS 1.2 mit einem Schlüssel pro PC). Im Klartext sichtbar bleiben im Büronetz: die
   Netzsuche (Kennung, Name, Port des Servers) und die Nummer des PCs beim Aufbau der Verbindung.
 - **Was gespeichert wird:** Bei einem Fehlversuch für ein bestehendes, aktives Konto steht in `login_attempt` neben Konto,

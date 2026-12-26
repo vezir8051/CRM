@@ -41,6 +41,8 @@ function liste() {
 }
 
 function zeigen(s) {
+  // Nicht mehr als Administration angemeldet: Der Code gilt nicht mehr und verschwindet, die stille Abfrage hört auf
+  if (s?.gesperrt) { codeOffen = false; $('mitCode').hidden = true; $('ohneCode').hidden = false; $('code').textContent = ''; }
   if (!s || !s.ok) return;
   pcs = s.pcs;
   codeOffen = !!s.code;
@@ -59,7 +61,7 @@ async function arbeit(aufruf) {
   const ergebnis = await aufruf().catch((e) => ({ ok: false, meldung: `Das hat nicht geklappt: ${e.message}` }));
   for (const k of document.querySelectorAll('button')) k.disabled = false;
   laeuft = false;
-  if (ergebnis?.stand) zeigen(ergebnis.stand); else liste();
+  if (ergebnis?.stand) zeigen(ergebnis.stand); else { zeigen(ergebnis); liste(); }
   melden(ergebnis?.meldung ?? '', ergebnis?.ok ? 'gut' : 'schlecht');
 }
 

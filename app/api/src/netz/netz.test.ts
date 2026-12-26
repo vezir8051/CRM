@@ -68,7 +68,8 @@ describe('Code', () => {
     expect([codeNormal('K7QM3-XTD9'), codeNormal('K7QM3-XTD9PP'), codeNormal('K7QM3-XTD9U'), codeNormal(''), codeNormal(null)]).toEqual([null, null, null, null, null]);
     // fester Prüfwert: Client und Server (auch verschiedene Versionen von Node) müssen denselben Schlüssel ableiten
     expect((await codeSchluessel('0123456789')).toString('hex')).toBe('88b50e7418590c930f17a7ea1b88afe571620737c863d5450658d4733d0ad7ec');
-    expect(pcSchluessel(Buffer.alloc(32, 7), '00000000-0000-4000-8000-000000000001').length).toBe(32);
+    // ebenso der Schlüssel eines PCs: Ändert sich die Ableitung, erkennt der Server nach einem Update keinen PC mehr
+    expect(pcSchluessel(Buffer.alloc(32, 7), '00000000-0000-4000-8000-000000000001').toString('hex')).toBe('996a09446427a963b7d6f0067cb44b7054d4031a4cecdcc5b0fcb00bf1d429c8');
     expect([standVon({ code: 'ERR_SSL_TLSV1_ALERT_UNKNOWN_PSK_IDENTITY' }), standVon({ code: 'ERR_SSL_WRONG_VERSION_NUMBER' }), standVon({ code: 'ECONNREFUSED' }), standVon(null)]).toEqual(['unbekannt', 'fremd', 'weg', 'weg']);
   });
 });
@@ -121,6 +122,18 @@ describe('Netz-Zugang', () => {
     const zu = new Promise((ok) => stumm.on('close', ok));
     await zu; // nach der Frist für das erste Byte
     expect((await pruefen(ALT)).stand).toBe('ok');
+  }, 10000);
+
+  it('Klartext: Wer nach der festen Antwort nicht schliesst, wird getrennt (zählt nicht für immer zur Grenze pro Adresse)', async () => {
+    // allowHalfOpen: Diese Gegenstelle schliesst von sich aus nie, auch nicht nach dem Ende vom Server
+    const halter = await Promise.all(Array.from({ length: 32 }, () => new Promise<Duplex>((ok, fehler) => { const s = connect({ port: tor.port, host: '127.0.0.1', allowHalfOpen: true }, () => ok(s)); s.on('error', fehler); })));
+    const antworten = Promise.all(halter.map((s) => new Promise<number>((ok) => { let text = ''; s.on('data', (d: Buffer) => { text += d.toString('latin1'); if (text.includes('\r\n\r\n')) ok(Number(text.slice(9, 12))); }); })));
+    for (const s of halter) s.write('GET / HTTP/1.1\r\nhost: server\r\n\r\n');
+    expect(new Set(await antworten)).toEqual(new Set([426]));
+    expect((await pruefen(ALT)).stand).toBe('weg'); // die Grenze pro Adresse ist erreicht
+    await new Promise((ok) => setTimeout(ok, 2600));
+    expect((await pruefen(ALT)).stand).toBe('ok'); // der Server hat die gehaltenen Verbindungen selbst getrennt
+    for (const s of halter) s.destroy();
   }, 10000);
 });
 

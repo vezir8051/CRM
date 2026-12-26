@@ -1,7 +1,7 @@
 {
   "name": "rapport-crm-desktop",
   "productName": "Rapport CRM",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Rapport CRM als Desktop-Software (Demo: noch keine echten Daten erfassen)",
   "author": "Rapport CRM",
   "private": true,
@@ -11,7 +11,7 @@
     "bauen": "node bauen.mjs",
     "start": "node bauen.mjs && electron .",
     "paket": "node bauen.mjs --win && node paket.mjs",
-    "test": "node --test test/bausteine.test.mjs test/sicherung.test.mjs"
+    "test": "node --test test/bausteine.test.mjs test/sicherung.test.mjs test/pcliste.test.mjs"
   },
   "devDependencies": {
     "electron": "45.8.2",

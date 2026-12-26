@@ -192,6 +192,34 @@ async function datenFenster(e) {
   await w.waitForFunction(() => document.getElementById('datenOrdner').textContent !== '', null, { timeout: 20000 });
   return w;
 }
+/** Fenster «Verbundene PCs» über das Menü öffnen (nur als Administration) */
+async function pcsFenster(e) {
+  await e.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('pcs').click());
+  const w = await bis(async () => e.windows().find((x) => /pcs\.html/.test(x.url())), 20000);
+  if (!w) throw new Error('Das Fenster «Verbundene PCs» ist nicht erschienen.');
+  await w.waitForSelector('#neu', { timeout: 20000 });
+  return w;
+}
+/** Am Server einen Code für einen neuen PC holen (Fenster «Verbundene PCs») */
+async function codeHolen(pw) {
+  await pw.click('#neu');
+  await pw.waitForSelector('#mitCode:not([hidden])', { timeout: 30000 });
+  return pw.locator('#code').innerText();
+}
+/** Im Einrichtungsfenster einen Code eintippen. Antwort: Fehlertext, oder '' wenn das Fenster sich schliesst (verbunden) */
+async function codeTippen(w, code) {
+  await w.fill('#codeFeld', code);
+  await w.evaluate(() => { document.getElementById('codeFehler').textContent = ''; });
+  await w.click('#codeKnopf');
+  for (const ende = Date.now() + 40000; Date.now() < ende;) {
+    if (w.isClosed()) return '';
+    const text = await w.locator('#codeFehler').innerText().catch(() => null);
+    if (text === null) return '';
+    if (text) return text;
+    await warte(200);
+  }
+  return '(keine Antwort)';
+}
 /** Im Fenster «Daten und Sicherung» etwas auslösen und auf die Meldung warten. auswahl: Antwort auf den Auswahldialog. */
 async function imFenster(e, w, aktion, { auswahl, ms = 30000 } = {}) {
   await w.evaluate(() => { const m = document.getElementById('meldung'); m.textContent = ''; m.className = ''; });
@@ -322,7 +350,7 @@ async function aufraeumen() {
   pruef('Daten und Sicherung: mit einem Konto ohne Rolle «Administration» öffnet sich das Fenster nicht', !!ohneRecht && /hat die Rolle «Administration» nicht/.test(ohneRecht.detail) && !datenOffen(server), ohneRecht?.detail?.slice(0, 80));
   pruef('Server: wieder als Administration angemeldet', (await wechseln(sw, KONTO)).daten?.user?.visum === KONTO.visum);
   pruef('Server: Fenstertitel', (await sw.title()) === 'Rapport CRM');
-  pruef('Server: Fenster auf dem festen Port 47311', new URL(sw.url()).port === '47311', sw.url());
+  pruef('Server: Fenster auf dem festen Port 47310 (nur dieser PC)', new URL(sw.url()).port === '47310', sw.url());
   // Vom selben Rechner aus: zeigt, dass der Server ins Netz hört. Ob ein anderer PC durch die Firewall kommt, zeigt nur ein zweiter PC.
   pruef('Server: hört im Netz (nicht nur auf diesem PC)', !!netz && await direkt(`http://${netz}:47311/api/health`), `${netz}:47311`);
   if (process.platform === 'win32') {
@@ -342,7 +370,29 @@ async function aufraeumen() {
   await ew.waitForSelector('[data-server]:not([disabled])', { timeout: 20000 });
   pruef('Client: Liste zeigt den Server mit Name und Adresse', /:47311/.test(await ew.locator('[data-server]').first().innerText()), await ew.locator('[data-server]').first().innerText().then((t) => t.replace(/\s+/g, ' ')));
   await ew.locator('[data-server]').first().click();
+  // ---------- Kopplung: Der neue PC wird einmal mit einem Code vom Server-PC verbunden ----------
+  await ew.waitForSelector('#code:not([hidden])', { timeout: 30000 });
+  pruef('Kopplung: Der neue PC fragt nach dem Code vom Server-PC', /Code vom Server-PC/.test(await ew.locator('#code').innerText()) && /Mit dem Server «/.test(await ew.locator('#codeTitel').innerText()));
+  const klar = async (url, init) => fetch(url, { signal: AbortSignal.timeout(5000), ...init }).then(async (r) => ({ status: r.status, text: await r.text() }), (x) => ({ status: 0, text: x.message }));
+  const klarMe = await klar('http://127.0.0.1:47311/api/me');
+  const klarLogin = await klar(`http://${netz ?? '127.0.0.1'}:47311/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'crm' }, body: JSON.stringify({ email: KONTO.email, passwort: KONTO.passwort }) });
+  pruef('Verschlüsselung: Über das Netz antwortet der Server im Klartext nur noch «neue Version nötig» (keine Anmeldung, keine Daten)',
+    klarMe.status === 426 && klarLogin.status === 426 && /neue Version/.test(klarLogin.text) && !/sid=|"ok":true/.test(klarLogin.text), `${klarMe.status} ${klarLogin.status}`);
+  pruef('Kopplung: ohne offenen Code am Server geht nichts', /kein Code offen/.test(await codeTippen(ew, 'K7QM3-XTD9P')));
+  pruef('Kopplung: zu kurzer Code wird ohne Netz abgelehnt', /10 Zeichen/.test(await codeTippen(ew, 'ABC')));
+  const pw = await pcsFenster(server);
+  pruef('Verbundene PCs: am Anfang ist kein PC verbunden', (await pw.locator('#liste tr').count()) === 0 && await pw.locator('#leer').isVisible());
+  const code1 = await codeHolen(pw);
+  pruef('Verbundene PCs: Der Code hat die Form XXXXX-XXXXX und eine Frist', /^[0-9A-Z]{5}-[0-9A-Z]{5}$/.test(code1) && /Gültig bis \d\d:\d\d Uhr/.test(await pw.locator('#bis').innerText()), code1.replace(/[0-9A-Z]/g, 'X'));
+  const falscherCode = code1.slice(0, -1) + (code1.endsWith('7') ? '8' : '7');
+  pruef('Kopplung: falscher Code wird abgelehnt', /stimmt nicht/.test(await codeTippen(ew, falscherCode)));
+  pruef('Kopplung: Nach falschen Versuchen gilt der richtige Code noch (klein geschrieben, ohne Strich)', (await codeTippen(ew, code1.toLowerCase().replace('-', ' '))) === '');
   let cw = await hauptFenster(client, 60000);
+  await pw.waitForFunction(() => document.querySelectorAll('#liste tr').length === 1, null, { timeout: 20000 }).catch(() => {});
+  pruef('Verbundene PCs: Der neue PC steht in der Liste, der Code ist verbraucht', (await pw.locator('#liste tr').count()) === 1 && await pw.locator('#ohneCode').isVisible() && /ist verbunden/.test(await pw.locator('#meldung').innerText()), (await pw.locator('#liste tr').first().innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 60));
+  pruef('Verbundene PCs: Geheimnisse stehen nicht lesbar in den Dateien des Servers', !['einstellung.json', 'protokoll.log'].some((d) => fs.readFileSync(path.join(serverOrdner, d)).includes(code1) || fs.readFileSync(path.join(serverOrdner, d)).includes(code1.replace('-', ''))));
+  pruef('Client: eigener Schlüssel liegt in der Datei «verbindung»', fs.existsSync(path.join(clientOrdner, 'verbindung')) && !fs.existsSync(path.join(clientOrdner, 'verbindung.neu')));
+  await pw.close();
   pruef('Client: Fenster arbeitet über diesen PC (sichere Adresse)', new URL(cw.url()).origin !== new URL(sw.url()).origin, cw.url());
   pruef('Client: keine eigene Datenbank', !fs.existsSync(path.join(clientOrdner, 'datenbank')));
   await cw.waitForSelector('input[type=password]', { timeout: 30000 });
@@ -676,8 +726,32 @@ async function aufraeumen() {
   pruef('Client: falsche Adresse gibt eine verständliche Meldung', /antwortet kein Rapport CRM/.test(await hw.locator('#fehler').innerText()));
   await hw.fill('#adresse', '127.0.0.1');
   await hw.click('#hand button');
+  await hw.waitForSelector('#code:not([hidden])', { timeout: 30000 });
+  if ((await holen(sw, '/api/me')).status !== 200) { await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {}); await anmelden(sw); }
+  const pw2 = await pcsFenster(server);
+  pruef('Verbundene PCs: Der erste PC ist nach Neustart, Sicherung und Einspielen noch verbunden', (await pw2.locator('#liste tr').count()) === 1);
+  const code2 = await codeHolen(pw2);
+  pruef('Client: Adresse von Hand, dann Code: verbunden', (await codeTippen(hw, code2)) === '');
   cw = await hauptFenster(client, 60000);
   pruef('Client: Adresse von Hand verbindet', (await holen(cw, '/api/health')).daten?.ok === true);
+  await pw2.waitForFunction(() => document.querySelectorAll('#liste tr').length === 2, null, { timeout: 20000 }).catch(() => {});
+  pruef('Verbundene PCs: jetzt zwei PCs, jeder Code galt für genau einen', (await pw2.locator('#liste tr').count()) === 2 && code2 !== code1);
+  // Entfernen: Der zweite PC kann sofort nicht mehr arbeiten, das Programm dort sagt warum
+  const zweiterPc = JSON.parse(await client.evaluate(({ safeStorage }, d) => { const r = process.getBuiltinModule('node:fs').readFileSync(d); return r[0] === 0x7b ? r.toString('utf8') : safeStorage.decryptString(r); }, path.join(handOrdner, 'verbindung'))).pc;
+  await antwort(server, 'PC entfernen', 0);
+  await pw2.click(`button[data-pc="${zweiterPc}"]`);
+  await pw2.waitForFunction(() => document.querySelectorAll('#liste tr').length === 1, null, { timeout: 20000 }).catch(() => {});
+  await antwort(server, 'PC entfernen', null);
+  const entfernt = await bis(async () => { const r = await holen(cw, '/api/me'); return r.status === 502 ? r : null; }, 20000);
+  const erkenntNicht = await warteDialog(client, (d) => /erkennt diesen PC nicht/.test(d.message ?? ''), 15000);
+  pruef('Verbundene PCs: Ein entfernter PC kann sofort nicht mehr arbeiten und erfährt den Grund',
+    (await pw2.locator('#liste tr').count()) === 1 && /erkennt diesen PC nicht/.test(entfernt?.daten?.title ?? '') && !!erkenntNicht && /keine Daten und keine Passwörter gesendet/.test(erkenntNicht.detail), `${entfernt?.status} ${entfernt?.daten?.title ?? ''}`);
+  await pw2.close();
+  await beenden(client);
+  // Der erste PC ist davon nicht betroffen
+  client = await starten(clientOrdner);
+  cw = await hauptFenster(client, 60000);
+  pruef('Verbundene PCs: Der andere PC arbeitet weiter', (await bis(async () => (await holen(cw, '/api/health')).daten?.ok === true, 20000)) === true);
   await beenden(client);
 
   // ---------- Absturz: Das Hauptprogramm endet hart. Der nächste Start muss trotzdem gehen. ----------

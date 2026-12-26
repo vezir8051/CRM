@@ -1,12 +1,12 @@
 // Suche im Büronetz: Der Server antwortet auf eine Rundfrage (UDP). So finden ihn die anderen PCs ohne Tippen.
-// Die Antwort ist kein Echtheitsnachweis: Vor echten Daten braucht es die verschlüsselte Verbindung (späterer Schritt).
+// Die Antwort ist kein Echtheitsnachweis, nur ein Wegweiser: Geglaubt wird erst dem verschlüsselten Aufbau mit dem Schlüssel des PCs.
 import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
 
 export const SUCH_PORT = 47312;
 const FRAGE = 'rapport-crm?';
 
-/** Server: auf Rundfragen antworten. angaben() liefert { id, name, port, version }. Rückgabe: stoppen() */
+/** Server: auf Rundfragen antworten. angaben() liefert { id, name, port }. Rückgabe: stoppen() */
 export function antworter(angaben, melden = () => {}) {
   let s = null;
   let neu = null;
@@ -40,8 +40,9 @@ function ziele() {
 }
 
 /** Client: Server suchen. nur = nur diesen Rechner fragen.
- *  Ergebnis: [{ id, name, adresse, version, mehrdeutig }], je Server ein Eintrag. mehrdeutig = dieselbe Kennung
- *  meldet sich von verschiedenen Adressen: dann darf niemand von selbst wählen. */
+ *  Ergebnis: [{ id, name, adresse, adressen, version, mehrdeutig }], je Server ein Eintrag. mehrdeutig = dieselbe Kennung
+ *  meldet sich von verschiedenen Adressen: dann darf niemand von selbst wählen. adressen = alle Adressen, die sich mit
+ *  dieser Kennung gemeldet haben (höchstens 8): Der Aufrufer prüft sie mit dem Schlüssel des PCs. */
 export function suchen(ms = 1500, nur = null) {
   return new Promise((ok) => {
     const gefunden = new Map();
@@ -59,11 +60,12 @@ export function suchen(ms = 1500, nur = null) {
         const id = a.id.slice(0, 64);
         const eintrag = { id, name: String(a.name ?? von.address).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60) || von.address, version: String(a.version ?? '').slice(0, 20), adresse: `http://${von.address}:${a.port}`, mehrdeutig: false };
         const alt = gefunden.get(id);
-        if (!alt) { gefunden.set(id, eintrag); return; }
+        if (!alt) { eintrag.adressen = [eintrag.adresse]; gefunden.set(id, eintrag); return; }
         if (alt.adresse === eintrag.adresse || von.address.startsWith('127.')) return; // gleiche Antwort nochmals, oder derselbe PC über 127.0.0.1
-        if (alt.adresse.startsWith('http://127.')) { gefunden.set(id, eintrag); return; } // die Netzadresse ist besser als 127.0.0.1
+        if (alt.adresse.startsWith('http://127.')) { eintrag.adressen = [eintrag.adresse]; gefunden.set(id, eintrag); return; } // die Netzadresse ist besser als 127.0.0.1
         if (eigene.has(von.address) && eigene.has(new URL(alt.adresse).hostname)) return; // beide Antworten kommen von diesem PC
         alt.mehrdeutig = true; // die erste Antwort bleibt stehen, eine spätere überschreibt sie nie
+        if (!alt.adressen.includes(eintrag.adresse) && alt.adressen.length < 8) alt.adressen.push(eintrag.adresse); // ein anderes Gerät mit derselben Kennung
       } catch { /* fremdes Paket */ }
     });
     s.bind(0, '0.0.0.0', () => {

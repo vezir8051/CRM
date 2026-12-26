@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Verbundene PCs</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 22px 26px; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color: #1f2937; background: #fff; }
+  h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; color: #176b6b; }
+  h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; color: #111827; }
+  section { padding: 14px 16px; margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 8px; }
+  p { margin: 0 0 10px; }
+  .knopf { padding: 8px 14px; font: inherit; color: #fff; background: #176b6b; border: 1px solid #176b6b; border-radius: 6px; cursor: pointer; }
+  .knopf.leise { color: #176b6b; background: #fff; }
+  .knopf.klein { padding: 4px 10px; font-size: 14px; }
+  .knopf:disabled { opacity: .5; cursor: default; }
+  .knopf:focus-visible, input:focus-visible, select:focus-visible, th button:focus-visible { outline: 2px solid #176b6b; outline-offset: 2px; }
+  input, select { padding: 6px 10px; font: inherit; border: 1px solid #cbd5e1; border-radius: 6px; }
+  .zeile { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .klein { font-size: 14px; color: #4b5563; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #e5e7eb; font-size: 14px; }
+  th button { padding: 0; font: inherit; font-weight: 600; color: #111827; background: none; border: 0; cursor: pointer; }
+  td.rechts, th.rechts { text-align: right; }
+  .code { margin: 6px 0; font: 600 34px/1.2 Consolas, ui-monospace, monospace; letter-spacing: 2px; color: #111827; user-select: all; }
+  #meldung { position: sticky; bottom: 0; min-height: 26px; margin: 0; padding: 8px 0 2px; font-weight: 600; background: #fff; }
+  #meldung.gut { color: #166534; }
+  #meldung.schlecht { color: #b91c1c; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Verbundene PCs</h1>
+<p class="klein">Nur diese PCs dürfen mit dem Server arbeiten. Die Verbindung ist verschlüsselt. Dieser Server-PC braucht keinen Code.</p>
+
+<section>
+  <h2>Neuen PC verbinden</h2>
+  <div id="ohneCode">
+    <p class="klein">Das Programm zeigt einen Code. Er gilt 10 Minuten und für einen PC.</p>
+    <button class="knopf" id="neu" type="button">Neuen PC verbinden</button>
+  </div>
+  <div id="mitCode" hidden>
+    <p class="code" id="code" aria-label="Code für den neuen PC"></p>
+    <p id="bis"></p>
+    <p class="klein">Am neuen PC: Rapport CRM starten, «Mit Server verbinden» wählen, den Server anklicken und diesen Code eintippen.</p>
+    <p class="klein">Der Code ist so geheim wie ein Passwort: am besten selbst am neuen PC eintippen.</p>
+    <button class="knopf leise" id="verwerfen" type="button">Code verwerfen</button>
+  </div>
+</section>
+
+<section>
+  <h2>Diese PCs sind verbunden</h2>
+  <div class="zeile">
+    <input id="filter" type="search" placeholder="Filter" aria-label="Verbundene PCs filtern" autocomplete="off" spellcheck="false">
+    <label class="klein" for="groesse">Pro Seite</label>
+    <select id="groesse"><option>10</option><option>25</option><option>50</option></select>
+    <span class="klein" id="bereich"></span>
+    <button class="knopf leise klein" id="zurueck" type="button" aria-label="Vorige Seite">‹</button>
+    <button class="knopf leise klein" id="vor" type="button" aria-label="Nächste Seite">›</button>
+  </div>
+  <table>
+    <thead><tr>
+      <th><button type="button" data-sort="name">PC</button></th>
+      <th><button type="button" data-sort="am">Verbunden am</button></th>
+      <th><button type="button" data-sort="visum">durch</button></th>
+      <th class="rechts"></th>
+    </tr></thead>
+    <tbody id="liste"></tbody>
+  </table>
+  <p class="klein" id="leer" hidden>Noch kein PC verbunden.</p>
+</section>
+
+<p id="meldung" role="status" aria-live="polite"></p>
+<script src="pcs.js"></script>
+</body>
+</html>

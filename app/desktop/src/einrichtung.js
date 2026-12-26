@@ -3,13 +3,40 @@ const $ = (id) => document.getElementById(id);
 const meldung = new URLSearchParams(location.search).get('meldung');
 if (meldung) { $('meldung').textContent = meldung; $('meldung').hidden = false; }
 
+let codeAdresse = ''; // der Server, für den gerade der Code gefragt ist
+
+/** Server gewählt: Ist dieser PC dort schon verbunden, geht es ohne Code weiter (das Hauptprogramm schliesst das Fenster).
+ *  Sonst fragt der Abschnitt «code» einmal nach dem Code vom Server-PC. */
 async function verbinden(adresse, knopf) {
   for (const feld of document.querySelectorAll('.fehler')) feld.textContent = '';
   if (knopf) knopf.disabled = true;
-  const fehler = await window.rapport.verbinden(adresse).catch(() => 'Verbindung fehlgeschlagen.');
+  const antwort = await window.rapport.verbinden(adresse).catch(() => 'Verbindung fehlgeschlagen.');
   if (knopf) knopf.disabled = false;
-  if (fehler) for (const feld of document.querySelectorAll('.fehler')) feld.textContent = fehler;
+  if (antwort && typeof antwort === 'object' && antwort.schritt === 'code') {
+    codeAdresse = antwort.adresse;
+    $('codeTitel').textContent = `Mit dem Server «${antwort.name}» verbinden`;
+    for (const id of ['start', 'suche', 'doppelt']) $(id).hidden = true;
+    $('code').hidden = false;
+    $('codeFeld').value = '';
+    $('codeFeld').focus();
+    return;
+  }
+  if (antwort) for (const feld of document.querySelectorAll('.fehler')) feld.textContent = String(antwort);
 }
+
+$('codeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('codeFehler').textContent = '';
+  $('codeKnopf').disabled = true;
+  $('codeKnopf').textContent = 'Wird verbunden …';
+  const fehler = await window.rapport.koppeln(codeAdresse, $('codeFeld').value).catch(() => 'Das hat nicht geklappt. Bitte nochmals versuchen.');
+  if (!fehler) return; // das Hauptprogramm schliesst dieses Fenster und startet das CRM
+  $('codeFehler').textContent = fehler;
+  $('codeKnopf').disabled = false;
+  $('codeKnopf').textContent = 'Verbinden';
+  $('codeFeld').focus();
+});
+$('codeZurueck').addEventListener('click', () => { $('code').hidden = true; $('suche').hidden = false; suchen(); });
 
 async function suchen() {
   $('stand').textContent = 'Server wird im Büronetz gesucht …';
@@ -54,3 +81,13 @@ $('client').addEventListener('click', () => { $('start').hidden = true; $('suche
 $('zurueck').addEventListener('click', () => { $('suche').hidden = true; $('start').hidden = false; });
 $('nochmal').addEventListener('click', suchen);
 $('hand').addEventListener('submit', (e) => { e.preventDefault(); const a = $('adresse').value.trim(); if (a) verbinden(a, e.submitter); });
+
+// Der Server ist schon bekannt (Update von einer älteren Version oder «Neu verbinden»): gleich dorthin
+const vorgabe = new URLSearchParams(location.search).get('adresse');
+if (vorgabe) {
+  $('start').hidden = true;
+  $('suche').hidden = false;
+  $('stand').textContent = 'Der bisherige Server wird geprüft …';
+  $('adresse').value = vorgabe.replace('http://', '');
+  verbinden(vorgabe, null).then(() => { if ($('code').hidden) suchen(); });
+}

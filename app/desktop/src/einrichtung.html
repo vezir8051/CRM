@@ -44,7 +44,7 @@
     <span>Ein anderer PC im Büro ist der Server. Dieser PC arbeitet mit dessen Daten.</span>
   </button>
   <p class="klein" id="pruefung" aria-live="polite"></p>
-  <p class="klein">Die Verbindung im Büronetz ist noch nicht verschlüsselt: noch keine echten Daten erfassen.</p>
+  <p class="klein">Die Verbindung im Büronetz ist verschlüsselt. Demo: trotzdem noch keine echten Daten erfassen.</p>
 </section>
 
 <section id="doppelt" hidden>
@@ -68,6 +68,19 @@
   </form>
   <p class="klein" style="margin-top:8px">Die Adresse zeigt der Server-PC im Menü «Hilfe › Adresse für andere PCs».</p>
   <p class="fehler" id="fehler"></p>
+</section>
+
+<section id="code" hidden>
+  <p><b id="codeTitel">Mit dem Server verbinden</b></p>
+  <p>Die Verbindung ist verschlüsselt. Dafür wird dieser PC einmal mit einem Code verbunden.</p>
+  <label for="codeFeld">Code vom Server-PC</label>
+  <form class="zeile" id="codeForm">
+    <input id="codeFeld" placeholder="XXXXX-XXXXX" maxlength="14" autocomplete="off" spellcheck="false" autocapitalize="characters">
+    <button class="knopf" id="codeKnopf" type="submit">Verbinden</button>
+    <button class="knopf leise" id="codeZurueck" type="button">Zurück</button>
+  </form>
+  <p class="klein" style="margin-top:10px">Den Code zeigt der Server-PC der Administration: «Datei › Verbundene PCs › Neuen PC verbinden». Er gilt 10 Minuten und für einen PC.</p>
+  <p class="fehler" id="codeFehler" role="alert"></p>
 </section>
 
 <script src="einrichtung.js"></script>

@@ -7,7 +7,7 @@ name: Desktop-Demo
 on:
   push:
     branches: [claude/personnel-placement-crm-m4ijar]
-    paths: ['app/desktop/**', '.github/workflows/desktop-demo.yml']
+    paths: ['app/desktop/**', 'app/api/src/**', '.github/workflows/desktop-demo.yml']
   workflow_dispatch:
 
 permissions:

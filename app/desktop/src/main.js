@@ -8,12 +8,14 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { access, rm } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
-import { hostname, networkInterfaces } from 'node:os';
+import { hostname, networkInterfaces, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { baum, kaltBereit, kontrolle, kopieren, mitGeduld, pgVersion, summe } from './kalt.js';
 import { SUCH_PORT, antworter, suchen } from './netz.js';
+import { CODE_MINUTEN, MAX_PCS, codeNeu, codeNormal, codeSchluessel, codeZeigen, handschlag, koppeln, standVon, tunnel } from '../../api/src/netz/kopplung.ts';
+import { geheimGut, pcsAus, pcsNachEinspielen } from './pcliste.js';
 import { PASSWORT_MIN, einspielen as sicherungAuspacken, kopf as sicherungKopf, passwortStimmt, pruefen as sicherungPruefen, sichern } from './sicherung.js';
 import { benutzerSid, cloudWurzeln, freierPlatz, istInnerhalb, laufwerkFragen, laufwerkUrteil, nurFuerMich, pfadPruefen, schreibbar, zugriffGeben } from './ziel.js';
 
@@ -22,7 +24,8 @@ const daten = app.getPath('userData'); // Windows: %APPDATA%\Rapport CRM
 const protokollDatei = join(daten, 'protokoll.log');
 const einstellungDatei = join(daten, 'einstellung.json');
 const symbol = join(hier, 'icon.png');
-const PORT = 47311; // fester Port: Adresse für die anderen PCs, und Einstellungen im Fenster bleiben erhalten
+const PORT = 47311; // fester Port im Büronetz: Hier kommen die verbundenen PCs an (verschlüsselt)
+const PORT_LOKAL = 47310; // nur auf diesem PC: Programm-Server für das eigene Fenster (fest, damit Einstellungen im Fenster bleiben)
 const FIREWALL_REGEL = 'Rapport CRM Server';
 
 let einstellung = {}; // { id, art: 'server' | 'client', adresse, serverId, name, hinweis, datenOrdner, datenbankDa, sicherungOrdner, letzteSicherung }
@@ -219,11 +222,20 @@ async function datenbankStarten(g) {
 }
 
 async function serverStarten(g, dbUrl) {
+  // Verbundene PCs: Geheimnis und Liste liegen in der Schlüssel-Datei dieses PCs. Beim ersten Mal anlegen (auch nach einem Update).
+  if (!geheimGut(geheim.pcGeheim)) {
+    geheim = { ...geheim, pcGeheim: randomBytes(32).toString('base64'), pcs: [] };
+    geheimSchreiben(geheim);
+  }
+  geheim.pcs = pcsAus(geheim.pcs);
   const kind = spawn(process.execPath, [join(hier, 'api-start.mjs')], {
     env: {
-      ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'development', // development: Cookie ohne «Secure», solange die Verbindung nicht verschlüsselt ist
-      // 0.0.0.0 = auch für die anderen PCs im Büronetz erreichbar. Ohne Firewall-Freigabe nur dieser PC.
-      DATABASE_URL: dbUrl, DATA_KEY: g.dataKey, HOST: netzOffen ? '0.0.0.0' : '127.0.0.1', PORT: String(PORT), WEB_DIST: join(hier, 'web'),
+      ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'development', // development: Cookie ohne «Secure», weil das Fenster http://127.0.0.1 auf dem eigenen PC lädt
+      // Der Programm-Server selbst hört nur auf diesem PC. Die anderen PCs kommen über den verschlüsselten Netz-Zugang
+      // (NETZ_PORT), und nur, wenn sie verbunden sind. Ohne Firewall-Freigabe gibt es keinen Netz-Zugang.
+      DATABASE_URL: dbUrl, DATA_KEY: g.dataKey, HOST: '127.0.0.1', PORT: String(PORT_LOKAL), WEB_DIST: join(hier, 'web'),
+      NETZ_PORT: netzOffen ? String(PORT) : '', PC_GEHEIM: geheim.pcGeheim, PCS: Buffer.from(JSON.stringify(geheim.pcs.map((p) => p.id))).toString('base64'),
+      SERVER_ID: einstellung.id, SERVER_NAME: hostname().slice(0, 60),
     },
     windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], // ipc: der Server merkt, wenn dieses Programm weg ist
   });
@@ -237,8 +249,8 @@ async function serverStarten(g, dbUrl) {
   // Der eigene Server meldet sich über den eigenen Kanal. Erst dann gilt die Antwort auf dem Port als seine
   // (sonst könnte ein fremdes Programm den Port in der Pause einer Sicherung besetzen und als das CRM gelten).
   let meldet = false;
-  kind.once('message', () => { meldet = true; });
-  const url = `http://127.0.0.1:${PORT}`;
+  kind.on('message', (m) => { if (m === 'bereit') meldet = true; else torMeldung(kind, m); });
+  const url = `http://127.0.0.1:${PORT_LOKAL}`;
   for (let i = 0; i < 150; i++) {
     weiter();
     if (kind.exitCode !== null || kind.signalCode) throw beendet();
@@ -428,7 +440,7 @@ async function firmaEinrichten(owner) {
 async function alsServer() {
   await fensterOeffnen();
   // Der Port ist fest: Die anderen PCs und die Firewall-Freigabe kennen genau diesen. Darum zuerst prüfen.
-  if (await belegt(PORT)) throw new Error(`Der Port ${PORT} ist auf diesem PC schon belegt. Läuft Rapport CRM schon, zum Beispiel unter einem anderen Windows-Benutzer?`);
+  for (const p of [PORT, PORT_LOKAL]) if (await belegt(p)) throw new Error(`Der Port ${p} ist auf diesem PC schon belegt. Läuft Rapport CRM schon, zum Beispiel unter einem anderen Windows-Benutzer?`);
   netzOffen = await firewallFreigeben();
   weiter();
   wartungNachholen(); // vor dem Lesen der Schlüssel: ein unterbrochenes Einspielen setzt sie neu
@@ -461,7 +473,8 @@ let inWartung = false; // Datenbank und Programm-Server sind absichtlich angehal
 let wartungLauf = null; // die laufende Arbeit: Das Beenden wartet, bis sie fertig ist (nie eine halbe Kopie)
 let beiBleiben = null; // «Bleiben» bei ungespeicherten Änderungen im Hauptfenster
 
-const antwortenImNetz = () => { suchStopp = antworter(() => ({ id: einstellung.id, name: hostname(), port: PORT, version: app.getVersion() }), protokoll); };
+// Die Antwort auf die Netzsuche ist nur ein Wegweiser (Kennung, Name, Port). Geglaubt wird erst dem verschlüsselten Aufbau.
+const antwortenImNetz = () => { suchStopp = antworter(() => ({ id: einstellung.id, name: hostname(), port: PORT }), protokoll); };
 const diensteLaufen = () => !!api && api.exitCode === null && !api.signalCode && pgLaeuft;
 
 /** Programm-Server und Datenbank anhalten. Mit Prüfung: Danach ist die Datenbank nachweislich sauber gestoppt.
@@ -469,6 +482,7 @@ const diensteLaufen = () => !!api && api.exitCode === null && !api.signalCode &&
 async function diensteStoppen(pruefen = true) {
   suchStopp?.();
   suchStopp = null;
+  if (pcCode) { pcCode = null; pcMeldung = { text: 'Der Code gilt nicht mehr: Der Server hat kurz angehalten. Bitte einen neuen Code erzeugen.', gut: false }; }
   const kind = api;
   api = null; // das Ende ist gewollt: keine Fehlermeldung
   if (kind && kind.exitCode === null && !kind.signalCode) {
@@ -572,6 +586,7 @@ const DATEN_NAME = 'Rapport CRM Daten'; // eigener Unterordner am gewählten Spe
 const wartungDatei = join(daten, 'wartung.json');
 const KOPIE = /\.vor-einspielen-[\d-]+$/;
 let datenFenster = null; // { fenster, url }
+let pcsUebernommen = null; // beim letzten Einspielen aus der Sicherung übernommene verbundene PCs (Zahl) oder null
 let datenLauf = null; // der laufende Aufruf aus dem Fenster (immer nur einer)
 let gewaehlt = null; // die zum Einspielen gewählte Sicherungsdatei
 
@@ -588,6 +603,7 @@ class Gesperrt extends Hinweis {}
  *  falschen Sicherung käme sonst niemand mehr an die richtige. */
 const NACH_EINSPIELEN_MS = 2 * 3600_000;
 let anmeldungWeg = false; // die letzte Prüfung scheiterte, weil niemand (mehr) angemeldet ist
+let adminVisum = ''; // Kürzel der Administration aus der letzten geglückten Prüfung (für «verbunden durch»)
 async function adminFehlt(name = '') {
   anmeldungWeg = false;
   if (!istServer() || !bereit || schluss) return 'Das geht im Moment nicht.';
@@ -599,7 +615,7 @@ async function adminFehlt(name = '') {
     if (r?.status === 200) {
       const me = await r.json();
       if (datenFenster) delete datenFenster.nachEinspielen; // es gibt wieder eine Anmeldung: Ab jetzt gilt die normale Regel
-      if (Array.isArray(me?.rechte) && me.rechte.includes('einstellungen.verwalten')) return '';
+      if (Array.isArray(me?.rechte) && me.rechte.includes('einstellungen.verwalten')) { adminVisum = String(me?.user?.visum ?? '').slice(0, 10); return ''; }
       return `Angemeldet ist «${String(me?.user?.name ?? '?').slice(0, 80)}». Dieses Konto hat die Rolle «Administration» nicht. Bitte abmelden und mit einem Konto der Administration anmelden.`;
     }
     if (!r || r.status === 401) {
@@ -793,7 +809,7 @@ async function sicherungErstellen() {
       const k = kontrolle(dbOrdner());
       return await sichern({
         ordner: dbOrdner(), datei, passwort,
-        geheim: { pgSuper: geheim.pgSuper, pgOwner: geheim.pgOwner, pgApp: geheim.pgApp, dataKey: geheim.dataKey },
+        geheim: { pgSuper: geheim.pgSuper, pgOwner: geheim.pgOwner, pgApp: geheim.pgApp, dataKey: geheim.dataKey, pcGeheim: geheim.pcGeheim, pcs: geheim.pcs },
         // Diese Angaben sind ohne Passwort lesbar: nichts Vertrauliches
         meta: { erstellt: new Date().toISOString(), version: app.getVersion(), server: hostname().slice(0, 60), kennung: einstellung.id, plattform: `${process.platform}-${process.arch}`, pg: pgVersion(dbOrdner()), katalog: k.katalogVersion, system: k.systemId },
         fortschritt: ({ phase, bytes: b, gesamt }) => fortschritt(`${phase === 'packen' ? 'Die Daten werden gepackt und verschlüsselt' : 'Die Sicherung wird zur Kontrolle gelesen'} … ${prozent(b, gesamt)}`),
@@ -843,7 +859,7 @@ function ordnerHaerten(neu) {
 
 /** Ordner und Schlüssel gegen die aus der Sicherung tauschen. Der bisherige Stand bleibt als Kopie liegen.
  *  Startet die Datenbank aus der Sicherung nicht, kommt der bisherige Stand zurück. */
-async function tauschen(neu, g, kennung) {
+async function tauschen(neu, g, kennung, eigeneKennung = false) {
   const ordner = dbOrdner();
   let zeit = stempel();
   for (let i = 2; existsSync(`${ordner}.vor-einspielen-${zeit}`) || existsSync(`${ordner}.misslungen-${zeit}`); i++) zeit = `${stempel()}-${i}`;
@@ -852,13 +868,19 @@ async function tauschen(neu, g, kennung) {
   const neuerSchluessel = `${schluesselDatei}.neu`;
   const vorher = { geheim, id: einstellung.id, kopie: einstellung.vorEinspielen };
   const am = new Date().toISOString();
-  const neuGeheim = {
-    pgSuper: g.pgSuper, pgOwner: g.pgOwner, pgApp: g.pgApp, dataKey: g.dataKey,
-    ...(geheim.sicherungPasswort ? { sicherungPasswort: geheim.sicherungPasswort } : {}),
-  };
+  let neuGeheim = null;
   fortschritt('Der Server hält an …');
   try {
     await diensteStoppen();
+    // Erst jetzt, nach dem Anhalten: Bis eben konnte sich noch ein PC verbinden. Die verbundenen PCs bleiben die von
+    // heute, ausser dieser PC ersetzt den Server der Sicherung (Regel in pcliste.js).
+    const pcs = pcsNachEinspielen({ aktuell: geheim, sicherung: g, ersetzt: !!kennung, eigeneKennung });
+    pcsUebernommen = pcs.ausSicherung ? pcs.pcs.length : null;
+    neuGeheim = {
+      pgSuper: g.pgSuper, pgOwner: g.pgOwner, pgApp: g.pgApp, dataKey: g.dataKey,
+      ...(geheimGut(pcs.pcGeheim) ? { pcGeheim: pcs.pcGeheim, pcs: pcs.pcs } : {}),
+      ...(geheim.sicherungPasswort ? { sicherungPasswort: geheim.sicherungPasswort } : {}),
+    };
     geheimSchreiben(neuGeheim, neuerSchluessel);
     // Notiz für den Fall, dass genau jetzt der Strom ausfällt: Der nächste Start macht fertig oder stellt zurück
     festSchreiben(wartungDatei, JSON.stringify({ art: 'einspielen', ordner, neu, alt, schlAlt, id: kennung ?? null, am }));
@@ -936,7 +958,7 @@ async function sicherungEinspielen(passwort) {
       'Der Server hält dafür an: Die anderen PCs können in dieser Zeit nicht arbeiten und müssen sich danach neu anmelden. Nach dem Einspielen gelten die Konten und Passwörter aus der Sicherung.',
       'Nur eine Sicherung einspielen, die auf dem eigenen Server erstellt wurde. Eine fremde Sicherung kann diesem PC schaden.',
     ].join('\n\n'),
-    ...(fremd ? { checkboxLabel: `Dieser PC ersetzt den Server «${String(k.meta.server ?? '?')}»: Die anderen PCs sollen ihn von selbst wiederfinden. Nicht ankreuzen, wenn der bisherige Server weiterläuft.`, checkboxChecked: false } : {}),
+    ...(fremd ? { checkboxLabel: `Dieser PC ersetzt den Server «${String(k.meta.server ?? '?')}»: Die anderen PCs sollen ihn von selbst wiederfinden, und die verbundenen PCs aus der Sicherung gelten wieder. Nicht ankreuzen, wenn der bisherige Server weiterläuft. Danach bitte «Datei › Verbundene PCs» prüfen.`, checkboxChecked: false } : {}),
     buttons: ['Einspielen', 'Abbrechen'], defaultId: 1, cancelId: 1,
   });
   if (response !== 0) return { ok: true, meldung: '' };
@@ -955,7 +977,7 @@ async function sicherungEinspielen(passwort) {
     // Windows: Die Datenbank läuft mit eingeschränkten Rechten und braucht ausdrücklich Zugriff auf den neuen Ordner
     if (process.platform === 'win32') await zugriffGeben(neu, await benutzerSid()).catch((e) => protokoll(`Zugriff auf ${neu}: ${e.message}`));
     const kennung = fremd && checkboxChecked === true && KENNUNG.test(r.meta.kennung ?? '') ? r.meta.kennung : null;
-    await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g, kennung), 'einspielen');
+    await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g, kennung, r.meta.kennung === einstellung.id), 'einspielen');
     // Ab jetzt gelten die Konten der Sicherung. Im noch offenen Fenster bleibt «Einspielen» eine Weile möglich (siehe adminFehlt).
     if (datenFenster) datenFenster.nachEinspielen = Date.now();
     await adminFehlt('einspielen'); // gilt die Anmeldung auch in der eingespielten Datenbank noch, endet die Ausnahme gleich wieder
@@ -965,7 +987,8 @@ async function sicherungEinspielen(passwort) {
   gewaehlt = null;
   // Sicherung aus der Demo (bis Version 0.3): Deren Testbenutzer gibt es nicht mehr. Das klar sagen.
   const demo = await einrichtenLauf(dbEigentuemer, { auftrag: 'stand' }).then((st) => st === 'test', () => false);
-  const woKopie = `Die Daten von vorher liegen als Kopie in: ${einstellung.vorEinspielen?.ordner ?? ''}.`;
+  const uebernommen = pcsUebernommen === null ? '' : ` Aus der Sicherung übernommen: ${pcsUebernommen} verbundene PCs. Bitte unter «Datei › Verbundene PCs» prüfen, ob alle noch dazugehören.`;
+  const woKopie = `Die Daten von vorher liegen als Kopie in: ${einstellung.vorEinspielen?.ordner ?? ''}.${uebernommen}`;
   return {
     ok: true,
     meldung: demo
@@ -1223,32 +1246,200 @@ datenRuf('kopieLoeschen', async () => {
   return { ok: true, meldung: 'Die Kopie ist gelöscht.' };
 });
 
+// ---------- Verbundene PCs (nur am Server-PC): Code für einen neuen PC, Liste, entfernen ----------
+
+let pcsFenster = null; // { fenster, url }
+let pcsOeffnet = false;
+let pcCode = null; // offener Code für einen neuen PC: { text, bis, visum }
+let pcMeldung = null; // { text, gut }: einmal im Fenster zeigen (z. B. «Der PC … ist verbunden»)
+
+/** Meldung des Programm-Servers: Ein neuer PC hat sich mit dem Code verbunden und seinen Schlüssel bewiesen.
+ *  Erst jetzt kommt er in die Liste (Datei «schluessel»). Nur Meldungen des aktuellen Programm-Servers zählen. */
+function torMeldung(kind, m) {
+  if (kind !== api || m?.art !== 'pc-neu' || typeof m.id !== 'string' || !KENNUNG.test(m.id)) return;
+  const [neu] = pcsAus([{ id: m.id, name: m.name, am: new Date().toISOString(), visum: pcCode?.visum ?? '' }]);
+  pcCode = null;
+  try {
+    geheim = { ...geheim, pcs: pcsAus([...pcsAus(geheim.pcs).filter((p) => p.id !== neu.id), neu]) };
+    geheimSchreiben(geheim);
+    protokoll(`Verbundene PCs: «${neu.name}» neu verbunden${neu.visum ? ` (Code von ${neu.visum})` : ''}`);
+    pcMeldung = { text: `Der PC «${neu.name}» ist verbunden. Meldet der neue PC trotzdem einen Fehler, diesen Eintrag gleich wieder entfernen.`, gut: true };
+  } catch (e) {
+    // Lässt sich die Liste nicht speichern, wäre der PC nach dem nächsten Start unbekannt: lieber gleich wieder trennen
+    protokoll(`Verbundene PCs: Liste liess sich nicht speichern. ${e.message}`);
+    geheim = { ...geheim, pcs: pcsAus(geheim.pcs).filter((p) => p.id !== neu.id) };
+    try { kind.send({ art: 'pc-weg', id: neu.id }); } catch { /* Programm-Server schon weg */ }
+    pcMeldung = { text: 'Der neue PC liess sich nicht speichern. Bitte nochmals mit einem neuen Code verbinden.', gut: false };
+  }
+}
+/** Dem Programm-Server etwas melden (neuer Code, PC entfernt). false: Er läuft gerade nicht. */
+function anTor(meldung) {
+  if (!diensteLaufen() || !api?.connected) return false;
+  try { api.send(meldung); return true; } catch { return false; }
+}
+function codeVerwerfen() {
+  if (!pcCode) return;
+  pcCode = null;
+  anTor({ art: 'code', psk: null, bis: 0 });
+}
+function pcsStand() {
+  if (pcCode && Date.now() > pcCode.bis) { pcCode = null; pcMeldung ??= { text: 'Der Code ist abgelaufen.', gut: false }; }
+  const meldung = pcMeldung;
+  pcMeldung = null;
+  return {
+    ok: true, pcs: pcsAus(geheim?.pcs), max: MAX_PCS,
+    code: pcCode ? { text: codeZeigen(pcCode.text), bis: pcCode.bis } : null,
+    meldung: meldung?.text ?? '', meldungGut: !!meldung?.gut,
+  };
+}
+
+async function pcsZeigen() {
+  if (!istServer() || !bereit || schluss) return undefined;
+  if (pcsFenster) return pcsFenster.fenster.focus();
+  if (pcsOeffnet) return undefined;
+  pcsOeffnet = true;
+  try {
+    if (!netzOffen) {
+      await frage({ type: 'info', title: 'Verbundene PCs', message: 'Die anderen PCs können sich noch nicht verbinden', detail: 'Die Freigabe in der Windows-Firewall fehlt. Rapport CRM beenden und neu starten, dann «Freigeben» wählen.', buttons: ['Schliessen'] });
+      return undefined;
+    }
+    const grund = await adminFehlt();
+    if (grund) {
+      zurAnmeldung();
+      await frage({ type: 'info', title: 'Verbundene PCs', message: 'Nur für die Administration', detail: grund, buttons: ['Schliessen'] });
+      return undefined;
+    }
+    if (pcsFenster) return pcsFenster.fenster.focus();
+    if (schluss || amBeenden) return undefined;
+    const f = new BrowserWindow({
+      width: 700, height: 760, minWidth: 560, minHeight: 520, title: 'Verbundene PCs', icon: symbol, backgroundColor: '#ffffff',
+      webPreferences: { preload: join(hier, 'pcs-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    });
+    f.removeMenu();
+    pcsFenster = { fenster: f, url: '' };
+    f.on('closed', () => { pcsFenster = null; codeVerwerfen(); }); // Fenster zu: Ein offener Code gilt nicht mehr
+    f.webContents.on('will-navigate', (e) => e.preventDefault());
+    f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    return await f.loadFile(join(hier, 'pcs.html')).then(() => { if (pcsFenster) pcsFenster.url = f.webContents.getURL(); }, () => f.destroy());
+  } finally {
+    pcsOeffnet = false;
+  }
+}
+
+/** Aufrufe aus dem Fenster «Verbundene PCs». Jeder Aufruf prüft Absender und die Anmeldung als Administration. */
+let pcsLauf = false;
+function pcsRuf(name, tun) {
+  ipcMain.handle(`pcs:${name}`, async (e, ...werte) => {
+    const inhalt = pcsFenster?.fenster.webContents;
+    if (inhalt && !pcsFenster.url && /^file:.*\/pcs\.html$/.test(inhalt.getURL())) pcsFenster.url = inhalt.getURL();
+    if (!inhalt || !pcsFenster.url || e.sender !== inhalt || e.senderFrame !== inhalt.mainFrame || e.senderFrame.url !== pcsFenster.url) throw new Error('Nicht erlaubt');
+    const abgelehnt = (grund) => { zurAnmeldung(); return { ok: false, gesperrt: true, meldung: grund }; };
+    if (name !== 'stand' && pcsLauf) return { ok: false, meldung: 'Bitte einen Moment warten …' };
+    if (name !== 'stand') pcsLauf = true;
+    try {
+      const grund = await adminFehlt();
+      if (grund) return abgelehnt(grund);
+      if (name === 'stand') return pcsStand();
+      return { ...await tun(...werte), stand: pcsStand() };
+    } catch (x) {
+      if (x instanceof Gesperrt) return abgelehnt(x.message);
+      if (!(x instanceof Hinweis)) protokoll(x.stack ?? x.message);
+      return { ok: false, meldung: x instanceof Hinweis ? x.message : fehlerText(x), stand: pcsStand() };
+    } finally {
+      if (name !== 'stand') pcsLauf = false;
+    }
+  });
+}
+pcsRuf('stand', pcsStand);
+pcsRuf('code', async () => {
+  if (pcsAus(geheim.pcs).length >= MAX_PCS) throw new Hinweis(`Es sind schon ${MAX_PCS} PCs verbunden. Bitte zuerst einen entfernen.`);
+  const text = codeNeu();
+  const psk = await codeSchluessel(text); // der Programm-Server bekommt nur den abgeleiteten Schlüssel, nie den Code
+  const bis = Date.now() + CODE_MINUTEN * 60_000;
+  const ersetzt = !!pcCode;
+  if (!anTor({ art: 'code', psk: psk.toString('base64'), bis })) throw new Hinweis('Der Server arbeitet gerade. Bitte in einem Moment nochmals versuchen.');
+  pcCode = { text, bis, visum: adminVisum };
+  pcMeldung = null;
+  protokoll(`Verbundene PCs: Code für einen neuen PC erzeugt${adminVisum ? ` (${adminVisum})` : ''}`); // nie der Code selbst
+  return { ok: true, meldung: ersetzt ? 'Neuer Code. Der vorige Code gilt nicht mehr.' : '' };
+});
+pcsRuf('verwerfen', () => { codeVerwerfen(); return { ok: true, meldung: '' }; });
+pcsRuf('entfernen', async (id) => {
+  const pc = pcsAus(geheim.pcs).find((p) => p.id === id);
+  if (!pc) return { ok: true, meldung: '' };
+  const { response } = await dialog.showMessageBox(pcsFenster.fenster, {
+    type: 'warning', title: 'PC entfernen', message: `Den PC «${pc.name}» entfernen?`,
+    detail: 'Dieser PC kann danach nicht mehr mit dem Server arbeiten, bis er mit einem neuen Code wieder verbunden wird. Offene Verbindungen dieses PCs werden sofort getrennt.',
+    buttons: ['Entfernen', 'Abbrechen'], defaultId: 1, cancelId: 1,
+  });
+  if (response !== 0) return { ok: true, meldung: '' };
+  await nochAdmin();
+  geheim = { ...geheim, pcs: pcsAus(geheim.pcs).filter((p) => p.id !== id) };
+  geheimSchreiben(geheim);
+  anTor({ art: 'pc-weg', id }); // läuft der Programm-Server gerade nicht, liest er die Liste beim nächsten Start neu
+  protokoll(`Verbundene PCs: «${pc.name}» entfernt${adminVisum ? ` durch ${adminVisum}` : ''}`);
+  return { ok: true, meldung: `Der PC «${pc.name}» ist entfernt.` };
+});
+
 // ---------- Client: Verbindung zum Server-PC ----------
 
 /** Hat der Server eine neue Adresse bekommen (DHCP)? Im Netz nach seiner Kennung suchen.
  *  Die Kennung ist kein Echtheitsnachweis (den bringt erst die verschlüsselte Verbindung). Darum vorsichtig:
  *  nur suchen, wenn die bisherige Adresse wirklich nicht antwortet, nie von selbst umstellen (Rückfrage),
  *  und nichts übernehmen, wenn sich mehrere Geräte mit derselben Kennung melden. */
+// Die Verbindung zum Server ist verschlüsselt (TLS mit einem eigenen Schlüssel dieses PCs, siehe api/src/netz/kopplung.ts).
+// Der Schlüssel entsteht einmal bei der Kopplung mit dem Code vom Server-PC und liegt in der Datei «verbindung»
+// (geschützt wie die Schlüssel des Servers). Er wird nie von selbst gelöscht, nur von einer geglückten neuen Kopplung ersetzt.
+const verbindungDatei = join(daten, 'verbindung');
+let verbindung = null; // { pc, schluessel: Buffer, serverId, name }
+function verbindungLesen(datei = verbindungDatei) {
+  try {
+    const roh = readFileSync(datei);
+    const v = JSON.parse(roh[0] === 0x7b ? roh.toString('utf8') : safeStorage.decryptString(roh));
+    const schluessel = Buffer.from(String(v.schluessel), 'base64');
+    if (v.v !== 1 || typeof v.pc !== 'string' || !KENNUNG.test(v.pc) || schluessel.length !== 32) throw new Error('unbekannte Form');
+    return { pc: v.pc, schluessel, serverId: typeof v.serverId === 'string' ? v.serverId : null, name: String(v.name ?? '').slice(0, 60) };
+  } catch (e) {
+    // Nicht lesbar (z. B. Windows-Passwort zurückgesetzt) gilt wie «noch nicht verbunden»: Das Programm fragt nach einem Code
+    if (e.code !== 'ENOENT') protokoll(`Verbindung zum Server: Die Datei «verbindung» ist nicht lesbar (${e.message})`);
+    return null;
+  }
+}
+const zielVon = (adr) => { const u = new URL(adr); return { host: u.hostname, port: Number(u.port) || PORT }; };
+/** Kennt der Server unter dieser Adresse diesen PC? 'ok' | 'weg' | 'unbekannt' | 'fremd'. Es geht dabei nie etwas anderes als der Aufbau hinaus. */
+const pruefen = async (adr, v = verbindung) => (v ? (await handschlag({ ...zielVon(adr), pc: v.pc, schluessel: v.schluessel })).stand : 'unbekannt');
+/** Was läuft unter dieser Adresse? Klartext-Probe ohne Daten: 'neu' (Server mit Kopplung) | 'alt' (Server bis 0.5) | 'weg' */
+const probe = (adr) => fetch(`${adr}/api/health`, { signal: AbortSignal.timeout(3000), redirect: 'error' })
+  .then(async (r) => (r.ok ? ((await r.json().catch(() => null))?.kopplung === 1 ? 'neu' : 'alt') : 'weg'), () => 'weg');
+
 let sucheLaeuft = false;
 let abgelehnt = false; // «Nicht verbinden» gewählt: in dieser Sitzung nicht mehr von selbst fragen
-let mehrdeutig = false; // zwei Adressen melden sich mit der Kennung des Servers
+let mehrdeutig = false; // zwei Adressen weisen sich als der Server aus
+let unbekanntBei = null; // Adresse, unter der sich der Server meldet, diesen PC aber nicht (mehr) kennt
+/** Der Server antwortet unter der bisherigen Adresse nicht: im Büronetz nach seiner Kennung suchen. Geglaubt wird nur
+ *  einer Adresse, die sich mit dem Schlüssel dieses PCs ausweisen kann. Gewechselt wird trotzdem erst nach Rückfrage. */
 async function serverWiederfinden() {
-  if (sucheLaeuft || abgelehnt || schluss || !einstellung.serverId) return false;
+  if (sucheLaeuft || abgelehnt || schluss || !einstellung.serverId || !verbindung) return false;
   sucheLaeuft = true;
   try {
-    if (await erreichbar(einstellung.adresse)) return false;
-    const neu = (await suchen()).find((s) => s.id === einstellung.serverId);
-    mehrdeutig = !!neu?.mehrdeutig;
-    if (mehrdeutig) protokoll(`Netzsuche: Zwei Adressen melden sich mit der Kennung des Servers (eine davon ${neu.adresse}). Nichts übernommen.`);
-    if (!neu || mehrdeutig || neu.adresse === einstellung.adresse || !await erreichbar(neu.adresse)) return false;
+    if (await pruefen(einstellung.adresse) === 'ok') return false;
+    const treffer = (await suchen()).find((x) => x.id === einstellung.serverId);
+    const kandidaten = (treffer?.adressen ?? []).filter((a) => a !== einstellung.adresse).slice(0, 8);
+    const staende = await Promise.all(kandidaten.map(async (a) => ({ a, stand: await pruefen(a) })));
+    const echt = staende.filter((x) => x.stand === 'ok');
+    mehrdeutig = echt.length > 1;
+    unbekanntBei = echt.length ? null : staende.find((x) => x.stand === 'unbekannt')?.a ?? null;
+    if (mehrdeutig) protokoll('Netzsuche: Zwei Adressen weisen sich als der Server aus. Nichts übernommen.');
+    if (echt.length !== 1) return false;
+    const neu = echt[0].a;
     const { response } = await frage({
       type: 'question', title: 'Server unter neuer Adresse', message: `Der Server «${einstellung.name}» antwortet nicht mehr unter der bisherigen Adresse.`,
-      detail: `Im Büronetz meldet sich ein Server mit derselben Kennung unter ${new URL(neu.adresse).host} (bisher ${new URL(einstellung.adresse).host}).\n\nDas kommt vor, wenn der Server-PC vom Router eine neue Adresse bekommen hat. Bitte am Server-PC nachsehen, ob die Adresse stimmt: «Hilfe › Adresse für andere PCs». Ist der Server-PC nur ausgeschaltet, «Nicht verbinden» wählen.\n\nNach «Nicht verbinden» fragt das Programm erst nach einem Neustart wieder.`,
+      detail: `Im Büronetz meldet sich ein Server mit derselben Kennung unter ${new URL(neu).host} (bisher ${new URL(einstellung.adresse).host}). Das Gerät hat sich mit dem Schlüssel dieses PCs als Ihr Server ausgewiesen.\n\nDas kommt vor, wenn der Server-PC vom Router eine neue Adresse bekommen hat oder ersetzt wurde.`,
       buttons: ['Mit neuer Adresse verbinden', 'Nicht verbinden'], defaultId: 1, cancelId: 1,
     });
     if (response !== 0) { abgelehnt = true; return false; }
-    einstellung.adresse = neu.adresse;
-    ziel = new URL(neu.adresse);
+    einstellung.adresse = neu;
+    ziel = new URL(neu);
     speichern();
     return true;
   } finally {
@@ -1256,42 +1447,71 @@ async function serverWiederfinden() {
   }
 }
 
-/** Leitet alle Verbindungen des Fensters unverändert an den Server-PC weiter. Das Fenster bleibt so auf einer Adresse
- *  dieses PCs: nötig für die Zwischenablage, und Anmeldung und Einstellungen im Fenster bleiben, wenn der Server eine
- *  neue Adresse bekommt. Nur wenn der Server gar nicht erreichbar ist, antwortet die Weiterleitung selbst (502).
+/** «Neu verbinden»: Beim nächsten Start fragt das Programm nach einem Code für diese Adresse. Der bisherige Schlüssel
+ *  bleibt, bis die neue Kopplung geklappt hat. */
+function neuVerbinden(adr) {
+  einstellung.koppeln = { adresse: adr };
+  speichern();
+  neuStart = true;
+  app.quit();
+}
+const UNBEKANNT_TEXT = 'Mögliche Gründe: Die Administration hat diesen PC entfernt. Oder der Server-PC wurde neu eingerichtet oder ersetzt.\n\nEs wurden keine Daten und keine Passwörter gesendet. Bitte am Server-PC nachsehen: «Datei › Verbundene PCs». Fehlt dieser PC dort, «Neu verbinden» wählen und den Code vom Server-PC eintippen.';
+let unbekanntGezeigt = false; // im laufenden Fenster nur einmal fragen
+
+/** Leitet alle Verbindungen des Fensters an den Server-PC weiter, verschlüsselt und mit dem Schlüssel dieses PCs.
+ *  Das Fenster bleibt so auf einer Adresse dieses PCs: nötig für die Zwischenablage, und Anmeldung und Einstellungen
+ *  im Fenster bleiben, wenn der Server eine neue Adresse bekommt. Vor dem fertigen Aufbau geht kein Byte des Fensters
+ *  hinaus: Ein falscher Server bekommt nichts. Ist der Server nicht erreichbar, antwortet die Weiterleitung selbst (502).
  *  Bekannte Grenze: Lehnt der Server eine zu grosse Anfrage ab, bevor sie ganz gesendet ist, sieht das Fenster
  *  manchmal nur einen Verbindungsfehler. Die Web-App prüft Grössen darum schon vor dem Senden. */
 function weiterleiten() {
+  const TEXTE = {
+    weg: ['Der Server ist nicht erreichbar', 'Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?'],
+    unbekannt: ['Der Server erkennt diesen PC nicht', 'Bitte Rapport CRM beenden und neu starten. Das Programm sagt dann, was zu tun ist.'],
+    fremd: ['Unter der Adresse des Servers antwortet ein anderes Gerät', 'Es wurden keine Daten gesendet. Bitte am Server-PC nachsehen, ob Rapport CRM dort läuft.'],
+  };
   return createServer((vomFenster) => {
     let verbunden = false;
-    const zumServer = createConnection({ host: ziel.hostname, port: Number(ziel.port) || 80 });
+    let gemeldet = false;
+    const zumServer = tunnel({ host: ziel.hostname, port: Number(ziel.port) || PORT, pc: verbindung.pc, schluessel: verbindung.schluessel });
     const trennen = () => { vomFenster.destroy(); zumServer.destroy(); };
-    const nichtDa = () => {
+    const nichtDa = (stand = 'weg') => {
+      if (gemeldet) return;
+      gemeldet = true;
       zumServer.destroy();
-      serverWiederfinden().catch(() => {});
+      if (stand === 'unbekannt' && !unbekanntGezeigt && !schluss && !amBeenden) {
+        unbekanntGezeigt = true;
+        frage({
+          type: 'warning', title: 'Rapport CRM', message: `Der Server «${einstellung.name}» erkennt diesen PC nicht.`, detail: UNBEKANNT_TEXT,
+          buttons: ['Neu verbinden (Programm startet neu)', 'Später'], defaultId: 1, cancelId: 1,
+        }).then(({ response }) => { if (response === 0) neuVerbinden(einstellung.adresse); }, () => {});
+      } else if (stand === 'weg') serverWiederfinden().catch(() => {});
       // Die Anfrage des Fensters abwarten und sagen, was los ist (Seite oder Fehlermeldung für die Web-App)
+      const [titel, text] = TEXTE[stand] ?? TEXTE.weg;
       const fertig = setTimeout(trennen, 5000);
       vomFenster.once('data', (kopf) => {
         clearTimeout(fertig);
         const seite = /\r\naccept:[^\r\n]*text\/html/i.test(kopf.toString('latin1'));
         const inhalt = seite
-          ? '<!doctype html><meta charset="utf-8"><title>Rapport CRM</title><body style="font-family:Segoe UI,system-ui,sans-serif;padding:40px;color:#1f2937"><h2 style="color:#176b6b">Der Server ist nicht erreichbar</h2><p>Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?</p><p><a href="/">Erneut versuchen</a></p></body>'
-          : JSON.stringify({ status: 502, title: 'Der Server ist nicht erreichbar' });
+          ? `<!doctype html><meta charset="utf-8"><title>Rapport CRM</title><body style="font-family:Segoe UI,system-ui,sans-serif;padding:40px;color:#1f2937"><h2 style="color:#176b6b">${titel}</h2><p>${text}</p><p><a href="/">Erneut versuchen</a></p></body>`
+          : JSON.stringify({ status: 502, title: titel });
         vomFenster.end(`HTTP/1.1 502 Bad Gateway\r\ncontent-type: ${seite ? 'text/html; charset=utf-8' : 'application/problem+json'}\r\ncontent-length: ${Buffer.byteLength(inhalt)}\r\ncache-control: no-store\r\nconnection: close\r\n\r\n${inhalt}`);
       });
     };
-    const zuLang = setTimeout(() => { if (!verbunden) nichtDa(); }, 5000);
-    zumServer.once('connect', () => {
+    const zuLang = setTimeout(() => { if (!verbunden) nichtDa('weg'); }, 5000);
+    // Erst nach dem fertigen Aufbau (beide Seiten haben den Schlüssel bewiesen) fliessen die Daten des Fensters
+    zumServer.once('secureConnect', () => {
       verbunden = true;
       clearTimeout(zuLang);
       zumServer.setKeepAlive(true, 10000); // merkt, wenn der Server-PC ohne Abschied verschwindet (Standby, Kabel weg)
       vomFenster.pipe(zumServer);
       zumServer.pipe(vomFenster);
     });
-    zumServer.on('error', () => { clearTimeout(zuLang); if (verbunden) trennen(); else nichtDa(); });
+    // Nach einem Fehler an diesem Socket nichts mehr abfragen (siehe kopplung.ts): nur der Code des Fehlers zählt
+    zumServer.on('error', (e) => { clearTimeout(zuLang); if (verbunden) trennen(); else nichtDa(standVon(e)); });
     vomFenster.on('error', trennen);
     // Geht eine Seite zu, die andere auch: so bleibt keine Anfrage im Fenster hängen
-    zumServer.on('close', () => { if (verbunden) vomFenster.destroy(); });
+    zumServer.on('close', () => { clearTimeout(zuLang); if (verbunden) vomFenster.destroy(); else nichtDa('weg'); });
     vomFenster.on('close', () => { clearTimeout(zuLang); zumServer.destroy(); });
   });
 }
@@ -1300,19 +1520,41 @@ async function alsClient() {
   await fensterOeffnen();
   status(`Verbindung zum Server «${einstellung.name}» …`);
   for (;;) {
-    if (await erreichbar(einstellung.adresse)) break;
+    let stand = await pruefen(einstellung.adresse);
+    if (stand === 'ok') break;
     weiter();
     if (await serverWiederfinden()) continue;
     weiter();
-    const { response } = await frage({
-      type: 'warning', title: 'Rapport CRM', message: `Der Server «${einstellung.name}» ist nicht erreichbar.`,
-      detail: mehrdeutig
-        ? 'Im Büronetz melden sich zwei Adressen mit der Kennung des Servers. Bitte «Verbindung ändern» wählen und die Adresse vom Server-PC eintippen (dort: «Hilfe › Adresse für andere PCs»).'
-        : 'Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?',
-      buttons: ['Erneut versuchen', 'Verbindung ändern', 'Beenden'], defaultId: 0, cancelId: 2,
-    });
-    if (response === 1) return neuEinrichten();
-    if (response === 2) return app.quit();
+    stand = await pruefen(einstellung.adresse);
+    if (stand === 'ok') break;
+    // Der Server meldet sich unter einer anderen Adresse, kennt diesen PC dort aber nicht: wie «erkennt diesen PC nicht»
+    const woUnbekannt = stand === 'unbekannt' ? einstellung.adresse : stand === 'weg' ? unbekanntBei : null;
+    if (woUnbekannt) {
+      const { response } = await frage({
+        type: 'warning', title: 'Rapport CRM', message: `Der Server «${einstellung.name}» erkennt diesen PC nicht.`, detail: UNBEKANNT_TEXT,
+        buttons: ['Erneut versuchen', 'Neu verbinden …', 'Beenden'], defaultId: 0, cancelId: 2,
+      });
+      if (response === 1) return neuVerbinden(woUnbekannt);
+      if (response === 2) return app.quit();
+    } else if (stand === 'fremd') {
+      const { response } = await frage({
+        type: 'warning', title: 'Rapport CRM', message: `Unter der Adresse des Servers «${einstellung.name}» antwortet ein anderes Gerät.`,
+        detail: `Das Gerät unter ${new URL(einstellung.adresse).hostname} konnte sich nicht als Ihr Server ausweisen. Es wurden keine Daten und keine Passwörter gesendet.\n\nBitte am Server-PC nachsehen: Läuft Rapport CRM dort? Stimmt die Adresse («Hilfe › Adresse für andere PCs»)? Der Schlüssel dieses PCs bleibt erhalten.`,
+        buttons: ['Erneut versuchen', 'Verbindung ändern', 'Beenden'], defaultId: 0, cancelId: 2,
+      });
+      if (response === 1) return neuEinrichten();
+      if (response === 2) return app.quit();
+    } else {
+      const { response } = await frage({
+        type: 'warning', title: 'Rapport CRM', message: `Der Server «${einstellung.name}» ist nicht erreichbar.`,
+        detail: mehrdeutig
+          ? 'Im Büronetz weisen sich zwei Adressen als der Server aus. Bitte «Verbindung ändern» wählen und die Adresse vom Server-PC eintippen (dort: «Hilfe › Adresse für andere PCs»).'
+          : 'Läuft Rapport CRM auf dem Server-PC? Ist dieser PC im Büronetz?',
+        buttons: ['Erneut versuchen', 'Verbindung ändern', 'Beenden'], defaultId: 0, cancelId: 2,
+      });
+      if (response === 1) return neuEinrichten();
+      if (response === 2) return app.quit();
+    }
     abgelehnt = false; // «Erneut versuchen»: sofort wieder suchen und eine vorher abgelehnte neue Adresse wieder anbieten
     sucheLaeuft = false;
   }
@@ -1338,7 +1580,7 @@ function adresseAus(eingabe) {
   }
 }
 
-function einrichten(meldung = '') {
+function einrichten(meldung = '', vorgabe = null) {
   return new Promise((ok) => {
     const f = new BrowserWindow({
       width: 580, height: 660, resizable: false, title: 'Rapport CRM einrichten', icon: symbol, backgroundColor: '#ffffff',
@@ -1350,7 +1592,7 @@ function einrichten(meldung = '') {
     f.on('closed', () => { einrichtung = null; ok(wahl); });
     f.webContents.on('will-navigate', (e) => e.preventDefault());
     f.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    f.loadFile(join(hier, 'einrichtung.html'), { query: meldung ? { meldung } : {} })
+    f.loadFile(join(hier, 'einrichtung.html'), { query: { ...(meldung ? { meldung } : {}), ...(vorgabe?.adresse ? { adresse: vorgabe.adresse, name: vorgabe.name ?? '' } : {}) } })
       .then(() => { if (einrichtung) einrichtung.url = f.webContents.getURL(); }, () => f.destroy());
   });
 }
@@ -1371,13 +1613,65 @@ ipcMain.handle('einrichtung:server', async (e, trotzdem) => {
 ipcMain.handle('einrichtung:suchen', (e) => { vonEinrichtung(e); return suchen(); });
 ipcMain.handle('einrichtung:verbinden', async (e, eingabe) => {
   vonEinrichtung(e);
-  const ziel = adresseAus(eingabe);
-  if (!ziel) return 'Diese Adresse ist nicht gültig.';
-  if (!await erreichbar(ziel)) return 'Unter dieser Adresse antwortet kein Rapport CRM. Läuft das Programm auf dem Server-PC?';
-  const host = new URL(ziel).hostname;
+  const adr = adresseAus(eingabe);
+  if (!adr) return 'Diese Adresse ist nicht gültig.';
+  const host = new URL(adr).hostname;
+  // Ist dieser PC schon verbunden und der Server weist sich unter der Adresse aus: fertig, ohne Code (neue Adresse von Hand)
+  const v = verbindungLesen();
+  if (v && await pruefen(adr, v) === 'ok') {
+    einrichtung?.fertig({ art: 'client', adresse: adr, serverId: v.serverId, name: v.name || host });
+    return '';
+  }
+  const was = await probe(adr);
+  if (was === 'weg') return 'Unter dieser Adresse antwortet kein Rapport CRM. Läuft das Programm auf dem Server-PC?';
+  if (was === 'alt') return 'Der Server-PC hat noch eine ältere Version von Rapport CRM. Bitte zuerst dort die neue Version installieren.';
   const [server] = /^[\d.]+$/.test(host) ? await suchen(700, host) : [];
-  einrichtung?.fertig({ art: 'client', adresse: ziel, serverId: server?.id ?? null, name: server?.name ?? host });
-  return '';
+  return { schritt: 'code', adresse: adr, name: server?.name ?? host };
+});
+/** Einmalige Kopplung mit dem Code vom Server-PC. Erst nach dem Kontroll-Aufbau gilt dieser PC am Server, und erst dann
+ *  ersetzt der neue Schlüssel einen früheren. Antwort: '' (fertig, das Fenster schliesst sich) oder der Text, was nicht stimmt. */
+let koppelt = false;
+ipcMain.handle('einrichtung:koppeln', async (e, eingabe, code) => {
+  vonEinrichtung(e);
+  if (koppelt) return 'Bitte einen Moment warten …';
+  koppelt = true;
+  const neu = `${verbindungDatei}.neu`;
+  try {
+    const adr = adresseAus(eingabe);
+    if (!adr) return 'Diese Adresse ist nicht gültig.';
+    const sauber = codeNormal(code);
+    if (!sauber) return 'Der Code hat 10 Zeichen, zum Beispiel K7QM3-XTD9P.';
+    let wer = hostname();
+    try { wer = `${hostname()} (${userInfo().username})`; } catch { /* ohne Benutzername */ }
+    const a = await koppeln({ ...zielVon(adr), code: sauber, name: wer.slice(0, 60) });
+    if ('fehler' in a) {
+      protokoll(`Kopplung mit dem Server: ${a.fehler}${a.code ? ` (${a.code})` : ''}`); // nie der Code selbst
+      return {
+        'kein-code': 'Am Server ist kein Code offen (abgelaufen, schon benutzt oder verworfen). Bitte am Server-PC einen neuen Code erzeugen.',
+        code: 'Der Code stimmt nicht. Bitte genau so eintippen, wie ihn der Server-PC zeigt. Stimmt er sicher, ist der gewählte Server vielleicht nicht der richtige.',
+        weg: 'Der Server antwortet nicht. Läuft Rapport CRM auf dem Server-PC?',
+        voll: `Am Server sind schon ${MAX_PCS} PCs verbunden. Bitte dort zuerst einen entfernen.`,
+        version: 'Der Server-PC hat eine andere Version von Rapport CRM. Bitte auf beiden PCs die neuste Version installieren.',
+      }[a.fehler] ?? 'Die Verbindung wurde unterbrochen. Bitte nochmals versuchen (der Code gilt weiter).';
+    }
+    geheimSchreiben({ v: 1, pc: a.pc, schluessel: a.schluessel.toString('base64'), serverId: a.server.id, name: a.server.name }, neu);
+    // Kontroll-Aufbau mit dem neuen Schlüssel: Erst jetzt gilt dieser PC am Server, und der Code ist verbraucht
+    const { stand } = await handschlag({ ...zielVon(adr), pc: a.pc, schluessel: a.schluessel });
+    if (stand !== 'ok') {
+      rmSync(neu, { force: true });
+      return 'Die Verbindung wurde unterbrochen. Bitte nochmals versuchen (der Code gilt weiter).';
+    }
+    geduldig(() => renameSync(neu, verbindungDatei));
+    protokoll(`Dieser PC ist mit dem Server «${a.server.name}» verbunden (verschlüsselt)`);
+    einrichtung?.fertig({ art: 'client', adresse: adr, serverId: a.server.id, name: a.server.name || new URL(adr).hostname });
+    return '';
+  } catch (x) {
+    protokoll(`Kopplung mit dem Server: ${x.message}`);
+    try { rmSync(neu, { force: true }); } catch { /* nichts zu löschen */ }
+    return 'Das hat nicht geklappt. Bitte nochmals versuchen.';
+  } finally {
+    koppelt = false;
+  }
 });
 
 /** «Verbindung ändern»: beenden und beim Neustart neu wählen. Die Auswahl wird erst gelöscht, wenn das Beenden
@@ -1506,7 +1800,7 @@ function adresseZeigen() {
   const a = netzAdressen();
   return frage({
     type: 'info', title: 'Adresse für andere PCs', message: `Dieser PC ist der Server «${hostname()}»`,
-    detail: `Auf den anderen PCs: Rapport CRM starten und «Mit Server verbinden» wählen. Dieser PC erscheint dort in der Liste.\n\nFalls nicht, dort diese Adresse eingeben:\n${a.length ? a.join('\n') : '(dieser PC ist in keinem Netz)'}\n\nDieser PC muss eingeschaltet sein und Rapport CRM muss laufen, damit die anderen arbeiten können.`,
+    detail: `Auf den anderen PCs: Rapport CRM starten und «Mit Server verbinden» wählen. Dieser PC erscheint dort in der Liste.\n\nFalls nicht, dort diese Adresse eingeben:\n${a.length ? a.join('\n') : '(dieser PC ist in keinem Netz)'}\n\nDanach fragt der andere PC einmal nach einem Code. Den Code gibt es hier unter «Datei › Verbundene PCs › Neuen PC verbinden» (nur Administration).\n\nDieser PC muss eingeschaltet sein und Rapport CRM muss laufen, damit die anderen arbeiten können.`,
     buttons: ['Schliessen'],
   });
 }
@@ -1526,7 +1820,11 @@ async function beenden() {
 function menue() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Datei', submenu: [
-      ...(istServer() ? [{ label: 'Daten und Sicherung …', id: 'daten', enabled: bereit, click: () => { datenZeigen().catch((e) => protokoll(e.stack ?? e.message)); } }, { type: 'separator' }] : []),
+      ...(istServer() ? [
+        { label: 'Daten und Sicherung …', id: 'daten', enabled: bereit, click: () => { datenZeigen().catch((e) => protokoll(e.stack ?? e.message)); } },
+        { label: 'Verbundene PCs …', id: 'pcs', enabled: bereit, click: () => { pcsZeigen().catch((e) => protokoll(e.stack ?? e.message)); } },
+        { type: 'separator' },
+      ] : []),
       { label: 'Verbindung ändern …', enabled: !!einstellung.art, click: async () => {
         const { response } = await frage({
           type: 'question', title: 'Verbindung ändern', message: 'Neu wählen, ob dieser PC der Server ist oder sich mit einem Server verbindet?',
@@ -1652,6 +1950,34 @@ async function start() {
     Object.assign(einstellung, wahl);
     speichern();
     menue();
+  }
+  // Client: Ohne Schlüssel (Update von 0.5 oder älter) oder nach «Neu verbinden» fragt das Programm einmal nach dem Code
+  // vom Server-PC. Adresse und Einstellungen bleiben. Ein vorhandener Schlüssel bleibt, bis die neue Kopplung geklappt hat.
+  if (einstellung.art === 'client') {
+    verbindung = verbindungLesen();
+    if (!verbindung || einstellung.koppeln) {
+      const vor = { adresse: einstellung.koppeln?.adresse ?? einstellung.adresse, name: einstellung.name };
+      const wahl = await einrichten(verbindung ? '' : `Neu in dieser Version: Die Verbindung zum Server «${einstellung.name}» ist verschlüsselt. Dieser PC wird dafür einmal mit einem Code verbunden. Ihre Einstellungen bleiben.`, vor);
+      delete einstellung.koppeln;
+      if (wahl) Object.assign(einstellung, wahl);
+      speichern();
+      menue();
+      verbindung = verbindungLesen();
+      if (einstellung.art === 'client' && !verbindung) { app.quit(); return; }
+    }
+  }
+  // Update von 0.5 oder älter am Server-PC: einmal sagen, dass die anderen PCs jetzt einen Code brauchen. Vorher ist nichts verändert.
+  if (istServer() && !einstellung.kopplungGezeigt) {
+    if (einstellung.adresseGezeigt) {
+      const { response } = await frage({
+        type: 'info', title: `Rapport CRM ${app.getVersion()}`, message: 'Neu: Die Verbindung zu den anderen PCs wird verschlüsselt',
+        detail: 'Ab jetzt arbeiten nur noch PCs mit dem Server, die einmal mit einem Code verbunden wurden.\n\nSo geht es:\n1. Auf jedem anderen PC die neue Version installieren.\n2. Hier am Server-PC als Administration anmelden und «Datei › Verbundene PCs › Neuen PC verbinden» wählen. Das Programm zeigt einen Code.\n3. Den Code am anderen PC eintippen. Pro PC ein neuer Code.\n\nBis ein PC verbunden ist, kann er nicht arbeiten. Darum erst umstellen, wenn jemand von der Administration hier am Server-PC ist.\n\nDieser Server-PC braucht keinen Code. Daten, Benutzer und Einstellungen bleiben.',
+        buttons: ['Jetzt umstellen', 'Beenden (noch nichts ändern)'], defaultId: 0, cancelId: 1,
+      });
+      if (response !== 0) { app.quit(); return; }
+    }
+    einstellung.kopplungGezeigt = true;
+    speichern();
   }
   startLauf = istServer() ? alsServer() : alsClient();
   await startLauf;

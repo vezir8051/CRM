@@ -84,7 +84,6 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
     // Immer genau eine Prüfung. Bei einer Sperre wird das echte Passwort gar nicht geprüft.
     const ok = await verifyPassword(passwort, konto && versuch !== null ? konto.passwordHash : DUMMY_HASH);
     if (!konto || versuch === null || !ok) throw fehler;
-    await versuchGut(versuch);
     const [m] = await authDb.select().from(membership).where(eq(membership.userId, konto.id)).limit(1);
     if (!m) throw new Problem(403, 'Kein Zugang', 'Der Benutzer ist keinem Mandanten zugeordnet.');
     // Die Sitzung nur anlegen, wenn Passwort und «aktiv» noch dieselben sind wie eben geprüft (unter der Sperre des
@@ -92,7 +91,9 @@ export async function buildApp(opts: { secureCookie?: boolean } = {}) {
     const token = await authDb.transaction(async (tx) => {
       await kontoSperre(tx, konto.id);
       const [jetzt] = await tx.select({ h: appUser.passwordHash, aktiv: appUser.aktiv }).from(appUser).where(eq(appUser.id, konto.id));
-      return jetzt?.aktiv && jetzt.h === konto.passwordHash ? createSession(konto.id, m.tenantId, tx) : null;
+      if (!jetzt?.aktiv || jetzt.h !== konto.passwordHash) return null; // die Buchung bleibt ein Fehlversuch
+      await versuchGut(tx, versuch);
+      return createSession(konto.id, m.tenantId, tx);
     });
     if (!token) throw fehler;
     setCookie(reply, token);

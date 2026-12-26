@@ -5,7 +5,7 @@ import { BenutzerAendernInput, BenutzerNeuInput, PasswortAendernInput, PasswortS
 import { authDb, withCtx, type Tx } from '../db/client';
 import { appUser, branch, membership } from '../db/schema';
 import { hashPassword, verifyPassword } from '../auth/password';
-import { COOKIE, destroySessionsOf, type Auth } from '../auth/session';
+import { COOKIE, destroySessionsOf, sessionDa, type Auth } from '../auth/session';
 import { kontoSperre, SPERRE_MIN, versuchBuchen, versuchWeg } from '../auth/sperre';
 import { ctxOf, IdParam, need, Problem, veraltet } from '../http';
 import { protokoll } from './stammdaten';
@@ -148,6 +148,10 @@ export async function benutzerRoutes(app: FastifyInstance) {
     const passwordHash = await hashPassword(neu);
     await withCtx(ctxOf(a), async (tx) => {
       await kontoSperre(tx, a.userId);
+      // Unter der Sperre nachprüfen: Hat inzwischen jemand das Passwort neu gesetzt, das Konto gesperrt oder diese
+      // Sitzung beendet, darf dieser Aufruf nichts mehr überschreiben.
+      const [jetzt] = await tx.select({ h: appUser.passwordHash, aktiv: appUser.aktiv }).from(appUser).where(eq(appUser.id, a.userId));
+      if (!jetzt?.aktiv || jetzt.h !== u.h || !(await sessionDa(tx, req.cookies[COOKIE]))) throw new Problem(409, 'Das Konto wurde inzwischen geändert', 'Bitte neu anmelden und nochmals versuchen.');
       await tx.update(appUser).set({ passwordHash, mutiertAm: new Date(), mutiertVisum: a.visum }).where(eq(appUser.id, a.userId));
       await protokoll(tx, a, 'aendern', 'app_user', a.userId, ['passwort']);
       await destroySessionsOf(tx, a.userId, req.cookies[COOKIE]);

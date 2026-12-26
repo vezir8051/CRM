@@ -162,6 +162,19 @@ async function einrichtung(e) {
   if (!w) throw new Error('Das Einrichtungsfenster ist nicht erschienen.');
   return w;
 }
+/** Einen schon eingerichteten Server neu starten, aber über das Einrichtungsfenster: Dort wartet das Programm, bis der
+ *  Test «Dieser PC ist der Server» anklickt (wahl). So stehen die Antworten des Tests auf Rückfragen sicher bereit,
+ *  bevor das Programm beim Start etwas fragt (Firewall ohne Freigabe, Testdaten der Demo). Ohne diesen Umweg zeigt das
+ *  Programm die Frage manchmal, bevor der Test antworten kann, und wartet dann für immer. */
+async function startenMitWahl(ordner, firewall = 0) {
+  const datei = path.join(ordner, 'einstellung.json');
+  const e0 = JSON.parse(fs.readFileSync(datei, 'utf8'));
+  delete e0.art;
+  fs.writeFileSync(datei, JSON.stringify(e0));
+  const e = await starten(ordner, firewall);
+  const fenster = await einrichtung(e);
+  return { e, wahl: () => fenster.click('#server') };
+}
 /** Aufruf der API aus dem Fenster heraus, wie es die Web-App macht */
 const api = (w, methode, pfad, daten) => w.evaluate(async ([m, p, d]) => {
   const r = await fetch(p, { method: m, headers: { 'x-requested-with': 'crm', ...(d ? { 'content-type': 'application/json' } : {}) }, body: d ? JSON.stringify(d) : undefined });
@@ -534,9 +547,11 @@ async function aufraeumen() {
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
   pruef('Daten und Sicherung: ohne Anmeldung zeigt das Hauptfenster von selbst die Anmeldeseite', await sw.locator('input[type=password]').isVisible().catch(() => false));
   await anmelden(sw);
+  const rueckfragen = async () => (await dialoge(server)).filter((d) => d.title === 'Speicherort ändern');
+  const vorRu = (await rueckfragen()).length;
   m = await imFenster(server, dw, () => dw.click('#speicherort'), { auswahl: umzugOrdner, ms: 60000 }); // Rückfrage: Vorgabe «Abbrechen»
-  const ru = (await dialoge(server)).find((d) => d.title === 'Speicherort ändern');
-  pruef('Speicherort: Rückfrage mit Vorgabe «Abbrechen», danach ist nichts verändert', m.fertig && !!ru && ru.buttons[ru.defaultId] === 'Abbrechen' && ru.buttons[ru.cancelId] === 'Abbrechen' && fs.existsSync(path.join(dbPfad, 'PG_VERSION')) && fs.readdirSync(umzugOrdner).length === 0, fs.readdirSync(umzugOrdner).join(', '));
+  const ru = (await rueckfragen()).length === vorRu + 1 ? (await rueckfragen()).pop() : null; // genau die Rückfrage aus diesem Schritt
+  pruef('Speicherort: Rückfrage mit Vorgabe «Abbrechen», danach ist nichts verändert', m.fertig && !/Administration/.test(m.text) && !!ru && ru.buttons[ru.defaultId] === 'Abbrechen' && ru.buttons[ru.cancelId] === 'Abbrechen' && fs.existsSync(path.join(dbPfad, 'PG_VERSION')) && fs.readdirSync(umzugOrdner).length === 0, fs.readdirSync(umzugOrdner).join(', '));
 
   // Die Datenbank startet am neuen Ort nicht (hier erzwungen: der erste Start dort schlägt fehl): Alles bleibt am bisherigen Ort
   await server.evaluate((_, ort) => {
@@ -767,9 +782,11 @@ async function aufraeumen() {
   pruef('Erste Einrichtung: Fenster schliessen beendet das Programm', !!kw && await kontoZu);
   dbPfad = path.join(neuerPc, 'datenbank');
   await dbGestoppt();
-  server = await starten(neuerPc, 1);
+  let anlauf = await startenMitWahl(neuerPc, 1);
+  server = anlauf.e;
+  await anlauf.wahl();
   kw = await kontoWarten(server);
-  pruef('Erste Einrichtung: nach dem Abbruch fragt der nächste Start wieder (ohne neue Auswahl Server/Client)', !!kw && !server.windows().some((x) => /einrichtung\.html/.test(x.url())));
+  pruef('Erste Einrichtung: nach dem Abbruch fragt der nächste Start wieder nach Firma und Konto', !!kw);
   // «Zurück zur Auswahl» gibt es als Ausweg (nicht angeklickt: Das Programm würde sich selbst neu starten)
   pruef('Erste Einrichtung: Ausweg «Zurück zur Auswahl» ist da', await kw?.locator('#zurueck').isVisible().catch(() => false) === true);
   sw = await hauptFenster(server, 240000, ERSATZ);
@@ -801,10 +818,17 @@ async function aufraeumen() {
   await bis(async () => (await holen(sw, '/api/health')).status === 200, 60000);
   await sw.reload().catch(() => {});
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
-  // Sobald sich wieder jemand anmeldet, gilt die normale Regel: Ein Konto ohne Rolle «Administration» darf auch «Sicherung wählen» nicht mehr
+  // Sobald sich wieder jemand anmeldet, endet die Ausnahme. Auch wenn die Person sich gleich wieder abmeldet,
+  // ohne dass dazwischen ein Aufruf aus dem Fenster kam: Danach geht «Sicherung wählen» nicht mehr ohne Anmeldung.
   await anmelden(sw, ZWEI);
-  const nachAnmeldung = await dw3.evaluate(() => window.rapport.sicherungWaehlen());
-  pruef('Daten und Sicherung nach dem Einspielen: Mit der nächsten Anmeldung endet die Ausnahme', nachAnmeldung.ok === false && nachAnmeldung.gesperrt === true && /Rolle «Administration» nicht/.test(nachAnmeldung.meldung), `${nachAnmeldung.meldung}`.slice(0, 70));
+  await api(sw, 'POST', '/api/logout');
+  const nachAbmeldung = await dw3.evaluate(() => window.rapport.sicherungWaehlen());
+  pruef('Daten und Sicherung nach dem Einspielen: Mit der nächsten Anmeldung endet die Ausnahme (auch nach dem Abmelden)',
+    nachAbmeldung.ok === false && nachAbmeldung.gesperrt === true && /anmelden/.test(nachAbmeldung.meldung), `${nachAbmeldung.meldung}`.slice(0, 70));
+  await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
+  await anmelden(sw, ZWEI);
+  const ohneRolle = await dw3.evaluate(() => window.rapport.sicherungWaehlen());
+  pruef('Daten und Sicherung: angemeldet ohne Rolle «Administration» geht auch «Sicherung wählen» nicht', ohneRolle.ok === false && ohneRolle.gesperrt === true && /Rolle «Administration» nicht/.test(ohneRolle.meldung), `${ohneRolle.meldung}`.slice(0, 70));
   await api(sw, 'POST', '/api/logout');
   await sw.reload();
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});
@@ -815,7 +839,9 @@ async function aufraeumen() {
     !fs.readFileSync(path.join(neuerPc, 'schluessel')).equals(schlNeuerPc) && JSON.parse(fs.readFileSync(path.join(neuerPc, 'einstellung.json'), 'utf8')).id === idNeuerPc);
   await beenden(server);
   await dbGestoppt();
-  server = await starten(neuerPc, 1);
+  anlauf = await startenMitWahl(neuerPc, 1);
+  server = anlauf.e;
+  await anlauf.wahl();
   sw = await hauptFenster(server, 120000);
   pruef('Neuer PC: nach einem Neustart laufen die eingespielten Daten weiter', await hat(sw, vorher));
 
@@ -851,15 +877,19 @@ async function aufraeumen() {
     demoSicherung && m.gut && /Testdaten der Demo/.test(m.text) && /keine Anmeldung/.test(m.text) && /nächsten Start/.test(m.text), m.text.slice(0, 120));
   await beenden(server);
   await dbGestoppt();
-  server = await starten(neuerPc, 1);
+  anlauf = await startenMitWahl(neuerPc, 1);
+  server = anlauf.e;
   const demoZu = server.waitForEvent('close', { timeout: 180000 }).then(() => true, () => false);
+  await anlauf.wahl();
   const demoFrage = await warteDialog(server, (d) => /Testdaten der Demo/.test(d.message ?? ''), 120000);
   pruef('Update mit Demo-Daten: Das Programm fragt, bevor es etwas löscht (Vorgabe «Beenden»)',
     !!demoFrage && demoFrage.defaultId === 2 && demoFrage.cancelId === 2 && demoFrage.buttons[2] === 'Beenden' && /nicht rückgängig/.test(demoFrage.detail) && demoFrage.buttons[0] === 'Testdaten löschen und leer beginnen');
   pruef('Update mit Demo-Daten: «Beenden» beendet das Programm', await demoZu);
   await dbGestoppt();
-  server = await starten(neuerPc, 1);
+  anlauf = await startenMitWahl(neuerPc, 1);
+  server = anlauf.e;
   await antwort(server, 'In der Datenbank liegen noch die Testdaten der Demo', 0);
+  await anlauf.wahl();
   sw = await hauptFenster(server, 240000, ERSATZ);
   pruef('Update mit Demo-Daten: ohne Zustimmung war nichts gelöscht (das Programm fragt wieder)', (await dialoge(server)).some((d) => /Testdaten der Demo/.test(d.message ?? '')));
   await sw.waitForSelector('input[type=password]', { timeout: 30000 }).catch(() => {});

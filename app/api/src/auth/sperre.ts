@@ -67,11 +67,10 @@ export async function versuchBuchen(userId: string | null, adresse: string | und
   }));
 }
 
-/** Das Passwort stimmte: Aus der Buchung wird eine geglückte Anmeldung, die Adresse wird nicht mehr gebraucht */
-export async function versuchGut(id: number) {
-  const tun = () => authDb.execute(sql`UPDATE login_attempt SET ok = true, quelle = NULL WHERE id = ${id}`);
-  await tun().catch(tun);
-}
+/** Das Passwort stimmte und die Sitzung steht: Aus der Buchung wird eine geglückte Anmeldung, die Adresse wird nicht
+ *  mehr gebraucht. In der Transaktion aufrufen, die die Sitzung anlegt: Wird die Anmeldung doch noch abgewiesen,
+ *  bleibt die Buchung ein Fehlversuch. */
+export const versuchGut = (tx: Pick<Tx, 'execute'>, id: number) => tx.execute(sql`UPDATE login_attempt SET ok = true, quelle = NULL WHERE id = ${id}`);
 
 /** Buchung entfernen («Passwort ändern» mit richtigem Passwort: weder Anmeldung noch Fehlversuch) */
 export const versuchWeg = (id: number) => authDb.execute(sql`DELETE FROM login_attempt WHERE id = ${id}`);

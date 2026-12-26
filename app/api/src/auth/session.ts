@@ -34,6 +34,11 @@ export async function destroySession(token: string) {
   await authDb.delete(session).where(eq(session.idHash, sha(token)));
 }
 
+/** Gibt es die Sitzung zu diesem Cookie noch? (ohne Prüfung von Ablauf und Leerlauf) */
+export async function sessionDa(db: Pick<typeof authDb, 'select'>, token: string | undefined) {
+  return !!token && (await db.select({ id: session.idHash }).from(session).where(eq(session.idHash, sha(token)))).length > 0;
+}
+
 /** Alle Sitzungen eines Benutzers beenden, ausser der genannten (nach Sperre oder neuem Passwort).
  *  Mit der Transaktion der Änderung aufrufen: Dann gilt beides zusammen oder gar nicht. */
 export async function destroySessionsOf(db: Pick<typeof authDb, 'delete'>, userId: string, ausserToken?: string) {

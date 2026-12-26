@@ -613,11 +613,16 @@ async function adminFehlt(name = '') {
   }
   return 'Die Anmeldung liess sich nicht prüfen. Bitte nochmals versuchen.';
 }
-/** Niemand ist mehr angemeldet (zum Beispiel nach 2 Stunden ohne Aktivität), das Hauptfenster zeigt aber noch das CRM:
- *  neu laden, dann steht dort die Anmeldung. Ist das Hauptfenster zu, wird es gezeigt. */
+/** Nach einer Ablehnung: Ist das Hauptfenster zu, wird es gezeigt (dort meldet man sich an). Ist niemand mehr angemeldet
+ *  (zum Beispiel nach 2 Stunden ohne Aktivität) und das Hauptfenster zeigt noch das CRM: neu laden, dann steht dort die
+ *  Anmeldung. Nie in eine laufende Navigation hinein und nie eine andere Seite als das CRM neu laden (Warteseite). */
 function zurAnmeldung() {
-  if (!anmeldungWeg || schluss || amBeenden || inWartung) return;
-  if (fenster) fenster.webContents.reload(); else fensterZeigen().catch(() => {});
+  if (schluss || amBeenden || inWartung) return;
+  if (!fenster) { fensterZeigen().catch(() => {}); return; }
+  if (!anmeldungWeg) return;
+  const inhalt = fenster.webContents;
+  if (inhalt.isLoading()) return;
+  if (adresse && inhalt.getURL().startsWith(adresse)) inhalt.reload(); else fenster.loadURL(adresse).catch(() => {});
 }
 /** Nach einer Rückfrage oder Auswahl: Die Anmeldung kann inzwischen weg sein */
 async function nochAdmin(name = '') {
@@ -953,6 +958,7 @@ async function sicherungEinspielen(passwort) {
     await wartung('Die Sicherung wird eingespielt …', () => tauschen(neu, g, kennung), 'einspielen');
     // Ab jetzt gelten die Konten der Sicherung. Im noch offenen Fenster bleibt «Einspielen» eine Weile möglich (siehe adminFehlt).
     if (datenFenster) datenFenster.nachEinspielen = Date.now();
+    await adminFehlt('einspielen'); // gilt die Anmeldung auch in der eingespielten Datenbank noch, endet die Ausnahme gleich wieder
   } finally {
     await rm(neu, weg).catch(() => {}); // nach dem Tausch gibt es den Ordner nicht mehr
   }
